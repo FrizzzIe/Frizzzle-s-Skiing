@@ -29,7 +29,7 @@ public final class SkiState {
 
 	// What the player is doing.
 
-	/** Whether the player moves as a skier: set on reaching snow on skis, cleared on coming to rest off it. */
+	/** Whether the player moves as a skier: set on reaching snow, ice or grass on skis, cleared on coming to rest off them. */
 	public boolean skiing;
 	public boolean airborne;
 	public boolean braking;
@@ -53,8 +53,8 @@ public final class SkiState {
 	boolean running;
 	/** Whether the skier is pressed to the ground, as opposed to merely near enough to it to keep an edge in. */
 	boolean contact;
-	/** Whether the ground last stood on was snow. */
-	boolean snow = true;
+	/** What the ground last stood on was. */
+	SkiTerrain.Surface surface = SkiTerrain.Surface.SNOW;
 	/** The height of the skier over smoothed ground: what the eye should see, where the feet go by blocks. */
 	double height;
 	/** The height of the smoothed ground under the skier, or NaN if there is none near. */
@@ -150,10 +150,10 @@ public final class SkiState {
 		if (!able(player)) {
 			skiing = false;
 		} else if (player.onGround()) {
-			if (SkiTerrain.onSkiSurface(player)) {
+			if (SkiTerrain.surface(player).skiable()) {
 				skiing = true;
 			} else if (speed < 0.08) {
-				// Off the snow the skis grind to a halt, and then it is back to walking.
+				// Off anything that slides the skis grind to a halt, and then it is back to walking.
 				skiing = false;
 			}
 		}
@@ -250,7 +250,7 @@ public final class SkiState {
 	 * that goes into the ground counts, so landing on a slope that falls away is soft.
 	 */
 	public float fallDistance(Player player, float distance) {
-		if (distance <= 0 || !SkisItem.wornBy(player) || !seen || !SkiTerrain.onSkiSurface(player)) {
+		if (distance <= 0 || !SkisItem.wornBy(player) || !seen || !SkiTerrain.surface(player).skiable()) {
 			return distance;
 		}
 		SkiTerrain.Fit fit = SkiTerrain.fit(player.level(), player.getX(), player.getY(), player.getZ());

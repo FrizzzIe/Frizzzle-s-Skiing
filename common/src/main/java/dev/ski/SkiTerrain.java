@@ -23,8 +23,10 @@ import net.minecraft.world.phys.shapes.VoxelShape;
  * changes smoothly. A step of a whole block is still a bump after that, only a rounded one.
  */
 public final class SkiTerrain {
-	/** Blocks that skis slide on. Blocks with snow lying on them count as well. */
-	public static final TagKey<Block> SKI_SURFACE = TagKey.create(Registries.BLOCK, Ski.id("ski_surface"));
+	/** Blocks that skis slide on, by what they are like to ski. Blocks with snow lying on them count as snow. */
+	public static final TagKey<Block> SNOW = TagKey.create(Registries.BLOCK, Ski.id("snow"));
+	public static final TagKey<Block> ICE = TagKey.create(Registries.BLOCK, Ski.id("ice"));
+	public static final TagKey<Block> GRASS = TagKey.create(Registries.BLOCK, Ski.id("grass"));
 
 	/** The ground is sampled this far around, at points this far apart: four to a block, to see half blocks. */
 	private static final double RADIUS = 3.0;
@@ -44,23 +46,56 @@ public final class SkiTerrain {
 		public static final Fit NONE = new Fit(false, 0, 0, 0);
 	}
 
-	public static boolean onSkiSurface(Player player) {
-		Level level = player.level();
-		BlockPos pos = player.getOnPos();
-		return isSkiSurface(level.getBlockState(pos)) || isSkiSurface(level.getBlockState(pos.above()));
+	/** What skis are on, as far as how they slide goes. */
+	public enum Surface {
+		SNOW(0.001, 1, 1, 0.2),
+		/** Next to no friction and nothing to plough through, but little for an edge or a pole to bite on either. */
+		ICE(0.0003, 0.7, 0.35, 0.15),
+		/** Slides, on enough of a slope. */
+		GRASS(0.004, 1.4, 1, 0.17),
+		/** Anything else, which skis grind to a halt on. */
+		NONE(0.03, 1, 1, 0.2);
+
+		/** Speed lost to friction each tick. */
+		public final double friction;
+		/** How much of the drag there is on snow. */
+		public final double drag;
+		/** How well the edges hold, for turning, braking and climbing, next to snow. */
+		public final double grip;
+		/** The speed that pushing with the poles can get to. */
+		public final double push;
+
+		Surface(double friction, double drag, double grip, double push) {
+			this.friction = friction;
+			this.drag = drag;
+			this.grip = grip;
+			this.push = push;
+		}
+
+		public boolean skiable() {
+			return this != NONE;
+		}
 	}
 
-	private static boolean isSkiSurface(BlockState state) {
-		if (state.is(SKI_SURFACE)) {
-			return true;
+	public static Surface surface(Player player) {
+		Level level = player.level();
+		BlockPos pos = player.getOnPos();
+		// Whatever lies on the block stood on decides, if it is anything: snow on grass is snow.
+		Surface lying = surface(level.getBlockState(pos.above()));
+		return lying != Surface.NONE ? lying : surface(level.getBlockState(pos));
+	}
+
+	private static Surface surface(BlockState state) {
+		if (state.is(SNOW)) {
+			return Surface.SNOW;
 		}
 		// Snowy grass and the like, of any mod.
 		for (Property<?> property : state.getProperties()) {
 			if (property instanceof BooleanProperty flag && (property.getName().equals("snowy") || property.getName().equals("snow")) && state.getValue(flag)) {
-				return true;
+				return Surface.SNOW;
 			}
 		}
-		return false;
+		return state.is(ICE) ? Surface.ICE : state.is(GRASS) ? Surface.GRASS : Surface.NONE;
 	}
 
 	/**

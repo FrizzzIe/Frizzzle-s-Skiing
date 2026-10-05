@@ -25,10 +25,12 @@ public final class SkiPhysics {
 	/** Gravity as it pulls a skier down a slope: less, or the hills of this world would be too quick. */
 	private static final double SLIDE = 0.05;
 
-	/** Friction, as a speed lost per tick, on snow and on anything else. */
-	private static final double FRICTION = 0.0015, ROUGH = 0.03;
-	/** Air drag, as the share of speed lost per tick at a speed of one, standing and in a tuck. */
-	private static final double DRAG = 0.018, DRAG_TUCK = 0.011;
+	/**
+	 * Drag on snow, as the share of speed lost per tick at a speed of one, standing and in a tuck. It is what
+	 * sets how fast a long slope gets, and how much of that is left after a run-out. Friction, and how other
+	 * ground compares, is in {@link SkiTerrain.Surface}.
+	 */
+	private static final double DRAG = 0.011, DRAG_TUCK = 0.006;
 	/** In the air there is the drag and nothing else. */
 	private static final double AIR_DRAG = 0.004;
 
@@ -37,8 +39,10 @@ public final class SkiPhysics {
 	/** How much of the energy of the slip that the edges took is given back as speed, in a clean turn. */
 	private static final double CARVE = 0.75;
 
-	/** Pushing off with the poles: the speed it adds each tick, and the speed it can get to. */
-	private static final double PUSH = 0.02, PUSH_SPEED = 0.2;
+	/** Pushing off with the poles: the speed it adds each tick. */
+	private static final double PUSH = 0.02;
+	/** Below this speed a sidestep can be taken. */
+	private static final double PUSH_SPEED = 0.2;
 	/** Below this speed a push also holds against the slope, so that hills can be climbed. */
 	private static final double CLIMB_SPEED = 0.1;
 	/** Braking: speed lost per tick, and the share of the speed lost on top of that. */
@@ -97,11 +101,11 @@ public final class SkiPhysics {
 			state.climb = state.airborne ? velocity.y : 0;
 			state.sentClimb = velocity.y;
 			state.gradX = state.gradZ = 0;
-			state.snow = true;
+			state.surface = SkiTerrain.Surface.SNOW;
 		}
 		state.ran = true;
 		if (player.onGround()) {
-			state.snow = SkiTerrain.onSkiSurface(player);
+			state.surface = SkiTerrain.surface(player);
 		}
 
 		// Whatever the game did to the vertical speed since the last tick came from outside: a jump, a blow.
@@ -135,6 +139,7 @@ public final class SkiPhysics {
 		double rightX = -headZ, rightZ = headX;
 
 		boolean forward = input.z > 1.0E-3, back = input.z < -1.0E-3;
+		SkiTerrain.Surface surface = state.surface;
 		state.braking = false;
 		state.skid = 0;
 		state.tucking = player.isShiftKeyDown();
@@ -156,7 +161,8 @@ public final class SkiPhysics {
 
 			// The edges: skis go the way they point.
 			state.skid = Math.abs(across);
-			double slip = Math.abs(across) <= HOLD ? 0 : (across - Math.copySign(HOLD, across)) * (1 - EDGE);
+			double hold = HOLD * surface.grip;
+			double slip = Math.abs(across) <= hold ? 0 : (across - Math.copySign(hold, across)) * (1 - EDGE * surface.grip);
 			if (!back) {
 				// What a turn takes out of the speed sideways it mostly puts back in forwards.
 				double freed = Math.max(0, turned * turned - slip * slip);
@@ -166,15 +172,15 @@ public final class SkiPhysics {
 			across = slip;
 
 			if (forward) {
-				if (along < PUSH_SPEED) {
-					along = Math.min(PUSH_SPEED, along + PUSH + (along < CLIMB_SPEED ? Math.max(0, -pull) : 0));
+				if (along < surface.push) {
+					along = Math.min(surface.push, along + PUSH + (along < CLIMB_SPEED ? Math.max(0, -pull) * Math.min(1, surface.grip) : 0));
 				}
 				state.tucking |= along > TUCK_SPEED;
 			} else if (back) {
-				// A snowplough, which also holds on a slope.
+				// A snowplough, which also holds on a slope: as much as there is for it to bite on.
 				double fast = Math.abs(along);
 				state.braking = fast > 0.05;
-				along -= Math.copySign(Math.min(fast, BRAKE + BRAKE_SHARE * fast + Math.max(0, pull * Math.signum(along))), along);
+				along -= Math.copySign(Math.min(fast, (BRAKE + BRAKE_SHARE * fast + Math.max(0, pull * Math.signum(along))) * Math.min(1, surface.grip)), along);
 			}
 			if (Math.abs(input.x) > 1.0E-3 && Math.abs(along) < PUSH_SPEED && Math.abs(across) < SIDESTEP) {
 				across = -Math.signum(input.x) * SIDESTEP;
@@ -184,8 +190,8 @@ public final class SkiPhysics {
 			vz = headZ * along + rightZ * across;
 			speed = Math.sqrt(vx * vx + vz * vz);
 			if (speed > 0) {
-				double slowed = Math.max(0, speed - (state.snow ? FRICTION : ROUGH));
-				slowed -= (state.tucking ? DRAG_TUCK : DRAG) * slowed * slowed;
+				double slowed = Math.max(0, speed - surface.friction);
+				slowed -= (state.tucking ? DRAG_TUCK : DRAG) * surface.drag * slowed * slowed;
 				vx *= slowed / speed;
 				vz *= slowed / speed;
 			}

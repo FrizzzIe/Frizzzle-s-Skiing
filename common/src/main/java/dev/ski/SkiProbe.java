@@ -32,11 +32,13 @@ public final class SkiProbe {
 	private static final String PROPERTY = "ski.probe";
 	/** Where the pistes are built: all of them start here and run towards positive z. */
 	private static final int X = 0, Y = 280, Z = 0;
-	private static final int LENGTH = 170, DEPTH = 75;
+	private static final int LENGTH = 230, DEPTH = 75;
 	/** The widest piste built, which every narrower one after it has to clear away. */
 	private static final int WIDEST = 40;
 	/** Where along the piste a pillar four blocks high stands, a block to the side of the line. */
 	private static int pillar = Integer.MIN_VALUE;
+	/** What the piste is made of. */
+	private static Block surface = Blocks.SNOW_BLOCK;
 	private static final UUID SKIER = UUID.nameUUIDFromBytes("ski probe".getBytes(StandardCharsets.UTF_8));
 
 	private SkiProbe() {
@@ -90,6 +92,27 @@ public final class SkiProbe {
 			pillar = 30;
 			run(level, "1 in 2 with a pillar of 4 beside the line", z -> z < 8 ? 0 : -((z - 8) / 2) * 2, 80, 2, tick -> tick < 25 ? Input.PUSH : Input.NONE);
 			pillar = Integer.MIN_VALUE;
+			// A mountain sixty blocks high, a run-out, a kicker and a landing nine or so blocks under its lip.
+			IntUnaryOperator steepKicker = z -> z < 8 ? 0 : z < 68 ? -(z - 8) * 2 : z < 80 ? -120 : z < 84 ? -118 + (z - 80) * 2 : -130;
+			IntUnaryOperator longKicker = z -> z < 8 ? 0 : z < 68 ? -(z - 8) * 2 : z < 80 ? -120 : z < 86 ? -119 + (z - 80) : -130;
+			IntUnaryOperator gentleMountain = z -> z < 8 ? 0 : z < 128 ? -((z - 8) / 2) * 2 : z < 140 ? -120 : z < 146 ? -119 + (z - 140) : -130;
+			run(level, "mountain of 60 at 1 in 1, kicker of 4 at 1 in 1", steepKicker, 160, 1, tick -> tick < 25 ? Input.PUSH : Input.NONE);
+			run(level, "mountain of 60 at 1 in 1, kicker of 3 at 1 in 2", longKicker, 160, 20, tick -> tick < 25 ? Input.PUSH : Input.NONE);
+			run(level, "mountain of 60 at 1 in 1, kicker of 3 at 1 in 2, pushing on all the way", longKicker, 160, 20, tick -> Input.PUSH);
+			run(level, "mountain of 60 at 1 in 2, kicker of 3 at 1 in 2, pushing on all the way", gentleMountain, 220, 20, tick -> Input.PUSH);
+			run(level, "1 in 2 for 20, then flat for 190", z -> z < 8 ? 0 : z < 48 ? -((z - 8) / 2) * 2 : -40, 400, 20, tick -> tick < 25 ? Input.PUSH : Input.NONE);
+			surface = Blocks.PACKED_ICE;
+			run(level, "ice, flat: push 60, coast 100, brake", z -> 0, 220, 10, tick -> tick < 60 ? Input.PUSH : tick < 160 ? Input.NONE : Input.BRAKE);
+			run(level, "ice, 1 in 2 for 20, then flat for 190", z -> z < 8 ? 0 : z < 48 ? -((z - 8) / 2) * 2 : -40, 400, 20, tick -> tick < 25 ? Input.PUSH : Input.NONE);
+			run(level, 40, "ice, turning across 1 in 2: left at tick 50, right at 80, left at 110", z -> z < 8 ? 0 : -((z - 8) / 2) * 2, 140, 5,
+					tick -> new Input(tick < 25 ? 1 : 0, 0, false, false, tick < 50 ? 0 : tick < 80 ? -70 : tick < 110 ? 70 : -70));
+			surface = Blocks.GRASS_BLOCK;
+			run(level, "grass, flat: push 60, coast 40, brake", z -> 0, 160, 10, tick -> tick < 60 ? Input.PUSH : tick < 100 ? Input.NONE : Input.BRAKE);
+			run(level, "grass, 1 in 2 for 20, then flat for 190", z -> z < 8 ? 0 : z < 48 ? -((z - 8) / 2) * 2 : -40, 400, 20, tick -> tick < 25 ? Input.PUSH : Input.NONE);
+			run(level, "grass, 1 in 4", z -> z < 8 ? 0 : z < 128 ? -((z - 8) / 4) * 2 : -60, 200, 20, tick -> tick < 60 ? Input.PUSH : Input.NONE);
+			surface = Blocks.STONE;
+			run(level, "stone, 1 in 2, which skis do not slide on", z -> z < 8 ? 0 : z < 48 ? -((z - 8) / 2) * 2 : -40, 80, 8, tick -> tick < 25 ? Input.PUSH : Input.NONE);
+			surface = Blocks.SNOW_BLOCK;
 			run(level, "climbing 1 in 4 of half blocks", z -> z < 8 ? 0 : (z - 8) / 2, 200, 10, tick -> Input.PUSH);
 		} catch (RuntimeException e) {
 			Ski.LOGGER.error("[probe] failed", e);
@@ -115,6 +138,7 @@ public final class SkiProbe {
 		Ski.LOGGER.info("[probe] ---- {} ----", name);
 		Ski.LOGGER.info("[probe] tick      x      z  feet-y  smooth  ground   speed   climb  slope heading state");
 		double topSpeed = 0, jolt = 0, lastHeight = state.height, lastRise = 0;
+		double offZ = 0, offHeight = 0, offSpeed = 0, offClimb = 0, highest = 0;
 		int flying = 0, flights = 0, grounded = 0;
 		boolean wasFlying = false;
 		for (int tick = 0; tick < ticks; tick++) {
@@ -145,7 +169,16 @@ public final class SkiProbe {
 				flying++;
 				if (!wasFlying) {
 					flights++;
+					offZ = player.getZ();
+					offHeight = highest = state.height;
+					offSpeed = state.speed;
+					offClimb = state.climb + SkiPhysics.GRAVITY;
 				}
+				highest = Math.max(highest, state.height);
+			} else if (wasFlying) {
+				Ski.LOGGER.info("[probe] flight: off at z {} going {} forward and {} up, rose {}, came down {} on and {} lower with {} forward", String.format("%.1f", offZ - Z),
+						String.format("%.3f", offSpeed), String.format("%.3f", offClimb), String.format("%.1f", highest - offHeight), String.format("%.1f", player.getZ() - offZ),
+						String.format("%.1f", offHeight - state.height), String.format("%.3f", state.speed));
 			}
 			wasFlying = state.airborne;
 			if (tick % every == 0 || impact > 0) {
@@ -178,7 +211,7 @@ public final class SkiProbe {
 					level.setBlock(pos.set(X + x, y, Z + z),
 							Math.abs(x) > halfWidth ? Blocks.AIR.defaultBlockState()
 									: z == pillar && x == 2 && relative >= whole && relative < whole + 4 ? Blocks.SPRUCE_LOG.defaultBlockState()
-									: relative < whole && relative >= whole - 3 ? Blocks.SNOW_BLOCK.defaultBlockState()
+									: relative < whole && relative >= whole - 3 ? surface.defaultBlockState()
 									: relative == whole && half ? Blocks.SNOW.defaultBlockState().setValue(SnowLayerBlock.LAYERS, 4) : Blocks.AIR.defaultBlockState(),
 							Block.UPDATE_CLIENTS);
 				}
