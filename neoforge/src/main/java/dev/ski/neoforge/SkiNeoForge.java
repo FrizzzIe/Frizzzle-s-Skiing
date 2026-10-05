@@ -1,0 +1,38 @@
+package dev.ski.neoforge;
+
+import dev.ski.Ski;
+import dev.ski.SkiItems;
+import dev.ski.SkiProbe;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.world.item.CreativeModeTabs;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.fml.common.Mod;
+import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.BuildCreativeModeTabContentsEvent;
+import net.neoforged.neoforge.event.server.ServerStartedEvent;
+import net.neoforged.neoforge.registries.RegisterEvent;
+
+@Mod(Ski.MOD_ID)
+public class SkiNeoForge {
+	public SkiNeoForge(IEventBus modBus) {
+		modBus.addListener(SkiNeoForge::register);
+		modBus.addListener(SkiNeoForge::fillTabs);
+		NeoForge.EVENT_BUS.addListener(SkiNeoForge::serverStarted);
+	}
+
+	private static void register(RegisterEvent event) {
+		if (event.getRegistryKey().equals(Registries.ITEM)) {
+			SkiItems.register();
+		}
+	}
+
+	private static void serverStarted(ServerStartedEvent event) {
+		SkiProbe.onServerStarted(event.getServer());
+	}
+
+	private static void fillTabs(BuildCreativeModeTabContentsEvent event) {
+		if (event.getTabKey() == CreativeModeTabs.TOOLS_AND_UTILITIES) {
+			event.accept(SkiItems.SKIS);
+		}
+	}
+}

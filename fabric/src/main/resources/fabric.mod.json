@@ -1,0 +1,26 @@
+{
+	"schemaVersion": 1,
+	"id": "ski",
+	"version": "${version}",
+	"name": "Ski",
+	"description": "Skis with downhill physics, jumps and a first-person view that leans, shakes and rushes with speed.",
+	"license": "AGPL-3.0-only",
+	"environment": "*",
+	"entrypoints": {
+		"main": [
+			"dev.ski.fabric.SkiFabric"
+		],
+		"client": [
+			"dev.ski.fabric.SkiFabricClient"
+		]
+	},
+	"mixins": [
+		"ski.mixins.json"
+	],
+	"depends": {
+		"fabricloader": ">=0.16.0",
+		"minecraft": "~1.21.1",
+		"java": ">=21",
+		"fabric-api": "*"
+	}
+}

@@ -1,0 +1,36 @@
+plugins {
+	id 'net.neoforged.moddev'
+}
+
+neoForge {
+	version = rootProject.neoforge_version
+
+	mods {
+		ski {
+			sourceSet sourceSets.main
+		}
+	}
+
+	runs {
+		client {
+			client()
+		}
+		// gradlew :neoforge:runData, which makes no data but loads every class that a mixin is for: see dev.ski.SkiProbe
+		data {
+			data()
+			systemProperty "ski.audit", "true"
+			programArguments.addAll "--mod", "ski", "--all", "--output", file("build/audit").absolutePath
+		}
+		server {
+			server()
+			programArgument "--nogui"
+			// gradlew :neoforge:runServer -PskiProbe, see dev.ski.SkiProbe
+			if (project.hasProperty("skiProbe")) {
+				systemProperty "ski.probe", "true"
+			}
+			if (project.hasProperty("skiAudit")) {
+				systemProperty "ski.audit", "true"
+			}
+		}
+	}
+}

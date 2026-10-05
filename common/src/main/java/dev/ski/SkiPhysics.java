@@ -1,0 +1,327 @@
+package dev.ski;
+
+import java.util.List;
+
+import net.minecraft.util.Mth;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.MoverType;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.Vec3;
+
+/**
+ * How a skier moves, in place of walking.
+ *
+ * <p>The skier is a point sliding on the smoothed ground of {@link SkiTerrain}: gravity pulls it down the
+ * slope, the edges of the skis keep it from slipping sideways, and where the ground falls away faster than
+ * the skier can fall, it flies. The player entity is made to follow as best it can over the blocks, which
+ * it climbs and drops down a step at a time; the eye is shown where the point is.
+ *
+ * <p>Speeds are in blocks per tick, and so accelerations are in blocks per tick per tick.
+ */
+public final class SkiPhysics {
+	/** Gravity on a skier in the air. Vanilla's is 0.08, with a drag on falling that this does not have. */
+	public static final double GRAVITY = 0.065;
+	/** Gravity as it pulls a skier down a slope: less, or the hills of this world would be too quick. */
+	private static final double SLIDE = 0.05;
+
+	/** Friction, as a speed lost per tick, on snow and on anything else. */
+	private static final double FRICTION = 0.0015, ROUGH = 0.03;
+	/** Air drag, as the share of speed lost per tick at a speed of one, standing and in a tuck. */
+	private static final double DRAG = 0.018, DRAG_TUCK = 0.011;
+	/** In the air there is the drag and nothing else. */
+	private static final double AIR_DRAG = 0.004;
+
+	/** Sideways slip that the edges stop dead, and the share of the rest that they take off each tick. */
+	private static final double HOLD = 0.03, EDGE = 0.22;
+	/** How much of the energy of the slip that the edges took is given back as speed, in a clean turn. */
+	private static final double CARVE = 0.75;
+
+	/** Pushing off with the poles: the speed it adds each tick, and the speed it can get to. */
+	private static final double PUSH = 0.02, PUSH_SPEED = 0.2;
+	/** Below this speed a push also holds against the slope, so that hills can be climbed. */
+	private static final double CLIMB_SPEED = 0.1;
+	/** Braking: speed lost per tick, and the share of the speed lost on top of that. */
+	private static final double BRAKE = 0.012, BRAKE_SHARE = 0.06;
+	private static final double SIDESTEP = 0.06;
+	/** The speed from which the skier tucks when pushing on. */
+	private static final double TUCK_SPEED = 0.25;
+
+	/** Degrees per tick that the skis can be turned: standing, at {@link #FAST} and in the air. */
+	private static final float TURN_SLOW = 14, TURN_FAST = 5, TURN_AIR = 9;
+	private static final double FAST = 0.9;
+	/** How much of the way to where the player looks the skis turn in a tick. */
+	private static final float FOLLOW = 0.35F;
+
+	/** How far the legs reach: that far off the ground the skis still hold. */
+	private static final double LEGS = 0.25;
+	/** Up to this far above the smoothed ground the entity is kept on the blocks, which stick out of it. */
+	private static final double HUG = 0.9;
+	/** How far down the entity is put back on the ground when it runs off a step. */
+	private static final double SNAP = 1.3;
+	/** The entity is moved no further than this at a time, so as not to miss the steps. */
+	private static final double STRIDE = 0.45;
+	/** An upward speed given from outside is a jump or a blow if it is more than this. */
+	private static final double KICK = 0.2;
+
+	private SkiPhysics() {
+	}
+
+	/**
+	 * Moves a player for a tick, if they are skiing and theirs is the client that moves them.
+	 *
+	 * @param input   what the player asks for: x to the left, z forward
+	 * @param jumping whether the jump key is held
+	 * @return whether the player was moved, and so is not to walk
+	 */
+	public static boolean travel(Player player, Vec3 input, boolean jumping) {
+		SkiState state = SkiState.of(player);
+		if (!state.skiing || !player.isLocalPlayer() || !SkiState.able(player)) {
+			return false;
+		}
+		move(player, state, input, jumping);
+		return true;
+	}
+
+	static void move(Player player, SkiState state, Vec3 input, boolean jumping) {
+		Level level = player.level();
+		Vec3 velocity = player.getDeltaMovement();
+		double vx = velocity.x, vz = velocity.z;
+
+		if (!state.running) {
+			state.heading = player.getYRot();
+			state.airborne = !player.onGround();
+			state.contact = false;
+			state.height = player.getY();
+			state.ground = Double.NaN;
+			state.climb = state.airborne ? velocity.y : 0;
+			state.sentClimb = velocity.y;
+			state.gradX = state.gradZ = 0;
+			state.snow = true;
+		}
+		state.ran = true;
+		if (player.onGround()) {
+			state.snow = SkiTerrain.onSkiSurface(player);
+		}
+
+		// Whatever the game did to the vertical speed since the last tick came from outside: a jump, a blow.
+		double kick = velocity.y - state.sentClimb;
+		boolean jumped = jumping && player.onGround() && kick > KICK;
+		if (jumped && player.isSprinting()) {
+			// No running jumps on skis.
+			float yaw = player.getYRot() * Mth.DEG_TO_RAD;
+			vx += Mth.sin(yaw) * 0.2;
+			vz -= Mth.cos(yaw) * 0.2;
+		}
+		if (state.airborne) {
+			// The entity may be standing on a block while the skier is still in the air above smoother ground.
+			if (!jumped) {
+				state.climb += kick;
+			}
+		} else if (kick > KICK) {
+			state.climb += kick;
+			state.contact = false;
+			state.airborne = true;
+		}
+
+		// The skis turn towards where the player looks, the slower the faster they go.
+		double speed = Math.sqrt(vx * vx + vz * vz);
+		float limit = state.airborne ? TURN_AIR : Mth.lerp((float) Math.min(1, speed / FAST), TURN_SLOW, TURN_FAST);
+		float turn = Mth.clamp(Mth.wrapDegrees(player.getYRot() - state.heading) * FOLLOW, -limit, limit);
+		state.heading += turn;
+		state.turn = turn;
+		float yaw = state.heading * Mth.DEG_TO_RAD;
+		double headX = -Mth.sin(yaw), headZ = Mth.cos(yaw);
+		double rightX = -headZ, rightZ = headX;
+
+		boolean forward = input.z > 1.0E-3, back = input.z < -1.0E-3;
+		state.braking = false;
+		state.skid = 0;
+		state.tucking = player.isShiftKeyDown();
+		if (state.airborne) {
+			vx *= 1 - AIR_DRAG;
+			vz *= 1 - AIR_DRAG;
+		} else {
+			double along = vx * headX + vz * headZ, across = vx * rightX + vz * rightZ;
+			double turned = across;
+			double pull = 0;
+			if (state.contact) {
+				// Down the slope, by as much of gravity as lies along it.
+				double steep = 1 + state.gradX * state.gradX + state.gradZ * state.gradZ;
+				double pullX = -SLIDE * state.gradX / steep, pullZ = -SLIDE * state.gradZ / steep;
+				pull = pullX * headX + pullZ * headZ;
+				along += pull;
+				across += pullX * rightX + pullZ * rightZ;
+			}
+
+			// The edges: skis go the way they point.
+			state.skid = Math.abs(across);
+			double slip = Math.abs(across) <= HOLD ? 0 : (across - Math.copySign(HOLD, across)) * (1 - EDGE);
+			if (!back) {
+				// What a turn takes out of the speed sideways it mostly puts back in forwards.
+				double freed = Math.max(0, turned * turned - slip * slip);
+				double clean = along * along / (along * along + turned * turned + 1.0E-9);
+				along = Math.copySign(Math.sqrt(along * along + CARVE * clean * freed), along);
+			}
+			across = slip;
+
+			if (forward) {
+				if (along < PUSH_SPEED) {
+					along = Math.min(PUSH_SPEED, along + PUSH + (along < CLIMB_SPEED ? Math.max(0, -pull) : 0));
+				}
+				state.tucking |= along > TUCK_SPEED;
+			} else if (back) {
+				// A snowplough, which also holds on a slope.
+				double fast = Math.abs(along);
+				state.braking = fast > 0.05;
+				along -= Math.copySign(Math.min(fast, BRAKE + BRAKE_SHARE * fast + Math.max(0, pull * Math.signum(along))), along);
+			}
+			if (Math.abs(input.x) > 1.0E-3 && Math.abs(along) < PUSH_SPEED && Math.abs(across) < SIDESTEP) {
+				across = -Math.signum(input.x) * SIDESTEP;
+			}
+
+			vx = headX * along + rightX * across;
+			vz = headZ * along + rightZ * across;
+			speed = Math.sqrt(vx * vx + vz * vz);
+			if (speed > 0) {
+				double slowed = Math.max(0, speed - (state.snow ? FRICTION : ROUGH));
+				slowed -= (state.tucking ? DRAG_TUCK : DRAG) * slowed * slowed;
+				vx *= slowed / speed;
+				vz *= slowed / speed;
+			}
+		}
+
+		// Off the ground the skier falls, whether flying or only light on their legs.
+		double height = state.height;
+		if (!state.contact) {
+			state.climb -= GRAVITY;
+			height += state.climb;
+		}
+
+		// Move the entity: over the blocks while the skier is near the ground, and with the skier when not.
+		boolean hug = !state.airborne || !Double.isNaN(state.ground) && state.height - state.ground < HUG;
+		double fromX = player.getX(), fromZ = player.getZ();
+		int strides = Math.max(1, Mth.ceil(Math.sqrt(vx * vx + vz * vz) / STRIDE));
+		boolean blocked = false;
+		for (int i = 0; i < strides; i++) {
+			double target = Mth.lerp((i + 1.0) / strides, state.height, height);
+			if (hug) {
+				player.move(MoverType.SELF, new Vec3(vx / strides, -0.1, vz / strides));
+				// Not by whether the entity says it is on the ground: having walked off a step it still does.
+				Vec3 fall = Entity.collideBoundingBox(player, new Vec3(0, -SNAP, 0), player.getBoundingBox(), level, List.of());
+				if (fall.y <= -SNAP + 1.0E-4) {
+					// Nothing underneath to be put down on, so the entity stays with the skier.
+					player.move(MoverType.SELF, new Vec3(0, target - player.getY(), 0));
+				} else if (fall.y < -1.0E-4) {
+					player.move(MoverType.SELF, new Vec3(0, fall.y - 0.02, 0));
+				}
+			} else {
+				double toX = player.getX() + vx / strides, toZ = player.getZ() + vz / strides;
+				player.move(MoverType.SELF, new Vec3(vx / strides, target - player.getY(), vz / strides));
+				if (player.horizontalCollision && state.climb <= 0) {
+					// Caught the lip of something on the way down. Legs can take that, as they take a step on the
+					// ground: so the entity is moved as if it stood on some, and steps up if it is not too high.
+					player.setOnGround(true);
+					player.move(MoverType.SELF, new Vec3(toX - player.getX(), 0, toZ - player.getZ()));
+					if (!player.horizontalCollision) {
+						height = Math.max(height, player.getY());
+						hug = true;
+					}
+				}
+				if (player.verticalCollision && !player.verticalCollisionBelow && state.climb > 0) {
+					// A ceiling.
+					state.climb = 0;
+					height = player.getY();
+				}
+			}
+			blocked |= player.horizontalCollision;
+		}
+		if (blocked) {
+			// Ran into something: what is left of the speed is what the entity managed to move.
+			double movedX = player.getX() - fromX, movedZ = player.getZ() - fromZ;
+			double lost = Math.sqrt((vx - movedX) * (vx - movedX) + (vz - movedZ) * (vz - movedZ));
+			state.impact = (float) Math.max(state.impact, lost * 0.6);
+			vx = movedX;
+			vz = movedZ;
+		}
+
+		// The ground where the skier has got to.
+		double x = player.getX(), y = player.getY(), z = player.getZ();
+		double oldX = state.gradX, oldZ = state.gradZ;
+		SkiTerrain.Fit fit = SkiTerrain.fit(level, x, y, z);
+		double ground;
+		if (fit.valid()) {
+			// A skier on the ground takes a moment to feel a change of slope; one coming down meets it as it is.
+			double share = state.contact ? 0.5 : 1;
+			state.gradX += (fit.gradX() - state.gradX) * share;
+			state.gradZ += (fit.gradZ() - state.gradZ) * share;
+			ground = fit.height();
+		} else if (player.onGround()) {
+			// Nothing to fit a plane to, as on top of a pillar: the block stood on has to do.
+			state.gradX *= 0.5;
+			state.gradZ *= 0.5;
+			ground = y;
+		} else {
+			state.gradX *= 0.5;
+			state.gradZ *= 0.5;
+			ground = Double.NaN;
+		}
+		double gradX = state.gradX, gradZ = state.gradZ;
+		double follow = gradX * vx + gradZ * vz;
+
+		if (state.contact) {
+			double fallen = state.height + state.climb - GRAVITY;
+			if (Double.isNaN(ground) || fallen > ground + 0.01) {
+				// The ground drops away faster than the skier falls.
+				state.contact = false;
+				state.climb -= GRAVITY;
+				height = fallen;
+				state.airborne = Double.isNaN(ground) || height - ground >= LEGS;
+			} else {
+				// Following the ground. Speed along the path is kept where the slope changes, so the part of
+				// it that shows on the map grows as the ground flattens out and shrinks as it steepens.
+				speed = Math.sqrt(vx * vx + vz * vz);
+				if (speed > 1.0E-4) {
+					double before = (oldX * vx + oldZ * vz) / speed, after = follow / speed;
+					double scale = Mth.clamp(Math.sqrt((1 + before * before) / (1 + after * after)), 0.8, 1.25);
+					vx *= scale;
+					vz *= scale;
+					follow *= scale;
+				}
+				height = ground;
+				state.climb = follow;
+			}
+		} else if (!Double.isNaN(ground) && height <= ground) {
+			// Coming down on it. The ground takes the speed that goes into it, and leaves the rest.
+			double steep = Math.sqrt(1 + gradX * gradX + gradZ * gradZ);
+			double into = (follow - state.climb) / steep;
+			if (into > 0) {
+				vx -= into * gradX / steep;
+				vz -= into * gradZ / steep;
+				if (state.airborne) {
+					state.impact = (float) Math.max(state.impact, into);
+					if (into > 0.3) {
+						// A hard landing costs speed.
+						double kept = 1 - Math.min(0.3, (into - 0.3) * 0.5);
+						vx *= kept;
+						vz *= kept;
+					}
+				}
+			}
+			state.contact = true;
+			state.airborne = false;
+			height = ground;
+			state.climb = gradX * vx + gradZ * vz;
+		} else if (!state.airborne && (Double.isNaN(ground) || height - ground >= LEGS)) {
+			state.airborne = true;
+		}
+
+		state.height = height;
+		state.ground = ground;
+		state.speed = Math.sqrt(vx * vx + vz * vz);
+		state.sentClimb = state.airborne ? state.climb : 0;
+		player.setDeltaMovement(vx, state.sentClimb, vz);
+		// Skis do not walk.
+		player.walkAnimation.update(0, 0.4F);
+	}
+}

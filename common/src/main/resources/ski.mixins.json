@@ -1,0 +1,22 @@
+{
+  "required": true,
+  "package": "dev.ski.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": [
+    "LivingEntityMixin",
+    "PlayerMixin",
+    "PowderSnowBlockMixin",
+    "ServerGamePacketListenerImplMixin"
+  ],
+  "client": [
+    "client.AbstractClientPlayerMixin",
+    "client.CameraMixin",
+    "client.GameRendererMixin",
+    "client.HumanoidModelMixin",
+    "client.LocalPlayerMixin",
+    "client.PlayerRendererMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

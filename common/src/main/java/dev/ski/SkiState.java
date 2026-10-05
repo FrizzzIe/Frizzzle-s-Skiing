@@ -1,0 +1,323 @@
+package dev.ski;
+
+import java.util.function.BiConsumer;
+
+import org.jetbrains.annotations.Nullable;
+
+import net.minecraft.util.Mth;
+import net.minecraft.world.entity.player.Player;
+
+/**
+ * A player's skiing: whether they are at it, what {@link SkiPhysics} needs to remember from tick to tick, and
+ * the smoothed quantities that the view and the model are drawn from.
+ *
+ * <p>Nothing here is sent over the network. The player's own client runs the physics; for everyone else, and
+ * on the server, the state is worked out from how the player is seen to move.
+ */
+public final class SkiState {
+	/**
+	 * How far below and above their feet a skier may be shown. The feet stand on the highest block under them,
+	 * which on a slope is the next step up, so the smooth ground is mostly below; and they stay on the blocks
+	 * for the first and the last of a flight, when the skier is already or still above them.
+	 */
+	private static final double SINK = 1.25, RISE = 1.6;
+	private static final int HISTORY = 4;
+
+	/** Set by the client to add particles and sounds, called at the end of the tick of a player seen skiing. */
+	@Nullable
+	public static BiConsumer<Player, SkiState> clientHook;
+
+	// What the player is doing.
+
+	/** Whether the player moves as a skier: set on reaching snow on skis, cleared on coming to rest off it. */
+	public boolean skiing;
+	public boolean airborne;
+	public boolean braking;
+	public boolean tucking;
+	/** Horizontal speed, in blocks per tick. */
+	public double speed;
+	/** Speed at which the skis slip sideways. */
+	public double skid;
+	/** The way the skis point, in degrees like a yaw but not wrapped, and how much that changed this tick. */
+	public float heading;
+	public float turn;
+	/** How hard the skier came down or ran into something this tick, as a speed. */
+	public float impact;
+	/** The impact of the last tick, left for the client hook. */
+	public float hit;
+
+	// What the physics keeps.
+
+	/** Whether {@link SkiPhysics} moved the player this tick, and whether it did the tick before. */
+	boolean ran;
+	boolean running;
+	/** Whether the skier is pressed to the ground, as opposed to merely near enough to it to keep an edge in. */
+	boolean contact;
+	/** Whether the ground last stood on was snow. */
+	boolean snow = true;
+	/** The height of the skier over smoothed ground: what the eye should see, where the feet go by blocks. */
+	double height;
+	/** The height of the smoothed ground under the skier, or NaN if there is none near. */
+	double ground = Double.NaN;
+	/** Vertical speed: that of following the ground, or of flying. */
+	double climb;
+	/** The vertical speed last given to the entity, to tell a jump by. */
+	double sentClimb;
+	/** The rise of the ground per block, smoothed over time. */
+	double gradX, gradZ;
+
+	// What is drawn, with the values of the tick before to interpolate from.
+
+	private float amount, amountO;
+	private float roll, rollO;
+	private float pitch, pitchO;
+	private float tuck, tuckO;
+	private float brake, brakeO;
+	private float air, airO;
+	private float rush, rushO;
+	private float compress, compressO, compressSpeed;
+	private double phase, phaseO;
+	private double shown, shownO;
+
+	private boolean seen;
+	private double lastX, lastY, lastZ, lastClimb;
+	private boolean wasAirborne;
+	private final double[] pastX = new double[HISTORY], pastZ = new double[HISTORY];
+
+	public static SkiState of(Player player) {
+		return ((SkiPlayer) player).ski$state();
+	}
+
+	/** Whether a player is in a state to ski at all. */
+	public static boolean able(Player player) {
+		return SkisItem.wornBy(player) && player.isAlive() && !player.isSpectator() && !player.getAbilities().flying && !player.isPassenger()
+				&& !player.isFallFlying() && !player.isInWater() && !player.isInLava() && !player.isSwimming() && !player.onClimbable() && !player.isSleeping();
+	}
+
+	/** To be called at the end of a player's tick, on either side. */
+	public void tick(Player player) {
+		double x = player.getX(), y = player.getY(), z = player.getZ();
+		double dx = x - lastX, dy = y - lastY, dz = z - lastZ;
+		boolean moved = !seen || dx * dx + dy * dy + dz * dz > 64;
+		if (moved) {
+			dx = dy = dz = 0;
+			for (int i = 0; i < HISTORY; i++) {
+				pastX[i] = x;
+				pastZ[i] = z;
+			}
+		}
+		boolean physics = ran;
+		running = ran;
+		ran = false;
+		if (physics) {
+			// Skis point where the physics has them, not where the player happens to be moving.
+			player.yBodyRot = heading;
+			while (player.yBodyRot - player.yBodyRotO < -180) {
+				player.yBodyRotO -= 360;
+			}
+			while (player.yBodyRot - player.yBodyRotO >= 180) {
+				player.yBodyRotO += 360;
+			}
+		} else {
+			speed = Math.sqrt(dx * dx + dz * dz);
+			turn = moved ? 0 : Mth.wrapDegrees(player.yBodyRot - heading);
+			heading = player.yBodyRot;
+			airborne = !player.onGround();
+			braking = false;
+			tucking = player.isCrouching();
+			skid = 0;
+			height = y;
+			climb = dy;
+			if (skiing && player.level().isClientSide) {
+				SkiTerrain.Fit fit = SkiTerrain.fit(player.level(), x, y, z);
+				if (fit.valid()) {
+					gradX += (fit.gradX() - gradX) * 0.5;
+					gradZ += (fit.gradZ() - gradZ) * 0.5;
+				} else {
+					gradX *= 0.5;
+					gradZ *= 0.5;
+				}
+				if (!airborne) {
+					climb = gradX * dx + gradZ * dz;
+					height = fit.valid() ? fit.height() : y;
+					if (wasAirborne) {
+						impact = (float) Math.max(0, (climb - lastClimb) / Math.sqrt(1 + gradX * gradX + gradZ * gradZ));
+					}
+				}
+			}
+		}
+
+		if (!able(player)) {
+			skiing = false;
+		} else if (player.onGround()) {
+			if (SkiTerrain.onSkiSurface(player)) {
+				skiing = true;
+			} else if (speed < 0.08) {
+				// Off the snow the skis grind to a halt, and then it is back to walking.
+				skiing = false;
+			}
+		}
+
+		if (player.level().isClientSide) {
+			draw(player, y, moved);
+			if (clientHook != null && (skiing || amount > 0)) {
+				clientHook.accept(player, this);
+			}
+		}
+		impact = 0;
+
+		System.arraycopy(pastX, 0, pastX, 1, HISTORY - 1);
+		System.arraycopy(pastZ, 0, pastZ, 1, HISTORY - 1);
+		pastX[0] = x;
+		pastZ[0] = z;
+		lastX = x;
+		lastY = y;
+		lastZ = z;
+		lastClimb = climb;
+		wasAirborne = airborne;
+		seen = true;
+	}
+
+	/** Moves what is drawn a tick on. */
+	private void draw(Player player, double y, boolean moved) {
+		amountO = amount;
+		rollO = roll;
+		pitchO = pitch;
+		tuckO = tuck;
+		brakeO = brake;
+		airO = air;
+		rushO = rush;
+		compressO = compress;
+		phaseO = phase;
+		shownO = shown;
+		hit = impact;
+
+		amount = Mth.approach(amount, skiing ? 1 : 0, 0.15F);
+		if (amount <= 0 && amountO <= 0) {
+			roll = pitch = tuck = brake = air = rush = compress = compressSpeed = 0;
+			shown = shownO = y;
+			return;
+		}
+		// Vanilla's walking bob has no business on skis.
+		player.bob *= 1 - amount;
+
+		float yaw = heading * Mth.DEG_TO_RAD;
+		double headX = -Mth.sin(yaw), headZ = Mth.cos(yaw);
+
+		// Lean into the turn as far as the turn pulls: tan(lean) = speed * turning rate / gravity.
+		float rollTarget = 0;
+		if (skiing) {
+			rollTarget = airborne ? Mth.clamp(turn * 1.5F, -15, 15)
+					: Mth.clamp((float) Math.atan(speed * turn * Mth.DEG_TO_RAD / 0.09) * Mth.RAD_TO_DEG, -40, 40);
+		}
+		roll += (rollTarget - roll) * 0.25F;
+
+		// Nose down with the slope, or half way with the flight path in the air.
+		float pitchTarget = 0;
+		if (skiing) {
+			pitchTarget = airborne ? (float) -Math.atan2(climb, Math.max(speed, 0.2)) * Mth.RAD_TO_DEG * 0.5F
+					: (float) -Math.atan(gradX * headX + gradZ * headZ) * Mth.RAD_TO_DEG;
+		}
+		pitch += (Mth.clamp(pitchTarget, -50, 50) - pitch) * 0.3F;
+
+		tuck = Mth.approach(tuck, skiing && tucking ? 1 : 0, 0.12F);
+		brake = Mth.approach(brake, skiing && braking && !airborne ? 1 : 0, 0.2F);
+		air = Mth.approach(air, skiing && airborne ? 1 : 0, 0.2F);
+		rush += ((float) speed - rush) * 0.3F;
+		if (!airborne) {
+			phase += speed * 2.2;
+		}
+
+		// The legs are a spring: they give on landing and where the ground turns upward, then push back.
+		float push = impact * 0.6F;
+		if (!airborne && !wasAirborne && !moved) {
+			push += (float) Mth.clamp(climb - lastClimb, -0.3, 0.3) * 0.6F;
+		}
+		compressSpeed += push;
+		compressSpeed -= compress * 0.22F + compressSpeed * 0.3F;
+		compress = Mth.clamp(compress + compressSpeed, -0.12F, 0.4F);
+
+		// Follow the smooth height, keeping the motion going between its corrections.
+		shown = moved || amountO <= 0 ? height : height * 0.7 + (shown + climb) * 0.3;
+		shown = Mth.clamp(shown, y - SINK, y + RISE);
+		if (moved || amountO <= 0) {
+			shownO = shown;
+		}
+	}
+
+	/**
+	 * The fall that a skier should be hurt for, having come down {@code distance}: only the part of the speed
+	 * that goes into the ground counts, so landing on a slope that falls away is soft.
+	 */
+	public float fallDistance(Player player, float distance) {
+		if (distance <= 0 || !SkisItem.wornBy(player) || !seen || !SkiTerrain.onSkiSurface(player)) {
+			return distance;
+		}
+		SkiTerrain.Fit fit = SkiTerrain.fit(player.level(), player.getX(), player.getY(), player.getZ());
+		if (!fit.valid()) {
+			return distance;
+		}
+		double vx = (player.getX() - pastX[HISTORY - 1]) / HISTORY, vz = (player.getZ() - pastZ[HISTORY - 1]) / HISTORY;
+		double vy = -Math.sqrt(2 * SkiPhysics.GRAVITY * distance);
+		double into = -(vy - fit.gradX() * vx - fit.gradZ() * vz) / Math.sqrt(1 + fit.gradX() * fit.gradX() + fit.gradZ() * fit.gradZ());
+		return into <= 0 ? 0 : (float) Math.min(distance, into * into / (2 * SkiPhysics.GRAVITY));
+	}
+
+	// For drawing, at a point between the last tick and this.
+
+	/** How much of a skier the player is, from 0 to 1. */
+	public float amount(float partialTick) {
+		return Mth.lerp(partialTick, amountO, amount);
+	}
+
+	/** Sideways lean in degrees, to the right if positive. */
+	public float roll(float partialTick) {
+		return Mth.lerp(partialTick, rollO, roll);
+	}
+
+	/** How far the ground ahead falls away, or the flight path does, in degrees. */
+	public float pitch(float partialTick) {
+		return Mth.lerp(partialTick, pitchO, pitch);
+	}
+
+	public float tuck(float partialTick) {
+		return Mth.lerp(partialTick, tuckO, tuck);
+	}
+
+	/** How far the skis are turned in to a snowplough, from 0 to 1. */
+	public float brake(float partialTick) {
+		return Mth.lerp(partialTick, brakeO, brake);
+	}
+
+	public float air(float partialTick) {
+		return Mth.lerp(partialTick, airO, air);
+	}
+
+	/** Smoothed speed. */
+	public float rush(float partialTick) {
+		return Mth.lerp(partialTick, rushO, rush);
+	}
+
+	/** How far the legs are pressed together, in blocks. */
+	public float compress(float partialTick) {
+		return Mth.lerp(partialTick, compressO, compress);
+	}
+
+	/** Distance covered on the snow, scaled for the chatter of the skis. */
+	public double phase(float partialTick) {
+		return Mth.lerp(partialTick, phaseO, phase);
+	}
+
+	/** How far forward the whole body leans, in degrees: with the slope, and more in a tuck. */
+	public float lean(float partialTick) {
+		return amount(partialTick) * (6 + Mth.clamp(pitch(partialTick) * 0.8F, -8, 40) + tuck(partialTick) * 8);
+	}
+
+	/** How far above the player's feet, which go from block to block, the skier is to be shown. */
+	public double lift(Player player, float partialTick) {
+		if (amount <= 0 && amountO <= 0) {
+			return 0;
+		}
+		return Mth.clamp(Mth.lerp(partialTick, shownO, shown) - Mth.lerp(partialTick, player.yo, player.getY()), -SINK, RISE);
+	}
+}

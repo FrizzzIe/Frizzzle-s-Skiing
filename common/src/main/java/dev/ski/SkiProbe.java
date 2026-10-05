@@ -1,0 +1,188 @@
+package dev.ski;
+
+import java.nio.charset.StandardCharsets;
+import java.util.UUID;
+import java.util.function.IntFunction;
+import java.util.function.IntToDoubleFunction;
+import java.util.function.IntUnaryOperator;
+
+import org.spongepowered.asm.mixin.MixinEnvironment;
+
+import com.mojang.authlib.GameProfile;
+
+import net.minecraft.core.BlockPos;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ClientInformation;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.util.Mth;
+import net.minecraft.world.entity.MoverType;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.SnowLayerBlock;
+import net.minecraft.world.phys.Vec3;
+
+/**
+ * Development aids. With {@code -Dski.probe=true}: once the server is up, builds a few pistes in the
+ * sky, sends a skier without a client down each of them and logs how that goes. It is the one way to watch
+ * the physics at work without anyone at the controls.
+ */
+public final class SkiProbe {
+	private static final String PROPERTY = "ski.probe";
+	/** Where the pistes are built: all of them start here and run towards positive z. */
+	private static final int X = 0, Y = 280, Z = 0;
+	private static final int LENGTH = 170, DEPTH = 75;
+	/** The widest piste built, which every narrower one after it has to clear away. */
+	private static final int WIDEST = 40;
+	/** Where along the piste a pillar four blocks high stands, a block to the side of the line. */
+	private static int pillar = Integer.MIN_VALUE;
+	private static final UUID SKIER = UUID.nameUUIDFromBytes("ski probe".getBytes(StandardCharsets.UTF_8));
+
+	private SkiProbe() {
+	}
+
+	/** What the skier is told to do at a tick. */
+	private record Input(float forward, float left, boolean jump, boolean tuck, float yaw) {
+		static final Input NONE = new Input(0, 0, false, false, 0);
+		static final Input PUSH = new Input(1, 0, false, false, 0);
+		static final Input BRAKE = new Input(-1, 0, false, false, 0);
+	}
+
+	/**
+	 * With {@code -Dski.audit=true}, loads every class that a mixin is for, so that one that does not fit its
+	 * class fails here and now, and not when a player first puts skis on.
+	 */
+	public static void audit() {
+		if (Boolean.getBoolean("ski.audit")) {
+			MixinEnvironment.getCurrentEnvironment().audit();
+			Ski.LOGGER.info("[audit] every mixin has been applied");
+		}
+	}
+
+	public static void onServerStarted(MinecraftServer server) {
+		audit();
+		if (!Boolean.getBoolean(PROPERTY)) {
+			return;
+		}
+		try {
+			ServerLevel level = server.overworld();
+			// Height of the ground, in half blocks below the start, at each block along the piste.
+			run(level, "flat: push 60, coast 40, brake", z -> 0, 160, 5, tick -> tick < 60 ? Input.PUSH : tick < 100 ? Input.NONE : Input.BRAKE);
+			run(level, "1 in 2, then flat", z -> z < 8 ? 0 : z < 88 ? -((z - 8) / 2) * 2 : -80, 160, 5, tick -> tick < 25 ? Input.PUSH : Input.NONE);
+			run(level, "1 in 1, then flat", z -> z < 8 ? 0 : z < 58 ? -(z - 8) * 2 : -100, 110, 5, tick -> tick < 25 ? Input.PUSH : Input.NONE);
+			run(level, "1 in 4 of half blocks", z -> z < 8 ? 0 : z < 128 ? -((z - 8) / 2) : -60, 200, 5, tick -> tick < 25 ? Input.PUSH : Input.NONE);
+			run(level, "1 in 2, tucked", z -> z < 8 ? 0 : z < 150 ? -((z - 8) / 2) * 2 : -142, 150, 10,
+					tick -> new Input(tick < 25 ? 1 : 0, 0, false, tick >= 25, 0));
+			run(level, "kicker", z -> z < 8 ? 0 : z < 58 ? -((z - 8) / 2) * 2 : z < 68 ? -50 : z < 74 ? -50 + (z - 68) : z < 84 ? -400 : z < 150 ? -56 - ((z - 84) / 2) * 2 : -122,
+					150, 1, tick -> tick < 25 ? Input.PUSH : Input.NONE);
+			run(level, "jump on the flat at tick 50", z -> 0, 90, 1, tick -> new Input(tick < 50 ? 1 : 0, 0, tick == 50, false, 0));
+			run(level, "jump at speed on 1 in 2 at tick 60", z -> z < 8 ? 0 : -((z - 8) / 2) * 2, 100, 1,
+					tick -> new Input(tick < 25 ? 1 : 0, 0, tick == 60, false, 0));
+			run(level, "down 1 in 2 and up again", z -> z < 8 ? 0 : z < 48 ? -((z - 8) / 2) * 2 : z < 60 ? -40 : -40 + ((z - 60) / 2) * 2, 260, 5,
+					tick -> tick < 25 ? Input.PUSH : Input.NONE);
+			run(level, 40, "turning across 1 in 2: left at tick 50, right at 80, left at 110", z -> z < 8 ? 0 : -((z - 8) / 2) * 2, 140, 2,
+					tick -> new Input(tick < 25 ? 1 : 0, 0, false, false, tick < 50 ? 0 : tick < 80 ? -70 : tick < 110 ? 70 : -70));
+			run(level, "braking on 1 in 2 from tick 60", z -> z < 8 ? 0 : -((z - 8) / 2) * 2, 160, 5, tick -> tick < 25 ? Input.PUSH : tick < 60 ? Input.NONE : Input.BRAKE);
+			run(level, "into a wall", z -> z < 14 ? 0 : 6, 70, 2, tick -> Input.PUSH);
+			run(level, "off a cliff of 6 at speed", z -> z < 8 ? 0 : z < 48 ? -((z - 8) / 2) * 2 : z < 56 ? -40 : z < 100 ? -52 - ((z - 56) / 2) * 2 : -96, 150, 1,
+					tick -> tick < 25 ? Input.PUSH : Input.NONE);
+			pillar = 30;
+			run(level, "1 in 2 with a pillar of 4 beside the line", z -> z < 8 ? 0 : -((z - 8) / 2) * 2, 80, 2, tick -> tick < 25 ? Input.PUSH : Input.NONE);
+			pillar = Integer.MIN_VALUE;
+			run(level, "climbing 1 in 4 of half blocks", z -> z < 8 ? 0 : (z - 8) / 2, 200, 10, tick -> Input.PUSH);
+		} catch (RuntimeException e) {
+			Ski.LOGGER.error("[probe] failed", e);
+		}
+		server.halt(false);
+	}
+
+	private static void run(ServerLevel level, String name, IntUnaryOperator halves, int ticks, int every, IntFunction<Input> inputs) {
+		run(level, 5, name, halves, ticks, every, inputs);
+	}
+
+	private static void run(ServerLevel level, int halfWidth, String name, IntUnaryOperator halves, int ticks, int every, IntFunction<Input> inputs) {
+		build(level, halfWidth, z -> halves.applyAsInt(z) * 0.5);
+		ServerPlayer player = new ServerPlayer(level.getServer(), level, new GameProfile(SKIER, "skier"), ClientInformation.createDefault());
+		player.getInventory().armor.set(0, new ItemStack(SkiItems.SKIS));
+		player.setPos(X + 0.5, Y + 0.2, Z + 3.5);
+		player.setYRot(0);
+		player.setDeltaMovement(Vec3.ZERO);
+		player.move(MoverType.SELF, new Vec3(0, -0.5, 0));
+		SkiState state = SkiState.of(player);
+		state.tick(player);
+
+		Ski.LOGGER.info("[probe] ---- {} ----", name);
+		Ski.LOGGER.info("[probe] tick      x      z  feet-y  smooth  ground   speed   climb  slope heading state");
+		double topSpeed = 0, jolt = 0, lastHeight = state.height, lastRise = 0;
+		int flying = 0, flights = 0, grounded = 0;
+		boolean wasFlying = false;
+		for (int tick = 0; tick < ticks; tick++) {
+			Input input = inputs.apply(tick);
+			player.setYRot(input.yaw());
+			player.setShiftKeyDown(input.tuck());
+			if (input.jump() && player.onGround()) {
+				player.jumpFromGround();
+			}
+			if (state.skiing) {
+				SkiPhysics.move(player, state, new Vec3(input.left(), 0, input.forward()), input.jump());
+			}
+			float impact = state.impact;
+			state.tick(player);
+
+			double heading = state.heading * Mth.DEG_TO_RAD;
+			double slope = -state.gradX * Mth.sin((float) heading) + state.gradZ * Mth.cos((float) heading);
+			topSpeed = Math.max(topSpeed, state.speed);
+			// What the eye feels of the ground: how much the rise of the smooth height changes from tick to tick.
+			double rise = state.height - lastHeight;
+			grounded = state.airborne ? 0 : grounded + 1;
+			if (grounded > 3) {
+				jolt = Math.max(jolt, Math.abs(rise - lastRise));
+			}
+			lastRise = rise;
+			lastHeight = state.height;
+			if (state.airborne) {
+				flying++;
+				if (!wasFlying) {
+					flights++;
+				}
+			}
+			wasFlying = state.airborne;
+			if (tick % every == 0 || impact > 0) {
+				Ski.LOGGER.info("[probe] {} {} {} {} {} {} {} {} {} {} {}{}{}{}", String.format("%4d", tick), String.format("%6.2f", player.getX() - X), String.format("%6.2f", player.getZ() - Z),
+						String.format("%7.2f", player.getY() - Y), String.format("%7.2f", state.height - Y), String.format("%7.2f", state.ground - Y),
+						String.format("%7.3f", state.speed), String.format("%7.3f", state.climb), String.format("%6.2f", slope), String.format("%7.1f", state.heading),
+						state.airborne ? "air" : state.contact ? "snow" : "light", state.skiing ? "" : " (walking)", state.braking ? " braking" : "",
+						impact > 0 ? String.format(" impact %.2f", impact) : "");
+			}
+			if (player.getY() < Y - DEPTH - 20) {
+				Ski.LOGGER.info("[probe] fell off the piste");
+				break;
+			}
+		}
+		Ski.LOGGER.info("[probe] {}: top speed {}, {} ticks in the air in {} flights, end x {} z {}, greatest jolt on the snow {}", name,
+				String.format("%.3f", topSpeed), flying, flights, String.format("%.2f", player.getX() - X), String.format("%.2f", player.getZ() - Z),
+				String.format("%.3f", jolt));
+	}
+
+	/** Builds a piste of snow, of the height given for each block along it, in the place of whatever is there. */
+	private static void build(ServerLevel level, int halfWidth, IntToDoubleFunction height) {
+		BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+		for (int z = -3; z < LENGTH; z++) {
+			double top = height.applyAsDouble(Math.max(0, z));
+			int whole = Mth.floor(top + 1.0E-6);
+			boolean half = top - whole > 0.25;
+			for (int x = -Math.max(halfWidth, WIDEST); x <= Math.max(halfWidth, WIDEST); x++) {
+				for (int y = Y - DEPTH - 2; y <= Y + 12; y++) {
+					int relative = y - Y;
+					level.setBlock(pos.set(X + x, y, Z + z),
+							Math.abs(x) > halfWidth ? Blocks.AIR.defaultBlockState()
+									: z == pillar && x == 2 && relative >= whole && relative < whole + 4 ? Blocks.SPRUCE_LOG.defaultBlockState()
+									: relative < whole && relative >= whole - 3 ? Blocks.SNOW_BLOCK.defaultBlockState()
+									: relative == whole && half ? Blocks.SNOW.defaultBlockState().setValue(SnowLayerBlock.LAYERS, 4) : Blocks.AIR.defaultBlockState(),
+							Block.UPDATE_CLIENTS);
+				}
+			}
+		}
+	}
+}

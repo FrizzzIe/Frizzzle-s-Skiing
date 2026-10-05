@@ -1,0 +1,65 @@
+package dev.ski.mixin;
+
+import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Unique;
+import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.ModifyVariable;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+
+import com.llamalad7.mixinextras.injector.ModifyReturnValue;
+
+import dev.ski.SkiPhysics;
+import dev.ski.SkiPlayer;
+import dev.ski.SkiState;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.Vec3;
+
+/** Gives every player a skiing state, and hands their movement to the skis while they are on them. */
+@Mixin(Player.class)
+public abstract class PlayerMixin extends LivingEntity implements SkiPlayer {
+	@Unique
+	private final SkiState ski$state = new SkiState();
+
+	private PlayerMixin(EntityType<? extends LivingEntity> type, Level level) {
+		super(type, level);
+	}
+
+	@Override
+	public SkiState ski$state() {
+		return ski$state;
+	}
+
+	@Inject(method = "tick", at = @At("TAIL"))
+	private void ski$tick(CallbackInfo ci) {
+		ski$state.tick((Player) (Object) this);
+	}
+
+	@Inject(method = "travel", at = @At("HEAD"), cancellable = true)
+	private void ski$travel(Vec3 input, CallbackInfo ci) {
+		if (SkiPhysics.travel((Player) (Object) this, input, jumping)) {
+			ci.cancel();
+		}
+	}
+
+	@ModifyVariable(method = "causeFallDamage", at = @At("HEAD"), argsOnly = true, ordinal = 0)
+	private float ski$landOnSlope(float distance) {
+		return ski$state.fallDistance((Player) (Object) this, distance);
+	}
+
+	@Inject(method = "playStepSound", at = @At("HEAD"), cancellable = true)
+	private void ski$noSteps(CallbackInfo ci) {
+		if (ski$state.skiing) {
+			ci.cancel();
+		}
+	}
+
+	/** Crouching on skis is a tuck, not a way to keep off an edge. */
+	@ModifyReturnValue(method = "isStayingOnGroundSurface", at = @At("RETURN"))
+	private boolean ski$goOverEdges(boolean staying) {
+		return staying && !ski$state.skiing;
+	}
+}

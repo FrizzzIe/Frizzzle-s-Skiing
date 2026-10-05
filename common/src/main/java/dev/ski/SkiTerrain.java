@@ -1,0 +1,197 @@
+package dev.ski;
+
+import java.util.Arrays;
+
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.tags.TagKey;
+import net.minecraft.util.Mth;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BooleanProperty;
+import net.minecraft.world.level.block.state.properties.Property;
+import net.minecraft.world.phys.shapes.Shapes;
+import net.minecraft.world.phys.shapes.VoxelShape;
+
+/**
+ * What the ground is like under a skier. Blocks make a staircase of any slope, so skiing is done on a plane
+ * fitted through the ground around the skier instead: that gives a slope to slide down and a height that
+ * changes smoothly. A step of a whole block is still a bump after that, only a rounded one.
+ */
+public final class SkiTerrain {
+	/** Blocks that skis slide on. Blocks with snow lying on them count as well. */
+	public static final TagKey<Block> SKI_SURFACE = TagKey.create(Registries.BLOCK, Ski.id("ski_surface"));
+
+	/** The ground is sampled this far around, at points this far apart: four to a block, to see half blocks. */
+	private static final double RADIUS = 3.0;
+	private static final double SPACING = 0.5;
+	/** The steepest slope that is reported, as a rise per block. */
+	private static final double MAX_GRADIENT = 2.0;
+	/** The most that the ground may rise or fall from one sample to the next and still be the same ground. */
+	private static final double STEP = 2.01;
+	/** How far above and below a skier's feet the ground under them is looked for. */
+	private static final double REACH_UP = 0.75, REACH_DOWN = 2.5;
+
+	private SkiTerrain() {
+	}
+
+	/** A plane through the ground: its height at the place asked about, and how much it rises per block. */
+	public record Fit(boolean valid, double height, double gradX, double gradZ) {
+		public static final Fit NONE = new Fit(false, 0, 0, 0);
+	}
+
+	public static boolean onSkiSurface(Player player) {
+		Level level = player.level();
+		BlockPos pos = player.getOnPos();
+		return isSkiSurface(level.getBlockState(pos)) || isSkiSurface(level.getBlockState(pos.above()));
+	}
+
+	private static boolean isSkiSurface(BlockState state) {
+		if (state.is(SKI_SURFACE)) {
+			return true;
+		}
+		// Snowy grass and the like, of any mod.
+		for (Property<?> property : state.getProperties()) {
+			if (property instanceof BooleanProperty flag && (property.getName().equals("snowy") || property.getName().equals("snow")) && state.getValue(flag)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * The height of the ground at a point: the top of a block there with room above it, the one nearest to
+	 * {@code y} of those no further than {@code up} above and {@code down} below it. NaN if there is none, as
+	 * inside a wall or over a drop.
+	 */
+	public static double height(Level level, double x, double y, double z, double up, double down, BlockPos.MutableBlockPos pos) {
+		int blockX = Mth.floor(x), blockZ = Mth.floor(z);
+		double localX = x - blockX, localZ = z - blockZ;
+		int top = Mth.floor(y + up), bottom = Mth.floor(y - down);
+		boolean covered = !Double.isInfinite(top(level, pos.set(blockX, top + 1, blockZ), localX, localZ));
+		double best = Double.NaN, off = Double.POSITIVE_INFINITY;
+		for (int blockY = top; blockY >= bottom; blockY--) {
+			double height = top(level, pos.set(blockX, blockY, blockZ), localX, localZ);
+			if (Double.isInfinite(height)) {
+				covered = false;
+				continue;
+			}
+			height += blockY;
+			if (!covered && height <= y + up && height >= y - down) {
+				if (Math.abs(height - y) >= off) {
+					break;
+				}
+				best = height;
+				off = Math.abs(height - y);
+			}
+			covered = true;
+			if (height < y - off) {
+				break;
+			}
+		}
+		return best;
+	}
+
+	/** How high a block reaches at a point within it, or negative infinity if it is not in the way there. */
+	private static double top(Level level, BlockPos pos, double localX, double localZ) {
+		BlockState state = level.getBlockState(pos);
+		if (state.isAir()) {
+			return Double.NEGATIVE_INFINITY;
+		}
+		// Skis ride on powder snow, which otherwise only holds up what stands on it.
+		VoxelShape shape = state.is(Blocks.POWDER_SNOW) ? Shapes.block() : state.getCollisionShape(level, pos);
+		return shape.isEmpty() ? Double.NEGATIVE_INFINITY : shape.max(Direction.Axis.Y, localZ, localX);
+	}
+
+	/**
+	 * Fits a plane through the ground around a point by least squares, giving the nearer ground more say.
+	 *
+	 * <p>The ground is sampled at places fixed in the world and weighted by a smooth function of how far they
+	 * are from the point, falling to nothing at {@link #RADIUS}. So the plane turns smoothly as the point
+	 * moves: no sample comes or goes with any weight, and none changes height on the way.
+	 *
+	 * <p>What counts as the ground is what can be got to from under the point without a step of more than
+	 * {@link #STEP} from one sample to the next. A wall, a tree or the foot of a cliff is not part of the slope.
+	 */
+	public static Fit fit(Level level, double x, double y, double z) {
+		BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+		int fromI = Mth.floor((x - RADIUS) / SPACING - 0.5) + 1, toI = Mth.floor((x + RADIUS) / SPACING - 0.5);
+		int fromJ = Mth.floor((z - RADIUS) / SPACING - 0.5) + 1, toJ = Mth.floor((z + RADIUS) / SPACING - 0.5);
+		int width = toI - fromI + 1, depth = toJ - fromJ + 1;
+		double[] heights = new double[width * depth];
+		Arrays.fill(heights, Double.NaN);
+		int[] reached = new int[width * depth];
+		int count = 0;
+
+		// Start from the four samples around the point, on whatever is under it.
+		int nearI = Mth.floor(x / SPACING - 0.5) - fromI, nearJ = Mth.floor(z / SPACING - 0.5) - fromJ;
+		for (int corner = 0; corner < 4; corner++) {
+			int i = nearI + (corner & 1), j = nearJ + (corner >> 1);
+			if (i < 0 || i >= width || j < 0 || j >= depth) {
+				continue;
+			}
+			double height = height(level, (fromI + i + 0.5) * SPACING, y, (fromJ + j + 0.5) * SPACING, REACH_UP, REACH_DOWN, pos);
+			if (!Double.isNaN(height)) {
+				heights[i * depth + j] = height;
+				reached[count++] = i * depth + j;
+			}
+		}
+		for (int next = 0; next < count; next++) {
+			int i = reached[next] / depth, j = reached[next] % depth;
+			double from = heights[reached[next]];
+			for (int side = 0; side < 4; side++) {
+				int besideI = i + (side == 0 ? 1 : side == 1 ? -1 : 0), besideJ = j + (side == 2 ? 1 : side == 3 ? -1 : 0);
+				if (besideI < 0 || besideI >= width || besideJ < 0 || besideJ >= depth || !Double.isNaN(heights[besideI * depth + besideJ])) {
+					continue;
+				}
+				double sampleX = (fromI + besideI + 0.5) * SPACING, sampleZ = (fromJ + besideJ + 0.5) * SPACING;
+				if ((sampleX - x) * (sampleX - x) + (sampleZ - z) * (sampleZ - z) >= RADIUS * RADIUS) {
+					continue;
+				}
+				double height = height(level, sampleX, from, sampleZ, STEP, STEP, pos);
+				if (!Double.isNaN(height)) {
+					heights[besideI * depth + besideJ] = height;
+					reached[count++] = besideI * depth + besideJ;
+				}
+			}
+		}
+
+		double sw = 0, sx = 0, sz = 0, sxx = 0, sxz = 0, szz = 0, sh = 0, sxh = 0, szh = 0;
+		for (int next = 0; next < count; next++) {
+			double dx = (fromI + reached[next] / depth + 0.5) * SPACING - x, dz = (fromJ + reached[next] % depth + 0.5) * SPACING - z;
+			double near = Math.max(0, 1 - (dx * dx + dz * dz) / (RADIUS * RADIUS));
+			double height = heights[reached[next]] - y;
+			double weight = near * near;
+			sw += weight;
+			sx += weight * dx;
+			sz += weight * dz;
+			sxx += weight * dx * dx;
+			sxz += weight * dx * dz;
+			szz += weight * dz * dz;
+			sh += weight * height;
+			sxh += weight * dx * height;
+			szh += weight * dz * height;
+		}
+		if (count < 20) {
+			return Fit.NONE;
+		}
+		// Normal equations of height = a + b dx + c dz, solved by Cramer's rule.
+		double det = sw * (sxx * szz - sxz * sxz) - sx * (sx * szz - sxz * sz) + sz * (sx * sxz - sxx * sz);
+		if (det < 0.05 * sw * sw * sw) {
+			return Fit.NONE;
+		}
+		double a = (sh * (sxx * szz - sxz * sxz) - sx * (sxh * szz - sxz * szh) + sz * (sxh * sxz - sxx * szh)) / det;
+		double b = (sw * (sxh * szz - szh * sxz) - sh * (sx * szz - sxz * sz) + sz * (sx * szh - sxh * sz)) / det;
+		double c = (sw * (sxx * szh - sxz * sxh) - sx * (sx * szh - sxh * sz) + sh * (sx * sxz - sxx * sz)) / det;
+		double gradient = Math.sqrt(b * b + c * c);
+		if (gradient > MAX_GRADIENT) {
+			b *= MAX_GRADIENT / gradient;
+			c *= MAX_GRADIENT / gradient;
+		}
+		return new Fit(true, y + a, b, c);
+	}
+}
