@@ -21,6 +21,8 @@ public final class SkiState {
 	 * for the first and the last of a flight, when the skier is already or still above them.
 	 */
 	private static final double SINK = 1.25, RISE = 1.6;
+	/** How deep a skier is shown to run in powder snow, in blocks. They are held up by it all the same. */
+	private static final float POWDER = 0.4F;
 	private static final int HISTORY = 4;
 
 	/** Set by the client to add particles and sounds, called at the end of the tick of a player seen skiing. */
@@ -45,6 +47,13 @@ public final class SkiState {
 	public float impact;
 	/** The impact of the last tick, left for the client hook. */
 	public float hit;
+	/** Which way the skier throws their weight: 1 forward, -1 back. Set by the client that moves them, from its keys. */
+	public int weight;
+	/** How far over forwards the skier has turned since leaving the ground, in degrees, and by how much a tick. */
+	public float flip, spin;
+	/** The turns head over heels that were landed this tick, forwards if positive, and whether it was not the skis that landed. */
+	public int landed;
+	public boolean crashed;
 
 	// What the physics keeps.
 
@@ -74,6 +83,8 @@ public final class SkiState {
 	private float tuck, tuckO;
 	private float brake, brakeO;
 	private float air, airO;
+	private float over, overO;
+	private float sunk, sunkO;
 	private float rush, rushO;
 	private float compress, compressO, compressSpeed;
 	private double phase, phaseO;
@@ -122,6 +133,7 @@ public final class SkiState {
 			speed = Math.sqrt(dx * dx + dz * dz);
 			turn = moved ? 0 : Mth.wrapDegrees(player.yBodyRot - heading);
 			heading = player.yBodyRot;
+			flip = spin = 0;
 			airborne = !player.onGround();
 			braking = false;
 			tucking = player.isCrouching();
@@ -158,6 +170,10 @@ public final class SkiState {
 			}
 		}
 
+		// A turn that has been landed is counted off, which is nothing to draw.
+		overO = over + 360 * Math.round((flip - over) / 360);
+		over = flip;
+
 		if (player.level().isClientSide) {
 			draw(player, y, moved);
 			if (clientHook != null && (skiing || amount > 0)) {
@@ -165,6 +181,8 @@ public final class SkiState {
 			}
 		}
 		impact = 0;
+		landed = 0;
+		crashed = false;
 
 		System.arraycopy(pastX, 0, pastX, 1, HISTORY - 1);
 		System.arraycopy(pastZ, 0, pastZ, 1, HISTORY - 1);
@@ -191,11 +209,12 @@ public final class SkiState {
 		compressO = compress;
 		phaseO = phase;
 		shownO = shown;
+		sunkO = sunk;
 		hit = impact;
 
 		amount = Mth.approach(amount, skiing ? 1 : 0, 0.15F);
 		if (amount <= 0 && amountO <= 0) {
-			roll = pitch = tuck = brake = air = rush = compress = compressSpeed = 0;
+			roll = pitch = tuck = brake = air = rush = compress = compressSpeed = sunk = 0;
 			shown = shownO = y;
 			return;
 		}
@@ -227,6 +246,7 @@ public final class SkiState {
 		tuck = Mth.approach(tuck, skiing && tucking ? 1 : 0, 0.12F);
 		brake = Mth.approach(brake, skiing && braking && !airborne ? 1 : 0, 0.2F);
 		air = Mth.approach(air, skiing && airborne ? 1 : 0, 0.2F);
+		sunk += ((skiing && !airborne && SkiTerrain.surface(player) == SkiTerrain.Surface.POWDER ? POWDER : 0) - sunk) * 0.3F;
 		rush += ((float) speed - rush) * 0.3F;
 		if (!airborne) {
 			phase += speed * 2.2;
@@ -298,6 +318,16 @@ public final class SkiState {
 		return Mth.lerp(partialTick, airO, air);
 	}
 
+	/** How deep the skier runs in powder snow, in blocks. */
+	public float sunk(float partialTick) {
+		return Mth.lerp(partialTick, sunkO, sunk);
+	}
+
+	/** How far the skier is turned over forwards, in degrees. */
+	public float flip(float partialTick) {
+		return Mth.lerp(partialTick, overO, over);
+	}
+
 	/** Smoothed speed. */
 	public float rush(float partialTick) {
 		return Mth.lerp(partialTick, rushO, rush);
@@ -323,6 +353,6 @@ public final class SkiState {
 		if (amount <= 0 && amountO <= 0) {
 			return 0;
 		}
-		return Mth.clamp(Mth.lerp(partialTick, shownO, shown) - Mth.lerp(partialTick, player.yo, player.getY()), -SINK, RISE);
+		return Mth.clamp(Mth.lerp(partialTick, shownO, shown) - Mth.lerp(partialTick, player.yo, player.getY()), -SINK, RISE) - sunk(partialTick);
 	}
 }

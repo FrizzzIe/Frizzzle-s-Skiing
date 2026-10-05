@@ -48,8 +48,20 @@ public record SkiPose(float amount, float knee, float body, float neckY, float h
 		return new SkiPose(amount, knee, body, neckY, hipY, hipZ, amount * (0.05F + 0.15F * brake), 0.22F * brake, skiPitch, armX, armZ);
 	}
 
-	/** Leans a player about their feet: into the turn, and down the hill. To be done before the model is flipped. */
+	/** How far above the feet the point is that a skier turns over about, in blocks. */
+	public static final float MIDDLE = 0.9F;
+
+	/**
+	 * Leans a player about their feet: into the turn, and down the hill. One turning over in the air does that
+	 * about their middle. To be done before the model is flipped.
+	 */
 	public static void lean(PoseStack pose, SkiState state, float partialTick) {
+		float flip = state.flip(partialTick);
+		if (flip != 0) {
+			pose.translate(0, MIDDLE, 0);
+			pose.mulPose(Axis.XP.rotationDegrees(-flip));
+			pose.translate(0, -MIDDLE, 0);
+		}
 		pose.mulPose(Axis.ZP.rotationDegrees(-state.roll(partialTick)));
 		pose.mulPose(Axis.XP.rotationDegrees(-state.lean(partialTick)));
 	}

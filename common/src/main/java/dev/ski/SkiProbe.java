@@ -39,6 +39,8 @@ public final class SkiProbe {
 	private static int pillar = Integer.MIN_VALUE;
 	/** What the piste is made of. */
 	private static Block surface = Blocks.SNOW_BLOCK;
+	/** Which way the skier throws their weight, by how many ticks they have been in the air. */
+	private static IntUnaryOperator weight = aloft -> 0;
 	private static final UUID SKIER = UUID.nameUUIDFromBytes("ski probe".getBytes(StandardCharsets.UTF_8));
 
 	private SkiProbe() {
@@ -69,6 +71,7 @@ public final class SkiProbe {
 		}
 		try {
 			ServerLevel level = server.overworld();
+			stowing(level);
 			// Height of the ground, in half blocks below the start, at each block along the piste.
 			run(level, "flat: push 60, coast 40, brake", z -> 0, 160, 5, tick -> tick < 60 ? Input.PUSH : tick < 100 ? Input.NONE : Input.BRAKE);
 			run(level, "1 in 2, then flat", z -> z < 8 ? 0 : z < 88 ? -((z - 8) / 2) * 2 : -80, 160, 5, tick -> tick < 25 ? Input.PUSH : Input.NONE);
@@ -102,11 +105,44 @@ public final class SkiProbe {
 			run(level, "mountain of 60 at 1 in 2, kicker of 3 at 1 in 2, pushing on all the way", gentleMountain, 220, 20, tick -> Input.PUSH);
 			run(level, "1 in 2 for 20, then flat for 190", z -> z < 8 ? 0 : z < 48 ? -((z - 8) / 2) * 2 : -40, 400, 20, tick -> tick < 25 ? Input.PUSH : Input.NONE);
 			run(level, "1 in 1 for 30, then 1 in 8", z -> z < 8 ? 0 : z < 38 ? -(z - 8) * 2 : z < 218 ? -60 - (z - 38) / 4 : -105, 180, 10, tick -> tick < 25 ? Input.PUSH : Input.NONE);
+			// Turns on the flat, where nothing but the edges has a say in what speed is left after them.
+			IntUnaryOperator runOut = z -> z < 8 ? 0 : z < 48 ? -((z - 8) / 2) * 2 : -40;
+			run(level, 40, "sweeping through 90 on the flat, 3 a tick from tick 90", runOut, 132, 2,
+					tick -> new Input(tick < 25 ? 1 : 0, 0, false, false, -Mth.clamp((tick - 90) * 3, 0, 90)));
+			run(level, 40, "turning 90 on the flat at once at tick 90", runOut, 124, 2, tick -> new Input(tick < 25 ? 1 : 0, 0, false, false, tick < 90 ? 0 : -90));
+			run(level, 40, "turning right about on the flat at once at tick 90", runOut, 140, 2, tick -> new Input(tick < 25 ? 1 : 0, 0, false, false, tick < 90 ? 0 : 180));
+			IntUnaryOperator shortRunOut = z -> z < 8 ? 0 : z < 18 ? -((z - 8) / 2) * 2 : -10;
+			run(level, 40, "slowly, sweeping through 90 on the flat, 6 a tick from tick 70", shortRunOut, 100, 2,
+					tick -> new Input(tick < 25 ? 1 : 0, 0, false, false, -Mth.clamp((tick - 70) * 6, 0, 90)));
+			run(level, 40, "slowly, turning 90 on the flat at once at tick 70", shortRunOut, 100, 2, tick -> new Input(tick < 25 ? 1 : 0, 0, false, false, tick < 70 ? 0 : -90));
+			run(level, 40, "slowly, turning right about on the flat at once at tick 70", shortRunOut, 110, 2, tick -> new Input(tick < 25 ? 1 : 0, 0, false, false, tick < 70 ? 0 : 180));
+			// Turning over in the air, off the kicker that gives the longest flight.
+			weight = aloft -> aloft > 0 && aloft <= 22 ? 1 : 0;
+			run(level, "front flip: weight forward for the first 22 ticks of the flight", steepKicker, 160, 200, tick -> tick < 25 ? Input.PUSH : Input.NONE);
+			weight = aloft -> aloft > 0 && aloft <= 42 ? -1 : 0;
+			run(level, "back flips: weight back for the first 42 ticks of the flight", steepKicker, 160, 200, tick -> tick < 25 ? Input.PUSH : Input.NONE);
+			weight = aloft -> aloft > 0 && aloft <= 8 ? 1 : 0;
+			run(level, "left half way over: weight forward for 8 ticks", steepKicker, 160, 200, tick -> tick < 25 ? Input.PUSH : Input.NONE);
+			weight = aloft -> aloft > 0 && aloft <= 8 ? 1 : aloft > 20 && aloft <= 28 ? -1 : 0;
+			run(level, "thought better of it: weight forward for 8 ticks, and back for 8 later", steepKicker, 160, 200, tick -> tick < 25 ? Input.PUSH : Input.NONE);
+			weight = aloft -> aloft > 0 ? 1 : 0;
+			run(level, "weight forward all the way down", steepKicker, 160, 200, tick -> tick < 25 ? Input.PUSH : Input.NONE);
+			run(level, "weight forward in a hop on the flat", z -> 0, 90, 200, tick -> new Input(tick < 50 ? 1 : 0, 0, tick == 50, false, 0));
+			weight = aloft -> 0;
 			surface = Blocks.PACKED_ICE;
 			run(level, "ice, flat: push 60, coast 100, brake", z -> 0, 220, 10, tick -> tick < 60 ? Input.PUSH : tick < 160 ? Input.NONE : Input.BRAKE);
 			run(level, "ice, 1 in 2 for 20, then flat for 190", z -> z < 8 ? 0 : z < 48 ? -((z - 8) / 2) * 2 : -40, 400, 20, tick -> tick < 25 ? Input.PUSH : Input.NONE);
 			run(level, 40, "ice, turning across 1 in 2: left at tick 50, right at 80, left at 110", z -> z < 8 ? 0 : -((z - 8) / 2) * 2, 140, 5,
 					tick -> new Input(tick < 25 ? 1 : 0, 0, false, false, tick < 50 ? 0 : tick < 80 ? -70 : tick < 110 ? 70 : -70));
+			// Powder snow, which lets through whoever falls on it, sneaks on it or walks into it from the side.
+			surface = Blocks.POWDER_SNOW;
+			run(level, "powder, flat: push 60, coast 40, brake", z -> 0, 160, 10, tick -> tick < 60 ? Input.PUSH : tick < 100 ? Input.NONE : Input.BRAKE);
+			run(level, "powder, 1 in 2 for 20, then flat for 190", z -> z < 8 ? 0 : z < 48 ? -((z - 8) / 2) * 2 : -40, 400, 20, tick -> tick < 25 ? Input.PUSH : Input.NONE);
+			run(level, "powder, 1 in 2, tucked", z -> z < 8 ? 0 : z < 150 ? -((z - 8) / 2) * 2 : -142, 150, 10,
+					tick -> new Input(tick < 25 ? 1 : 0, 0, false, tick >= 25, 0));
+			run(level, "powder, mountain of 60 at 1 in 1, kicker of 4 at 1 in 1", steepKicker, 200, 20, tick -> tick < 25 ? Input.PUSH : Input.NONE);
+			run(level, "powder, flat, tucked from tick 30", z -> 0, 80, 10, tick -> new Input(tick < 30 ? 1 : 0, 0, false, tick >= 30, 0));
+			run(level, "powder, up a step of one block", z -> z < 14 ? 0 : 2, 70, 5, tick -> Input.PUSH);
 			surface = Blocks.GRASS_BLOCK;
 			run(level, "grass, flat: push 60, coast 40, brake", z -> 0, 160, 10, tick -> tick < 60 ? Input.PUSH : tick < 100 ? Input.NONE : Input.BRAKE);
 			run(level, "grass, 1 in 2 for 20, then flat for 190", z -> z < 8 ? 0 : z < 48 ? -((z - 8) / 2) * 2 : -40, 400, 20, tick -> tick < 25 ? Input.PUSH : Input.NONE);
@@ -119,6 +155,19 @@ public final class SkiProbe {
 			Ski.LOGGER.error("[probe] failed", e);
 		}
 		server.halt(false);
+	}
+
+	/** Skis that are stepped out of are still where boots go, and are not skied on until stepped back into. */
+	private static void stowing(ServerLevel level) {
+		ServerPlayer player = new ServerPlayer(level.getServer(), level, new GameProfile(SKIER, "skier"), ClientInformation.createDefault());
+		ItemStack skis = new ItemStack(SkiItems.SKIS);
+		player.getInventory().armor.set(0, skis);
+		boolean on = SkisItem.wornBy(player);
+		SkisItem.stow(skis, true);
+		boolean off = SkisItem.wornBy(player), carried = SkisItem.carriedBy(player), changed = !ItemStack.matches(skis, new ItemStack(SkiItems.SKIS));
+		SkisItem.stow(skis, false);
+		Ski.LOGGER.info("[probe] stowing: worn {}, stowed: worn {}, carried {}, seen to have changed {}; back on: worn {}, as new {}", on, off, carried, changed,
+				SkisItem.wornBy(player), ItemStack.matches(skis, new ItemStack(SkiItems.SKIS)));
 	}
 
 	private static void run(ServerLevel level, String name, IntUnaryOperator halves, int ticks, int every, IntFunction<Input> inputs) {
@@ -140,7 +189,8 @@ public final class SkiProbe {
 		Ski.LOGGER.info("[probe] tick      x      z  feet-y  smooth  ground   speed   climb  slope heading state");
 		double topSpeed = 0, jolt = 0, lastHeight = state.height, lastRise = 0;
 		double offZ = 0, offHeight = 0, offSpeed = 0, offClimb = 0, highest = 0;
-		int flying = 0, flights = 0, grounded = 0;
+		int flying = 0, flights = 0, grounded = 0, aloft = 0;
+		float shownOver = 0, overStep = 0, overBreak = 0;
 		boolean wasFlying = false;
 		for (int tick = 0; tick < ticks; tick++) {
 			Input input = inputs.apply(tick);
@@ -149,11 +199,24 @@ public final class SkiProbe {
 			if (input.jump() && player.onGround()) {
 				player.jumpFromGround();
 			}
+			aloft = state.airborne ? aloft + 1 : 0;
+			state.weight = weight.applyAsInt(aloft);
 			if (state.skiing) {
 				SkiPhysics.move(player, state, new Vec3(input.left(), 0, input.forward()), input.jump());
 			}
 			float impact = state.impact;
+			boolean turning = state.flip != 0;
+			if (state.crashed || state.landed != 0 || Math.abs(state.spin) > 0.5F && tick % 4 == 0) {
+				Ski.LOGGER.info("[probe] turn over: tick {}, {} ticks aloft, at {} going {} a tick{}", tick, aloft, String.format("%.0f", state.flip), String.format("%.1f", state.spin),
+						state.crashed ? ", crashed" : state.landed != 0 ? ", landed " + state.landed : "");
+			}
 			state.tick(player);
+			if (turning) {
+				// What is drawn of a turn over: how far it goes in a tick, and how far its start is from where the last tick left it.
+				overStep = Math.max(overStep, Math.abs(state.flip(1) - state.flip(0)));
+				overBreak = Math.max(overBreak, Math.abs(Mth.wrapDegrees(state.flip(0) - shownOver)));
+			}
+			shownOver = state.flip(1);
 
 			double heading = state.heading * Mth.DEG_TO_RAD;
 			double slope = -state.gradX * Mth.sin((float) heading) + state.gradZ * Mth.cos((float) heading);
@@ -193,6 +256,9 @@ public final class SkiProbe {
 				Ski.LOGGER.info("[probe] fell off the piste");
 				break;
 			}
+		}
+		if (overStep > 0) {
+			Ski.LOGGER.info("[probe] turn over, as drawn: {} at most in a tick, {} at most between one tick and the next", String.format("%.1f", overStep), String.format("%.1f", overBreak));
 		}
 		Ski.LOGGER.info("[probe] {}: top speed {}, {} ticks in the air in {} flights, end x {} z {}, greatest jolt on the snow {}", name,
 				String.format("%.3f", topSpeed), flying, flights, String.format("%.2f", player.getX() - X), String.format("%.2f", player.getZ() - Z),

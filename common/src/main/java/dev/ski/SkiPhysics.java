@@ -46,9 +46,9 @@ public final class SkiPhysics {
 	private static final double EASE = 0.6, GENTLE = 0.004;
 
 	/** Sideways slip that the edges stop dead, and the share of the rest that they take off each tick. */
-	private static final double HOLD = 0.03, EDGE = 0.22;
+	private static final double HOLD = 0.04, EDGE = 0.4;
 	/** How much of the energy of the slip that the edges took is given back as speed, in a clean turn. */
-	private static final double CARVE = 0.75;
+	private static final double CARVE = 0.9;
 
 	/** Pushing off with the poles: the speed it adds each tick. */
 	private static final double PUSH = 0.02;
@@ -67,6 +67,15 @@ public final class SkiPhysics {
 	private static final double FAST = 0.9;
 	/** How much of the way to where the player looks the skis turn in a tick. */
 	private static final float FOLLOW = 0.35F;
+
+	/**
+	 * Turning over in the air: the degrees per tick that thrown weight adds each tick, and the most that it
+	 * gets to. Let go, the skier keeps this share of the turning each tick, and so stays as they are.
+	 */
+	private static final float SPIN = 2, SPIN_MOST = 18, SPIN_KEPT = 0.6F;
+	/** Up to this far from upright the skis take a landing, and what is left of the speed when they do not. */
+	private static final float UPRIGHT = 55;
+	private static final double TUMBLE = 0.3;
 
 	/** How far the legs reach: that far off the ground the skis still hold. */
 	private static final double LEGS = 0.25;
@@ -113,6 +122,7 @@ public final class SkiPhysics {
 			state.sentClimb = velocity.y;
 			state.gradX = state.gradZ = 0;
 			state.surface = SkiTerrain.Surface.SNOW;
+			state.flip = state.spin = 0;
 		}
 		state.ran = true;
 		if (player.onGround()) {
@@ -148,6 +158,19 @@ public final class SkiPhysics {
 		float yaw = state.heading * Mth.DEG_TO_RAD;
 		double headX = -Mth.sin(yaw), headZ = Mth.cos(yaw);
 		double rightX = -headZ, rightZ = headX;
+
+		// Weight thrown forward or back in the air turns the skier over.
+		if (state.airborne) {
+			if (state.weight != 0) {
+				state.spin = Mth.clamp(state.spin + state.weight * SPIN, -SPIN_MOST, SPIN_MOST);
+			} else {
+				state.spin *= SPIN_KEPT;
+			}
+			state.flip += state.spin;
+		} else {
+			state.spin = 0;
+			state.flip *= 0.6F;
+		}
 
 		boolean forward = input.z > 1.0E-3, back = input.z < -1.0E-3;
 		SkiTerrain.Surface surface = state.surface;
@@ -332,6 +355,20 @@ public final class SkiPhysics {
 						vz *= kept;
 					}
 				}
+			}
+			if (state.airborne) {
+				float off = Mth.wrapDegrees(state.flip);
+				if (Math.abs(off) > UPRIGHT) {
+					// Down on anything but the skis: a fall, and the skier picks themselves up out of it.
+					state.crashed = true;
+					state.impact = Math.max(state.impact, 0.8F);
+					vx *= TUMBLE;
+					vz *= TUMBLE;
+				} else {
+					state.landed = Math.round((state.flip - off) / 360);
+				}
+				state.flip = off;
+				state.spin = 0;
 			}
 			state.contact = true;
 			state.airborne = false;

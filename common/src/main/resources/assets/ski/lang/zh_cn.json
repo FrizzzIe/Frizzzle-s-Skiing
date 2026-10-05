@@ -1,3 +1,13 @@
 {
-  "item.ski.skis": "滑雪板"
+  "item.ski.skis": "滑雪板",
+  "item.ski.skis.stowed": "已卸下（拿在身上）",
+  "key.categories.ski": "滑雪",
+  "key.ski.stow": "卸下/穿上雪板",
+  "key.ski.lean_forward": "重心前压（空中前空翻）",
+  "key.ski.lean_back": "重心后仰（空中后空翻）",
+  "message.ski.stowed": "已卸下雪板",
+  "message.ski.worn": "已穿上雪板",
+  "message.ski.front_flip": "前空翻 ×%s",
+  "message.ski.back_flip": "后空翻 ×%s",
+  "message.ski.crashed": "摔倒了！"
 }

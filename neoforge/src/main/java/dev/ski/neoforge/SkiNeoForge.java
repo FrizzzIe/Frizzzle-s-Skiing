@@ -3,6 +3,8 @@ package dev.ski.neoforge;
 import dev.ski.Ski;
 import dev.ski.SkiItems;
 import dev.ski.SkiProbe;
+import dev.ski.SkiStowPayload;
+import dev.ski.SkisItem;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.world.item.CreativeModeTabs;
 import net.neoforged.bus.api.IEventBus;
@@ -10,6 +12,7 @@ import net.neoforged.fml.common.Mod;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.BuildCreativeModeTabContentsEvent;
 import net.neoforged.neoforge.event.server.ServerStartedEvent;
+import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 import net.neoforged.neoforge.registries.RegisterEvent;
 
 @Mod(Ski.MOD_ID)
@@ -17,6 +20,7 @@ public class SkiNeoForge {
 	public SkiNeoForge(IEventBus modBus) {
 		modBus.addListener(SkiNeoForge::register);
 		modBus.addListener(SkiNeoForge::fillTabs);
+		modBus.addListener(SkiNeoForge::registerPayloads);
 		NeoForge.EVENT_BUS.addListener(SkiNeoForge::serverStarted);
 	}
 
@@ -24,6 +28,10 @@ public class SkiNeoForge {
 		if (event.getRegistryKey().equals(Registries.ITEM)) {
 			SkiItems.register();
 		}
+	}
+
+	private static void registerPayloads(RegisterPayloadHandlersEvent event) {
+		event.registrar("1").playToServer(SkiStowPayload.TYPE, SkiStowPayload.CODEC, (payload, context) -> SkisItem.toggle(context.player()));
 	}
 
 	private static void serverStarted(ServerStartedEvent event) {

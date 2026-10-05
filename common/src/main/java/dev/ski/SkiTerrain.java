@@ -49,6 +49,8 @@ public final class SkiTerrain {
 	/** What skis are on, as far as how they slide goes. */
 	public enum Surface {
 		SNOW(0.001, 1, 1, 0.2),
+		/** Deep and loose: the skis run in it more than on it, which costs a little. */
+		POWDER(0.0012, 1.1, 1, 0.19),
 		/** Next to no friction and nothing to plough through, but little for an edge or a pole to bite on either. */
 		ICE(0.0003, 0.7, 0.35, 0.15),
 		/** Slides, on enough of a slope. */
@@ -86,6 +88,9 @@ public final class SkiTerrain {
 	}
 
 	private static Surface surface(BlockState state) {
+		if (state.is(Blocks.POWDER_SNOW)) {
+			return Surface.POWDER;
+		}
 		if (state.is(SNOW)) {
 			return Surface.SNOW;
 		}

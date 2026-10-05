@@ -2,12 +2,19 @@ package dev.ski.client;
 
 import org.jetbrains.annotations.Nullable;
 
+import org.lwjgl.glfw.GLFW;
+
+import com.mojang.blaze3d.platform.InputConstants;
+
 import dev.ski.SkiState;
 import dev.ski.SkiTerrain;
+import dev.ski.SkisItem;
+import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.particles.BlockParticleOption;
 import net.minecraft.core.particles.ParticleOptions;
 import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.network.chat.Component;
 import net.minecraft.sounds.SoundEvent;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
@@ -17,8 +24,18 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
 
-/** What skiing throws up and sounds like. */
+/** What skiing throws up and sounds like, and the keys that a skier has. */
 public final class SkiClient {
+	private static final String KEYS = "key.categories.ski";
+	/** Steps out of the skis, to walk with them carried, and back into them. */
+	public static final KeyMapping STOW = new KeyMapping("key.ski.stow", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_G, KEYS);
+	/** Throw the weight forward and back, which in the air turns the skier over: the buttons on the side of a mouse. */
+	public static final KeyMapping LEAN_FORWARD = new KeyMapping("key.ski.lean_forward", InputConstants.Type.MOUSE, GLFW.GLFW_MOUSE_BUTTON_5, KEYS);
+	public static final KeyMapping LEAN_BACK = new KeyMapping("key.ski.lean_back", InputConstants.Type.MOUSE, GLFW.GLFW_MOUSE_BUTTON_4, KEYS);
+	/** Set by the loader: tells the server that the player wants out of their skis, or back into them. */
+	@Nullable
+	public static Runnable stow;
+
 	@Nullable
 	private static SkiWindSound wind;
 
@@ -28,6 +45,16 @@ public final class SkiClient {
 	/** To be called once, when the client starts. */
 	public static void init() {
 		SkiState.clientHook = SkiClient::tick;
+	}
+
+	/** Called each tick for the player of this client, before they are moved. */
+	public static void keys(Player player) {
+		SkiState.of(player).weight = (LEAN_FORWARD.isDown() ? 1 : 0) - (LEAN_BACK.isDown() ? 1 : 0);
+		while (STOW.consumeClick()) {
+			if (stow != null && SkisItem.carriedBy(player)) {
+				stow.run();
+			}
+		}
 	}
 
 	/** Called at the end of each tick of a player seen skiing. */
@@ -41,16 +68,17 @@ public final class SkiClient {
 		}
 		Level level = player.level();
 		RandomSource random = player.getRandom();
-		double x = player.getX(), y = player.getY() + state.lift(player, 1), z = player.getZ();
+		// On top of the snow, though the skier may run deep in it.
+		double x = player.getX(), y = player.getY() + state.lift(player, 1) + state.sunk(1), z = player.getZ();
 		float yaw = state.heading * Mth.DEG_TO_RAD;
 		double headX = -Mth.sin(yaw), headZ = Mth.cos(yaw);
 		SkiTerrain.Surface surface = SkiTerrain.surface(player);
-		boolean snow = surface == SkiTerrain.Surface.SNOW;
+		boolean powder = surface == SkiTerrain.Surface.POWDER, snow = powder || surface == SkiTerrain.Surface.SNOW;
 		// Snow flies off snow, and a little of it off ice; grass gives up bits of itself.
 		BlockState under = level.getBlockState(player.getOnPos());
 		ParticleOptions spray = surface == SkiTerrain.Surface.GRASS && !under.isAir() ? new BlockParticleOption(ParticleTypes.BLOCK, under) : ParticleTypes.SNOWFLAKE;
-		SoundEvent fall = snow ? SoundEvents.SNOW_FALL : surface == SkiTerrain.Surface.GRASS ? SoundEvents.GRASS_FALL : SoundEvents.GENERIC_SMALL_FALL;
-		SoundEvent slide = snow ? SoundEvents.SNOW_STEP : surface == SkiTerrain.Surface.ICE ? SoundEvents.GLASS_STEP
+		SoundEvent fall = powder ? SoundEvents.POWDER_SNOW_FALL : snow ? SoundEvents.SNOW_FALL : surface == SkiTerrain.Surface.GRASS ? SoundEvents.GRASS_FALL : SoundEvents.GENERIC_SMALL_FALL;
+		SoundEvent slide = powder ? SoundEvents.POWDER_SNOW_STEP : snow ? SoundEvents.SNOW_STEP : surface == SkiTerrain.Surface.ICE ? SoundEvents.GLASS_STEP
 				: surface == SkiTerrain.Surface.GRASS ? SoundEvents.GRASS_STEP : SoundEvents.GRAVEL_STEP;
 
 		if (state.hit > 0.12F) {
@@ -66,6 +94,13 @@ public final class SkiClient {
 				}
 			}
 		}
+		if (state.crashed) {
+			level.playLocalSound(x, y, z, SoundEvents.PLAYER_BIG_FALL, SoundSource.PLAYERS, 0.8F, 0.8F + random.nextFloat() * 0.2F, false);
+		}
+		if (player.isLocalPlayer() && (state.crashed || state.landed != 0)) {
+			player.displayClientMessage(state.crashed ? Component.translatable("message.ski.crashed")
+					: Component.translatable(state.landed > 0 ? "message.ski.front_flip" : "message.ski.back_flip", Math.abs(state.landed)), true);
+		}
 		if (state.airborne || state.speed < 0.05) {
 			return;
 		}
@@ -74,7 +109,7 @@ public final class SkiClient {
 		double edging = state.skid * 8 + Math.abs(state.turn) / 14 * state.speed * 2 + (state.braking ? state.speed * 4 : 0);
 		if (surface.skiable()) {
 			// Only what the edges cut loose, where there is no loose snow to run through.
-			double thrown = snow ? edging + state.speed * 0.4 : edging * 0.5;
+			double thrown = powder ? edging + state.speed * 3 : snow ? edging + state.speed * 0.4 : edging * 0.5;
 			// Thrown to the outside of the turn, or ahead when braking.
 			double side = -Math.signum(state.turn) * Math.min(0.12, edging * 0.05), ahead = state.speed * (state.braking ? 0.7 : 0.25);
 			for (int i = Mth.floor(Math.min(8, thrown) + random.nextDouble()); i > 0; i--) {

@@ -9,6 +9,7 @@ import org.spongepowered.asm.mixin.Unique;
 
 import dev.ski.SkiState;
 import dev.ski.client.SkiCamera;
+import dev.ski.client.SkiPose;
 import net.minecraft.client.Camera;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
@@ -95,6 +96,17 @@ public abstract class CameraMixin implements SkiCamera {
 		// Leaning right turns the view clockwise; landing nods the head.
 		rotation.rotateZ(-(roll * ROLL + shake * 0.25F) * Mth.DEG_TO_RAD);
 		rotation.rotateX(-compress * 0.15F);
+		float flip = state.flip(partialTick);
+		if (flip != 0) {
+			// Turning over: the head goes round the middle of the body, and looks where that points it.
+			Quaternionf over = new Quaternionf().rotationAxis(flip * Mth.DEG_TO_RAD, (float) headZ, 0, (float) -headX);
+			Vector3f arm = new Vector3f((float) (position.x - Mth.lerp(partialTick, player.xo, player.getX())),
+					(float) (position.y - Mth.lerp(partialTick, player.yo, player.getY()) - lift - SkiPose.MIDDLE),
+					(float) (position.z - Mth.lerp(partialTick, player.zo, player.getZ())));
+			Vector3f round = over.transform(new Vector3f(arm)).sub(arm);
+			ski$shift(new Vec3(round.x, round.y, round.z));
+			rotation.premul(over);
+		}
 		forwards.set(0, 0, -1).rotate(rotation);
 		up.set(0, 1, 0).rotate(rotation);
 		left.set(-1, 0, 0).rotate(rotation);
