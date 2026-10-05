@@ -1,5 +1,8 @@
 package dev.ski.client;
 
+import org.joml.Matrix4f;
+import org.joml.Vector3f;
+
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.math.Axis;
 
@@ -7,6 +10,7 @@ import dev.ski.SkiState;
 import net.minecraft.client.Minecraft;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.phys.Vec3;
 
 /**
  * How a skier stands, in the units and axes of the player model: sixteen to a block, y downward, front
@@ -139,15 +143,48 @@ public record SkiPose(float amount, float knee, float body, float neckY, float h
 	 * about their middle. To be done before the model is flipped.
 	 */
 	public static void lean(PoseStack pose, Player player, float partialTick) {
+		lean(pose, player, partialTick, new Vector3f(0, MIDDLE, 0));
+	}
+
+	/** @param middle where the middle of the player is, from where they are being drawn */
+	public static void lean(PoseStack pose, Player player, float partialTick, Vector3f middle) {
 		SkiState state = SkiState.of(player);
 		float flip = state.flip(partialTick);
 		if (flip != 0) {
-			pose.translate(0, MIDDLE, 0);
+			pose.translate(middle.x, middle.y, middle.z);
 			pose.mulPose(Axis.XP.rotationDegrees(-flip));
-			pose.translate(0, -MIDDLE, 0);
+			pose.translate(-middle.x, -middle.y, -middle.z);
 		}
 		pose.mulPose(Axis.ZP.rotationDegrees(-roll(player, partialTick)));
 		pose.mulPose(Axis.XP.rotationDegrees(-lean(player, partialTick)));
+	}
+
+	/**
+	 * Where the middle of a player is, from where they are being drawn, which is not always where they are: a
+	 * mod that draws the body for the view from its own eyes draws it a little way behind them, to be out of
+	 * their way. The view turns over about the middle of the player, and a body that turned over about its own
+	 * would come round to in front of the eyes, and through them.
+	 *
+	 * @param pose     what the player is drawn with, turned to face as they do and no more than that
+	 * @param yBodyRot how far that is
+	 */
+	public static Vector3f middle(PoseStack pose, Player player, float partialTick, float yBodyRot) {
+		Vector3f middle = new Vector3f(0, MIDDLE, 0);
+		SkiState state = SkiState.of(player);
+		if (state.flip(partialTick) == 0 || !ownView(player)) {
+			return middle;
+		}
+		float facing = (180 - yBodyRot) * Mth.DEG_TO_RAD, scale = player.getScale();
+		Matrix4f drawn = new Matrix4f(pose.last().pose()).rotateY(-facing);
+		// Drawn with something else than the view of the eyes, the light's for one, there is no telling from this where.
+		if (Math.abs(drawn.m00() + drawn.m11() + drawn.m22() - 3 * scale) > 1.0E-3F) {
+			return middle;
+		}
+		Vec3 eye = Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
+		Vector3f found = new Vector3f((float) (Mth.lerp(partialTick, player.xo, player.getX()) - eye.x) - drawn.m30(),
+				(float) (Mth.lerp(partialTick, player.yo, player.getY()) + state.lift(player, partialTick) + MIDDLE - eye.y) - drawn.m31(),
+				(float) (Mth.lerp(partialTick, player.zo, player.getZ()) - eye.z) - drawn.m32()).rotateY(-facing).div(scale);
+		return found.distance(middle) < 1 ? found : middle;
 	}
 
 	/** How far a player is drawn leaning into the turn, in degrees. */

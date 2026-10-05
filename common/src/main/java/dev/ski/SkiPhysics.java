@@ -67,6 +67,12 @@ public final class SkiPhysics {
 	private static final double CLIMB_SPEED = 0.1;
 	/** Braking: speed lost per tick, and the share of the speed lost on top of that. */
 	private static final double BRAKE = 0.008, BRAKE_SHARE = 0.025;
+	/**
+	 * A snowplough holds on a slope that pulls no harder than this. On a steeper one the skis slide on down
+	 * however hard they are pushed out, the faster the steeper it is: at {@link #CREEP} times what the slope
+	 * pulls beyond it. To stand still there, the skis are to be put across the slope.
+	 */
+	private static final double PLOUGH = 0.008, CREEP = 10;
 	private static final double SIDESTEP = 0.06;
 	/** The speed from which the skier tucks when pushing on. */
 	private static final double TUCK_SPEED = 0.25;
@@ -251,10 +257,11 @@ public final class SkiPhysics {
 					state.tucking |= along > TUCK_SPEED;
 				}
 			} else if (back) {
-				// A snowplough, which also holds on a slope: as much as there is for it to bite on.
-				double fast = Math.abs(along);
+				// A snowplough, which also holds on a gentle slope: as much as there is for it to bite on.
+				double fast = Math.abs(along), down = Math.max(0, pull * Math.signum(along)), bite = Math.min(1, surface.grip);
+				double creep = CREEP * Math.max(0, down - PLOUGH * bite);
 				state.braking = fast > 0.05;
-				along -= Math.copySign(Math.min(fast, (BRAKE + BRAKE_SHARE * fast + Math.max(0, pull * Math.signum(along))) * Math.min(1, surface.grip)), along);
+				along -= Math.copySign(Math.min(Math.max(0, fast - creep), (BRAKE + BRAKE_SHARE * fast + down) * bite), along);
 			}
 			if (Math.abs(input.x) > 1.0E-3 && Math.abs(along) < PUSH_SPEED && Math.abs(across) < SIDESTEP) {
 				across = -Math.signum(input.x) * SIDESTEP;
