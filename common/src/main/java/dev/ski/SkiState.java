@@ -88,6 +88,8 @@ public final class SkiState {
 	double sentClimb;
 	/** The rise of the ground per block, smoothed over time. */
 	double gradX, gradZ;
+	/** The height that the skier last came down from at speed, and the lowest that they have been since. */
+	double from, low;
 	/** How much of the tick to come the poles are in the ground and pushed on, from 0 to 1. */
 	double planted;
 

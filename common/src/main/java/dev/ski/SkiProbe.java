@@ -90,6 +90,12 @@ public final class SkiProbe {
 					tick -> new Input(tick < 25 ? 1 : 0, 0, tick == 60, false, 0));
 			run(level, "down 1 in 2 and up again", z -> z < 8 ? 0 : z < 48 ? -((z - 8) / 2) * 2 : z < 60 ? -40 : -40 + ((z - 60) / 2) * 2, 260, 5,
 					tick -> tick < 25 ? Input.PUSH : Input.NONE);
+			run(level, "down 1 in 1 for 60 and up 1 in 2", z -> z < 8 ? 0 : z < 68 ? -(z - 8) * 2 : z < 80 ? -120 : -120 + ((z - 80) / 2) * 2, 260, 5,
+					tick -> tick < 25 ? Input.PUSH : Input.NONE);
+			run(level, "down 1 in 2 for 5 and up again", z -> z < 8 ? 0 : z < 18 ? -((z - 8) / 2) * 2 : z < 24 ? -10 : -10 + ((z - 24) / 2) * 2, 200, 5,
+					tick -> tick < 25 ? Input.PUSH : Input.NONE);
+			run(level, "down 1 in 2 for 20, over a bump of 3, and on down", z -> z < 8 ? 0 : z < 48 ? -((z - 8) / 2) * 2 : z < 54 ? -40
+					: z < 60 ? -40 + (z - 54) : z < 66 ? -34 - (z - 60) : z < 72 ? -40 : -40 - ((z - 72) / 2) * 2, 160, 5, tick -> tick < 25 ? Input.PUSH : Input.NONE);
 			run(level, 40, "turning across 1 in 2: left at tick 50, right at 80, left at 110", z -> z < 8 ? 0 : -((z - 8) / 2) * 2, 140, 2,
 					tick -> new Input(tick < 25 ? 1 : 0, 0, false, false, tick < 50 ? 0 : tick < 80 ? -70 : tick < 110 ? 70 : -70));
 			run(level, "braking on 1 in 2 from tick 60", z -> z < 8 ? 0 : -((z - 8) / 2) * 2, 160, 5, tick -> tick < 25 ? Input.PUSH : tick < 60 ? Input.NONE : Input.BRAKE);

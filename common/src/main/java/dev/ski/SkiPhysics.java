@@ -45,6 +45,14 @@ public final class SkiPhysics {
 	 * {@link #GENTLE} or more. Not what snow does, but it keeps what a mountain gave for the run below it.
 	 */
 	private static final double EASE = 0.6, GENTLE = 0.004;
+	/**
+	 * What the air took on the way down a hill is not there to go up the next one with, and a skier who came
+	 * down sixty blocks would be standing still ten blocks up the other side. So the height that was come down
+	 * is kept count of, and going up again the slope holds back by no more than would bring the skier to rest
+	 * at {@link #KEPT} of it, though never by less than {@link #RELIEF} of what it should. Not what a hill
+	 * does, but nobody gets higher than they were for it. At {@link #SPENT} or slower nothing is owed.
+	 */
+	private static final double KEPT = 0.8, RELIEF = 0.5, SPENT = 0.25;
 
 	/** Sideways slip that the edges stop dead, and the share of the rest that they take off each tick. */
 	private static final double HOLD = 0.04, EDGE = 0.4;
@@ -129,6 +137,7 @@ public final class SkiPhysics {
 			state.climb = state.airborne ? velocity.y : 0;
 			state.sentClimb = velocity.y;
 			state.gradX = state.gradZ = 0;
+			state.from = state.low = state.height;
 			state.surface = SkiTerrain.Surface.SNOW;
 			state.flip = state.spin = 0;
 		}
@@ -195,10 +204,20 @@ public final class SkiPhysics {
 			double turned = across;
 			double pull = 0, pullX = 0, pullZ = 0;
 			if (state.contact) {
+				double slide = SLIDE, rising = state.gradX * vx + state.gradZ * vz;
+				if (speed <= SPENT || state.height >= state.from) {
+					state.from = state.low = state.height;
+				} else {
+					state.low = Math.min(state.low, state.height);
+					double left = state.low + KEPT * (state.from - state.low) - state.height;
+					if (rising > 0 && left > 0) {
+						slide = Mth.clamp((speed * speed + rising * rising) / (2 * left), RELIEF * SLIDE, SLIDE);
+					}
+				}
 				// Down the slope, by as much of gravity as lies along it.
 				double steep = 1 + state.gradX * state.gradX + state.gradZ * state.gradZ;
-				pullX = -SLIDE * state.gradX / steep;
-				pullZ = -SLIDE * state.gradZ / steep;
+				pullX = -slide * state.gradX / steep;
+				pullZ = -slide * state.gradZ / steep;
 				pull = pullX * headX + pullZ * headZ;
 				along += pull;
 				across += pullX * rightX + pullZ * rightZ;
@@ -368,9 +387,9 @@ public final class SkiPhysics {
 				vz -= into * gradZ / steep;
 				if (state.airborne) {
 					state.impact = (float) Math.max(state.impact, into);
-					if (into > 0.3) {
-						// A hard landing costs speed.
-						double kept = 1 - Math.min(0.3, (into - 0.3) * 0.5);
+					if (into > 0.4) {
+						// A hard landing costs speed: some, as legs take most of it.
+						double kept = 1 - Math.min(0.12, (into - 0.4) * 0.2);
 						vx *= kept;
 						vz *= kept;
 					}
