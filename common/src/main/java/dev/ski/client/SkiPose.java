@@ -36,7 +36,7 @@ public record SkiPose(float amount, float knee, float body, float neckY, float h
 	public static SkiPose of(SkiState state, float partialTick) {
 		float amount = state.amount(partialTick);
 		float tuck = state.tuck(partialTick), air = state.air(partialTick), brake = state.brake(partialTick);
-		float knee = amount * Mth.clamp(0.5F + 0.4F * tuck + 0.15F * air + state.compress(partialTick) * 2, 0.2F, 1.1F);
+		float knee = amount * Mth.clamp(0.5F + 0.4F * tuck - 0.1F * air + state.compress(partialTick) * 2, 0.2F, 1.1F);
 		float body = knee * 1.1F;
 		// The legs are as long as ever, so the hips come down as the feet go forward.
 		float hipY = 2 * LEG - LEG * Mth.cos(knee) - HALF_FOOT * Mth.sin(knee);

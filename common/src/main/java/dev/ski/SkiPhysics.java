@@ -33,6 +33,17 @@ public final class SkiPhysics {
 	private static final double DRAG = 0.011, DRAG_TUCK = 0.006;
 	/** In the air there is the drag and nothing else. */
 	private static final double AIR_DRAG = 0.004;
+	/**
+	 * A skier flying fast is held up by the air: the share of the speed downward that is taken off each tick,
+	 * at a speed forward of one, and the most that it gets to. It turns the second half of a long flight from
+	 * a drop into a glide, and leaves a hop or a fall off a cliff as it was.
+	 */
+	private static final double LIFT = 0.08, LIFT_MOST = 0.1;
+	/**
+	 * Down a slope too gentle to keep the speed up, this much of the slowing is let off, on a slope of
+	 * {@link #GENTLE} or more. Not what snow does, but it keeps what a mountain gave for the run below it.
+	 */
+	private static final double EASE = 0.6, GENTLE = 0.004;
 
 	/** Sideways slip that the edges stop dead, and the share of the rest that they take off each tick. */
 	private static final double HOLD = 0.03, EDGE = 0.22;
@@ -149,11 +160,12 @@ public final class SkiPhysics {
 		} else {
 			double along = vx * headX + vz * headZ, across = vx * rightX + vz * rightZ;
 			double turned = across;
-			double pull = 0;
+			double pull = 0, pullX = 0, pullZ = 0;
 			if (state.contact) {
 				// Down the slope, by as much of gravity as lies along it.
 				double steep = 1 + state.gradX * state.gradX + state.gradZ * state.gradZ;
-				double pullX = -SLIDE * state.gradX / steep, pullZ = -SLIDE * state.gradZ / steep;
+				pullX = -SLIDE * state.gradX / steep;
+				pullZ = -SLIDE * state.gradZ / steep;
 				pull = pullX * headX + pullZ * headZ;
 				along += pull;
 				across += pullX * rightX + pullZ * rightZ;
@@ -192,6 +204,10 @@ public final class SkiPhysics {
 			if (speed > 0) {
 				double slowed = Math.max(0, speed - surface.friction);
 				slowed -= (state.tucking ? DRAG_TUCK : DRAG) * surface.drag * slowed * slowed;
+				double fall = (pullX * vx + pullZ * vz) / speed, lost = speed - slowed;
+				if (fall > 0 && lost > fall) {
+					slowed = speed - fall - (lost - fall) * (1 - EASE * Math.min(1, fall / GENTLE));
+				}
 				vx *= slowed / speed;
 				vz *= slowed / speed;
 			}
@@ -201,6 +217,9 @@ public final class SkiPhysics {
 		double height = state.height;
 		if (!state.contact) {
 			state.climb -= GRAVITY;
+			if (state.airborne && state.climb < 0) {
+				state.climb *= 1 - Math.min(LIFT_MOST, LIFT * Math.sqrt(vx * vx + vz * vz));
+			}
 			height += state.climb;
 		}
 

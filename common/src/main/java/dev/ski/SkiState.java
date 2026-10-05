@@ -80,7 +80,7 @@ public final class SkiState {
 	private double shown, shownO;
 
 	private boolean seen;
-	private double lastX, lastY, lastZ, lastClimb;
+	private double lastX, lastY, lastZ, lastClimb, earlierClimb;
 	private boolean wasAirborne;
 	private final double[] pastX = new double[HISTORY], pastZ = new double[HISTORY];
 
@@ -173,6 +173,7 @@ public final class SkiState {
 		lastX = x;
 		lastY = y;
 		lastZ = z;
+		earlierClimb = lastClimb;
 		lastClimb = climb;
 		wasAirborne = airborne;
 		seen = true;
@@ -212,11 +213,14 @@ public final class SkiState {
 		}
 		roll += (rollTarget - roll) * 0.25F;
 
-		// Nose down with the slope, or half way with the flight path in the air.
+		// Nose down with the slope. In the air the skis are held about level, tips up a little on the way up, and
+		// laid along the ground as it comes up to meet them: its slope is forgotten when there is none near below.
 		float pitchTarget = 0;
 		if (skiing) {
-			pitchTarget = airborne ? (float) -Math.atan2(climb, Math.max(speed, 0.2)) * Mth.RAD_TO_DEG * 0.5F
-					: (float) -Math.atan(gradX * headX + gradZ * headZ) * Mth.RAD_TO_DEG;
+			pitchTarget = (float) -Math.atan(gradX * headX + gradZ * headZ) * Mth.RAD_TO_DEG;
+			if (airborne) {
+				pitchTarget += Mth.clamp((float) -Math.atan2(climb, Math.max(speed, 0.2)) * Mth.RAD_TO_DEG * 0.25F, -10, 6);
+			}
 		}
 		pitch += (Mth.clamp(pitchTarget, -50, 50) - pitch) * 0.3F;
 
@@ -258,7 +262,8 @@ public final class SkiState {
 			return distance;
 		}
 		double vx = (player.getX() - pastX[HISTORY - 1]) / HISTORY, vz = (player.getZ() - pastZ[HISTORY - 1]) / HISTORY;
-		double vy = -Math.sqrt(2 * SkiPhysics.GRAVITY * distance);
+		// No faster down than the fall would have got to, nor much faster than the skier was seen to come: one who flies is held up by the air.
+		double vy = -Math.min(Math.sqrt(2 * SkiPhysics.GRAVITY * distance), Math.max(0, -Math.min(lastClimb, earlierClimb)) + 1.5 * SkiPhysics.GRAVITY);
 		double into = -(vy - fit.gradX() * vx - fit.gradZ() * vz) / Math.sqrt(1 + fit.gradX() * fit.gradX() + fit.gradZ() * fit.gradZ());
 		return into <= 0 ? 0 : (float) Math.min(distance, into * into / (2 * SkiPhysics.GRAVITY));
 	}
@@ -308,9 +313,9 @@ public final class SkiState {
 		return Mth.lerp(partialTick, phaseO, phase);
 	}
 
-	/** How far forward the whole body leans, in degrees: with the slope, and more in a tuck. */
+	/** How far forward the whole body leans, in degrees: with the slope, and more in a tuck. In the air it stands over the skis. */
 	public float lean(float partialTick) {
-		return amount(partialTick) * (6 + Mth.clamp(pitch(partialTick) * 0.8F, -8, 40) + tuck(partialTick) * 8);
+		return amount(partialTick) * (6 - 4 * air(partialTick) + Mth.clamp(pitch(partialTick) * 0.8F, -8, 40) + tuck(partialTick) * 8);
 	}
 
 	/** How far above the player's feet, which go from block to block, the skier is to be shown. */

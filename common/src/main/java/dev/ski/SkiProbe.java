@@ -101,6 +101,7 @@ public final class SkiProbe {
 			run(level, "mountain of 60 at 1 in 1, kicker of 3 at 1 in 2, pushing on all the way", longKicker, 160, 20, tick -> Input.PUSH);
 			run(level, "mountain of 60 at 1 in 2, kicker of 3 at 1 in 2, pushing on all the way", gentleMountain, 220, 20, tick -> Input.PUSH);
 			run(level, "1 in 2 for 20, then flat for 190", z -> z < 8 ? 0 : z < 48 ? -((z - 8) / 2) * 2 : -40, 400, 20, tick -> tick < 25 ? Input.PUSH : Input.NONE);
+			run(level, "1 in 1 for 30, then 1 in 8", z -> z < 8 ? 0 : z < 38 ? -(z - 8) * 2 : z < 218 ? -60 - (z - 38) / 4 : -105, 180, 10, tick -> tick < 25 ? Input.PUSH : Input.NONE);
 			surface = Blocks.PACKED_ICE;
 			run(level, "ice, flat: push 60, coast 100, brake", z -> 0, 220, 10, tick -> tick < 60 ? Input.PUSH : tick < 160 ? Input.NONE : Input.BRAKE);
 			run(level, "ice, 1 in 2 for 20, then flat for 190", z -> z < 8 ? 0 : z < 48 ? -((z - 8) / 2) * 2 : -40, 400, 20, tick -> tick < 25 ? Input.PUSH : Input.NONE);
