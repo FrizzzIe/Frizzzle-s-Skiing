@@ -5,6 +5,7 @@ import java.util.function.BiConsumer;
 import org.jetbrains.annotations.Nullable;
 
 import net.minecraft.util.Mth;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.player.Player;
 
 /**
@@ -24,6 +25,15 @@ public final class SkiState {
 	/** How deep a skier is shown to run in powder snow, in blocks. They are held up by it all the same. */
 	private static final float POWDER = 0.4F;
 	private static final int HISTORY = 4;
+	/**
+	 * A stroke of the poles, both at once. They are reached forward and put in the ground by the feet, and stay
+	 * there, pushed on, until the skier has slid this many blocks past them: that is as far as arms and poles
+	 * go. At a crawl it is over after {@link #POLE_TICKS} all the same. Then they are swung forward again.
+	 */
+	public static final double POLE_REACH = 1.25;
+	private static final int POLE_TICKS = 6;
+	/** How much of the reaching forward and of the swinging forward is done in a tick. */
+	private static final float REACHING = 1 / 4F, SWINGING = 1 / 6F;
 
 	/** Set by the client to add particles and sounds, called at the end of the tick of a player seen skiing. */
 	@Nullable
@@ -36,6 +46,10 @@ public final class SkiState {
 	public boolean airborne;
 	public boolean braking;
 	public boolean tucking;
+	/** Whether the skier pushes themselves along with the poles. */
+	public boolean poling;
+	/** Whether the poles were put in the ground this tick. */
+	public boolean struck;
 	/** Horizontal speed, in blocks per tick. */
 	public double speed;
 	/** Speed at which the skis slip sideways. */
@@ -74,6 +88,8 @@ public final class SkiState {
 	double sentClimb;
 	/** The rise of the ground per block, smoothed over time. */
 	double gradX, gradZ;
+	/** How much of the tick to come the poles are in the ground and pushed on, from 0 to 1. */
+	double planted;
 
 	// What is drawn, with the values of the tick before to interpolate from.
 
@@ -89,9 +105,14 @@ public final class SkiState {
 	private float compress, compressO, compressSpeed;
 	private double phase, phaseO;
 	private double shown, shownO;
+	private float stroke, strokeO;
+	private float drive, driveO;
 
 	private boolean seen;
 	private double lastX, lastY, lastZ, lastClimb, earlierClimb;
+	/** The speed of late and of longer, of a skier seen from outside, and for how many ticks more they count as keeping it up. */
+	private double pace, trend;
+	private int kept;
 	private boolean wasAirborne;
 	private final double[] pastX = new double[HISTORY], pastZ = new double[HISTORY];
 
@@ -103,6 +124,11 @@ public final class SkiState {
 	public static boolean able(Player player) {
 		return SkisItem.wornBy(player) && player.isAlive() && !player.isSpectator() && !player.getAbilities().flying && !player.isPassenger()
 				&& !player.isFallFlying() && !player.isInWater() && !player.isInLava() && !player.isSwimming() && !player.onClimbable() && !player.isSleeping();
+	}
+
+	/** Whether a player has a pole in a hand: one that holds something else has put its pole away. */
+	public static boolean pole(Player player, InteractionHand hand) {
+		return player.getItemInHand(hand).isEmpty();
 	}
 
 	/** To be called at the end of a player's tick, on either side. */
@@ -140,6 +166,11 @@ public final class SkiState {
 			skid = 0;
 			height = y;
 			climb = dy;
+			pace = moved ? speed : pace + (speed - pace) * 0.2;
+			trend = moved ? speed : trend + (speed - trend) * 0.05;
+			// Between one stroke and the next there is some slowing, which is not giving up.
+			kept = pace > trend - 0.004 ? 8 : Math.max(0, kept - 1);
+			poling = false;
 			if (skiing && player.level().isClientSide) {
 				SkiTerrain.Fit fit = SkiTerrain.fit(player.level(), x, y, z);
 				if (fit.valid()) {
@@ -155,6 +186,10 @@ public final class SkiState {
 					if (wasAirborne) {
 						impact = (float) Math.max(0, (climb - lastClimb) / Math.sqrt(1 + gradX * gradX + gradZ * gradZ));
 					}
+					// Nobody says whether they are pushing. Whoever keeps up a speed that poles could have given them, on
+					// ground that is not giving it to them, is taken to be.
+					SkiTerrain.Surface on = SkiTerrain.surface(player);
+					poling = !tucking && kept > 0 && pace > 0.03 && climb > -0.1 * speed && pace < (on.stroke > 0 ? SkiPhysics.POLE_SPEED : on.push + 0.02);
 				}
 			}
 		}
@@ -169,6 +204,8 @@ public final class SkiState {
 				skiing = false;
 			}
 		}
+
+		pole();
 
 		// A turn that has been landed is counted off, which is nothing to draw.
 		overO = over + 360 * Math.round((flip - over) / 360);
@@ -195,6 +232,38 @@ public final class SkiState {
 		lastClimb = climb;
 		wasAirborne = airborne;
 		seen = true;
+	}
+
+	/** Moves the poles a tick on. */
+	private void pole() {
+		strokeO = stroke;
+		driveO = drive;
+		struck = false;
+		planted = 0;
+		if (!poling || !skiing || airborne) {
+			// Wherever in a stroke the arms were, they go back to how they are held.
+			drive = Mth.approach(drive, 0, 0.2F);
+			return;
+		}
+		if (drive <= 0) {
+			// Begun with the arms on their way up already, and so in the ground in no time.
+			stroke = strokeO = 0.5F;
+		}
+		drive = Mth.approach(drive, 1, 0.25F);
+		// The faster the ground goes by, the sooner a pole that is in it is left behind.
+		float push = (float) Math.max(speed / POLE_REACH, 1.0 / POLE_TICKS);
+		if (stroke < 1) {
+			stroke = Math.min(1, stroke + REACHING);
+			struck = stroke >= 1;
+		} else if (stroke < 2) {
+			stroke = Math.min(2, stroke + push);
+		} else if ((stroke += SWINGING) > 3 - 1.0E-3F) {
+			stroke = 0;
+			strokeO -= 3;
+		}
+		if (stroke >= 1 && stroke < 2) {
+			planted = Math.min(1, (2 - stroke) / push);
+		}
 	}
 
 	/** Moves what is drawn a tick on. */
@@ -316,6 +385,20 @@ public final class SkiState {
 
 	public float air(float partialTick) {
 		return Mth.lerp(partialTick, airO, air);
+	}
+
+	/**
+	 * How far through a stroke of the poles the skier is: reaching forward up to 1, when the poles go in, pushing
+	 * on them up to 2, when they come out, and swinging them forward again up to 3.
+	 */
+	public float stroke(float partialTick) {
+		float at = Mth.lerp(partialTick, strokeO, stroke);
+		return at < 0 ? at + 3 : at;
+	}
+
+	/** How much the arms are given over to the poles, from 0 to 1. */
+	public float drive(float partialTick) {
+		return Mth.lerp(partialTick, driveO, drive);
 	}
 
 	/** How deep the skier runs in powder snow, in blocks. */

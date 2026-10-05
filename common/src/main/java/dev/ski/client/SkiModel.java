@@ -29,24 +29,33 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
 import net.minecraft.world.phys.Vec3;
 
-/** A ski, drawn under each foot of a player model, or where the feet would be when the player is not drawn. */
+/** A ski, drawn under each foot of a player model, or where the feet would be when the player is not drawn; and a pole, for each hand. */
 public final class SkiModel {
 	public static final ResourceLocation TEXTURE = Ski.id("textures/entity/skis.png");
 
-	private static ModelPart ski;
+	private static ModelPart ski, pole;
 
 	private SkiModel() {
 	}
 
-	/** One ski, its top where the sole of the foot is and most of its length in front. */
-	private static ModelPart create() {
+	/**
+	 * One ski, its top where the sole of the foot is and most of its length in front. One pole, hanging from
+	 * where the hand has it, with a grip above that and a basket short of the tip.
+	 */
+	private static void create() {
 		MeshDefinition mesh = new MeshDefinition();
+		mesh.getRoot().addOrReplaceChild("pole", CubeListBuilder.create()
+				.texOffs(24, 32).addBox(-0.5F, -2, -0.5F, 1, SkiPose.POLE + 2, 1, new CubeDeformation(-0.2F, 0, -0.2F))
+				.texOffs(32, 32).addBox(-0.5F, -2, -0.5F, 1, 5, 1, new CubeDeformation(0.15F))
+				.texOffs(40, 32).addBox(-1.5F, SkiPose.POLE - 3, -1.5F, 3, 1, 3, new CubeDeformation(0, -0.3F, 0)), PartPose.ZERO);
 		PartDefinition ski = mesh.getRoot().addOrReplaceChild("ski", CubeListBuilder.create()
 				.texOffs(0, 0).addBox(-1.5F, 0, -17, 3, 1, 26)
 				.texOffs(0, 40).addBox(-2, -1, -3, 4, 1, 6, new CubeDeformation(0.25F, 0, 0)), PartPose.ZERO);
 		ski.addOrReplaceChild("tip", CubeListBuilder.create().texOffs(0, 32).addBox(-1.5F, 0, -4, 3, 1, 4),
 				PartPose.offsetAndRotation(0, 0, -17, -0.5F, 0, 0));
-		return LayerDefinition.create(mesh, 64, 64).bakeRoot().getChild("ski");
+		ModelPart root = LayerDefinition.create(mesh, 64, 64).bakeRoot();
+		SkiModel.ski = root.getChild("ski");
+		pole = root.getChild("pole");
 	}
 
 	public static RenderType renderType() {
@@ -60,7 +69,7 @@ public final class SkiModel {
 	public static void render(PoseStack pose, VertexConsumer consumer, int light, float hipX, float hipY, float hipZ, float xRot, float yRot, float zRot,
 			float yaw, float pitch) {
 		if (ski == null) {
-			ski = create();
+			create();
 		}
 		Vector3f foot = new Vector3f(0, SkiPose.LEG, 0).rotate(new Quaternionf().rotationZYX(zRot, yRot, xRot)).add(hipX, hipY, hipZ);
 		pose.pushPose();
@@ -69,6 +78,27 @@ public final class SkiModel {
 		pose.mulPose(Axis.YP.rotation(yaw));
 		pose.mulPose(Axis.XP.rotation(pitch));
 		ski.render(pose, consumer, light, OverlayTexture.NO_OVERLAY);
+		pose.popPose();
+	}
+
+	/**
+	 * Draws the pole in the hand of an arm that begins at a place and is turned as given. Which way the pole
+	 * goes from there is not the arm's doing: back by {@code lean} from straight down, and to the side by {@code splay}.
+	 *
+	 * @param side 1 for the right arm, -1 for the left
+	 */
+	public static void renderPole(PoseStack pose, VertexConsumer consumer, int light, float shoulderX, float shoulderY, float shoulderZ, float xRot, float yRot,
+			float zRot, int side, float lean, float splay) {
+		if (pole == null) {
+			create();
+		}
+		// An arm hangs a little to the outside of where it begins.
+		Vector3f hand = new Vector3f(-side, SkiPose.HAND, 0).rotate(new Quaternionf().rotationZYX(zRot, yRot, xRot)).add(shoulderX, shoulderY, shoulderZ);
+		pose.pushPose();
+		pose.translate(hand.x / 16, hand.y / 16, hand.z / 16);
+		pose.mulPose(Axis.XP.rotation(lean));
+		pose.mulPose(Axis.ZP.rotation(splay));
+		pole.render(pose, consumer, light, OverlayTexture.NO_OVERLAY);
 		pose.popPose();
 	}
 

@@ -26,9 +26,13 @@ import net.minecraft.world.entity.player.Player;
  * @param skiPitch how far the tips of the skis point down against the body's own lean, in radians
  * @param armX     how far the arms are swung, forward if negative
  * @param armZ     how far the right arm is swung outward
+ * @param poleArmX how far an arm with a pole in its hand is swung
+ * @param poleArmZ how far the right arm is swung outward with a pole in its hand
+ * @param poleX    how far the tips of the poles are swung back from straight below the hands
+ * @param poleZ    how far the tip of the right pole is swung outward
  */
 public record SkiPose(float amount, float knee, float body, float neckY, float hipY, float hipZ, float spread, float toeIn, float skiPitch, float armX,
-		float armZ) {
+		float armZ, float poleArmX, float poleArmZ, float poleX, float poleZ) {
 	/** Half the depth of a leg: how far its front edge dips when it swings forward. */
 	public static final float HALF_FOOT = 2;
 	public static final float LEG = 12;
@@ -40,12 +44,26 @@ public record SkiPose(float amount, float knee, float body, float neckY, float h
 	/** How far above the feet a skier's neck is, in blocks. */
 	private static final double NECK = 1.3;
 
+	/** How far down an arm the hand holds a pole, and how long the pole is from there to its tip. */
+	public static final float HAND = 9, POLE = 23;
+	/**
+	 * How far the arms are swung when the poles go in, and at the end of the swing back that follows the push,
+	 * from straight down at the ground.
+	 */
+	private static final float FRONT = -1.6F, BACK = 0.5F;
+	/** How far above the ground the tips are carried at the least, and how much more than that half way through swinging them forward. */
+	private static final float CLEAR = 2, SWUNG = 3;
+
 	public static SkiPose of(Player player, float partialTick) {
 		SkiState state = SkiState.of(player);
 		float amount = state.amount(partialTick);
 		float tuck = state.tuck(partialTick), air = state.air(partialTick), brake = state.brake(partialTick);
-		float knee = amount * Mth.clamp(0.5F + 0.4F * tuck - 0.1F * air + state.compress(partialTick) * 2, 0.2F, 1.1F);
-		float body = knee * 1.1F;
+		// A stroke of the poles is made with the whole body, which comes down on them and is straightened in the swing forward.
+		float drive = amount * state.drive(partialTick), stroke = state.stroke(partialTick);
+		float push = stroke >= 1 && stroke < 2 ? stroke - 1 : -1, swing = stroke >= 2 ? (stroke - 2) / 2 : (stroke + 1) / 2;
+		float crunch = drive * (push >= 0 ? smooth(push) : 1 - smooth(Math.min(1, swing * 2)));
+		float knee = amount * Mth.clamp(0.5F + 0.4F * tuck - 0.1F * air + state.compress(partialTick) * 2 + 0.06F * crunch, 0.2F, 1.1F);
+		float body = knee * 1.1F + 0.3F * crunch;
 		// The legs are as long as ever, so the hips come down as the feet go forward.
 		float hipY = 2 * LEG - LEG * Mth.cos(knee) - HALF_FOOT * Mth.sin(knee);
 		float hipZ = LEG * Mth.sin(body);
@@ -53,7 +71,64 @@ public record SkiPose(float amount, float knee, float body, float neckY, float h
 		float skiPitch = (state.pitch(partialTick) * amount - lean(player, partialTick)) * Mth.DEG_TO_RAD;
 		float armX = Mth.lerp(air, Mth.lerp(tuck, -0.75F, -1.5F), -0.9F);
 		float armZ = Mth.lerp(air, Mth.lerp(tuck, 0.3F, -0.15F), 0.9F) + 0.15F * brake;
-		return new SkiPose(amount, knee, body, neckY, hipY, hipZ, amount * (0.05F + 0.15F * brake), 0.22F * brake, skiPitch, armX, armZ);
+
+		// The poles are a matter of where the ground is, so they are worked out as seen from the skis, which lie on
+		// it: how high above it the shoulders are, and how far behind the feet.
+		float cos = Mth.cos(skiPitch), sin = Mth.sin(skiPitch);
+		float below = neckY + 2 * Mth.cos(body) - 2 * LEG - 1, behind = 2 * Mth.sin(body) - hipZ + LEG * Mth.sin(knee);
+		float high = -(below * cos + behind * sin), back = behind * cos - below * sin;
+		// Held with the tips trailing behind, and tucked under the arms in a tuck.
+		float poleArmX = armX, poleArmZ = armZ;
+		float poleX = Math.max(Mth.lerp(air, Mth.lerp(tuck, 1.15F, 1.3F), 0.9F), tip(high - HAND * Mth.cos(armX - skiPitch) - CLEAR + 40 * air));
+		float poleZ = Mth.lerp(air, Mth.lerp(tuck, 0.12F, 0), 0.45F) + 0.1F * brake;
+		if (drive > 0) {
+			// In by the feet with the hands out in front, and from there the tips stay where they are while the
+			// skier slides past them: the arms come down and back as far as that takes, then let go and swing on.
+			float reach = (float) SkiState.POLE_REACH * 16 / 0.9375F;
+			float plant = planted(high, back, FRONT), let = arm(high, back, plant + reach);
+			float arm, clear = 0;
+			if (push >= 0) {
+				arm = arm(high, back, plant + push * reach);
+			} else {
+				arm = swing < 0.2F ? Mth.lerp(smooth(swing / 0.2F), let, BACK) : Mth.lerp(smooth((swing - 0.2F) / 0.8F), BACK, FRONT);
+				clear = SWUNG * (1 - (2 * swing - 1) * (2 * swing - 1));
+			}
+			poleArmX = Mth.lerp(drive, armX, arm + skiPitch);
+			poleArmZ = Mth.lerp(drive, armZ, 0.1F);
+			poleX = Mth.lerp(drive, poleX, tip(high - HAND * Mth.cos(arm) - clear));
+			poleZ = Mth.lerp(drive, poleZ, 0.04F);
+		}
+		return new SkiPose(amount, knee, body, neckY, hipY, hipZ, amount * (0.05F + 0.15F * brake), 0.22F * brake, skiPitch, armX, armZ, poleArmX, poleArmZ,
+				poleX + skiPitch, poleZ);
+	}
+
+	private static float smooth(float share) {
+		return share * share * (3 - 2 * share);
+	}
+
+	/** How far back from straight below the hand the tip of a pole is swung to be on the ground, for a hand this high above it. */
+	private static float tip(float height) {
+		return (float) Math.acos(Mth.clamp(height / POLE, -1, 1));
+	}
+
+	/** How far behind the feet a pole is in the ground, for shoulders so high and so far back and arms swung so far. */
+	private static float planted(float high, float back, float arm) {
+		float hand = high - HAND * Mth.cos(arm);
+		return back + HAND * Mth.sin(arm) + Mth.sqrt(Math.max(0, POLE * POLE - hand * hand));
+	}
+
+	/** How far the arms are swung to have the poles in the ground a given way behind the feet: the further back, the further. */
+	private static float arm(float high, float back, float behind) {
+		float from = FRONT, to = BACK;
+		for (int i = 0; i < 12; i++) {
+			float middle = (from + to) / 2;
+			if (planted(high, back, middle) < behind) {
+				from = middle;
+			} else {
+				to = middle;
+			}
+		}
+		return (from + to) / 2;
 	}
 
 	/** How far above the feet the point is that a skier turns over about, in blocks. */

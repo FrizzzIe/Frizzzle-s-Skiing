@@ -16,8 +16,10 @@ import net.minecraft.server.level.ClientInformation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.Mth;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.SnowLayerBlock;
@@ -41,6 +43,8 @@ public final class SkiProbe {
 	private static Block surface = Blocks.SNOW_BLOCK;
 	/** Which way the skier throws their weight, by how many ticks they have been in the air. */
 	private static IntUnaryOperator weight = aloft -> 0;
+	/** What the skier has in their hands, where a pole would be. */
+	private static ItemStack mainHand = ItemStack.EMPTY, offHand = ItemStack.EMPTY;
 	private static final UUID SKIER = UUID.nameUUIDFromBytes("ski probe".getBytes(StandardCharsets.UTF_8));
 
 	private SkiProbe() {
@@ -134,6 +138,18 @@ public final class SkiProbe {
 			run(level, "ice, 1 in 2 for 20, then flat for 190", z -> z < 8 ? 0 : z < 48 ? -((z - 8) / 2) * 2 : -40, 400, 20, tick -> tick < 25 ? Input.PUSH : Input.NONE);
 			run(level, 40, "ice, turning across 1 in 2: left at tick 50, right at 80, left at 110", z -> z < 8 ? 0 : -((z - 8) / 2) * 2, 140, 5,
 					tick -> new Input(tick < 25 ? 1 : 0, 0, false, false, tick < 50 ? 0 : tick < 80 ? -70 : tick < 110 ? 70 : -70));
+			// The poles, which go on adding speed on ice.
+			run(level, "ice, flat: poles for 380", z -> 0, 380, 10, tick -> Input.PUSH);
+			run(level, "ice, flat: poles for 120, coast 120, poles again", z -> 0, 380, 10, tick -> tick < 120 || tick >= 240 ? Input.PUSH : Input.NONE);
+			run(level, "ice, flat: poles for 380, tucked", z -> 0, 380, 20, tick -> new Input(1, 0, false, true, 0));
+			mainHand = new ItemStack(Items.STICK);
+			run(level, "ice, flat: poles for 380 with one hand full", z -> 0, 380, 20, tick -> Input.PUSH);
+			offHand = new ItemStack(Items.STICK);
+			run(level, "ice, flat: poles for 380 with both hands full", z -> 0, 380, 20, tick -> Input.PUSH);
+			mainHand = offHand = ItemStack.EMPTY;
+			run(level, "ice, 1 in 4 of half blocks, poles all the way", z -> z < 8 ? 0 : z < 128 ? -((z - 8) / 2) : -60, 200, 5, tick -> Input.PUSH);
+			run(level, "ice, up 1 in 8 of half blocks, poles all the way", z -> z < 8 ? 0 : (z - 8) / 4, 300, 10, tick -> Input.PUSH);
+			run(level, "ice, flat: poles and a hop every 40", z -> 0, 200, 5, tick -> new Input(1, 0, tick % 40 == 39, false, 0));
 			// Powder snow, which lets through whoever falls on it, sneaks on it or walks into it from the side.
 			surface = Blocks.POWDER_SNOW;
 			run(level, "powder, flat: push 60, coast 40, brake", z -> 0, 160, 10, tick -> tick < 60 ? Input.PUSH : tick < 100 ? Input.NONE : Input.BRAKE);
@@ -178,6 +194,8 @@ public final class SkiProbe {
 		build(level, halfWidth, z -> halves.applyAsInt(z) * 0.5);
 		ServerPlayer player = new ServerPlayer(level.getServer(), level, new GameProfile(SKIER, "skier"), ClientInformation.createDefault());
 		player.getInventory().armor.set(0, new ItemStack(SkiItems.SKIS));
+		player.setItemInHand(InteractionHand.MAIN_HAND, mainHand.copy());
+		player.setItemInHand(InteractionHand.OFF_HAND, offHand.copy());
 		player.setPos(X + 0.5, Y + 0.2, Z + 3.5);
 		player.setYRot(0);
 		player.setDeltaMovement(Vec3.ZERO);
@@ -189,7 +207,8 @@ public final class SkiProbe {
 		Ski.LOGGER.info("[probe] tick      x      z  feet-y  smooth  ground   speed   climb  slope heading state");
 		double topSpeed = 0, jolt = 0, lastHeight = state.height, lastRise = 0;
 		double offZ = 0, offHeight = 0, offSpeed = 0, offClimb = 0, highest = 0;
-		int flying = 0, flights = 0, grounded = 0, aloft = 0;
+		int flying = 0, flights = 0, grounded = 0, aloft = 0, strokes = 0;
+		double struckAt = 0;
 		float shownOver = 0, overStep = 0, overBreak = 0;
 		boolean wasFlying = false;
 		for (int tick = 0; tick < ticks; tick++) {
@@ -211,6 +230,15 @@ public final class SkiProbe {
 						state.crashed ? ", crashed" : state.landed != 0 ? ", landed " + state.landed : "");
 			}
 			state.tick(player);
+			if (state.struck) {
+				// What each stroke of the poles is worth, where they go on working at speed.
+				if (state.surface.stroke > 0 && strokes > 0) {
+					Ski.LOGGER.info("[probe] poles: in at tick {} going {}, {} since the last time", tick, String.format("%.3f", state.speed),
+							String.format("%+.3f", state.speed - struckAt));
+				}
+				strokes++;
+				struckAt = state.speed;
+			}
 			if (turning) {
 				// What is drawn of a turn over: how far it goes in a tick, and how far its start is from where the last tick left it.
 				overStep = Math.max(overStep, Math.abs(state.flip(1) - state.flip(0)));
@@ -259,6 +287,9 @@ public final class SkiProbe {
 		}
 		if (overStep > 0) {
 			Ski.LOGGER.info("[probe] turn over, as drawn: {} at most in a tick, {} at most between one tick and the next", String.format("%.1f", overStep), String.format("%.1f", overBreak));
+		}
+		if (strokes > 0) {
+			Ski.LOGGER.info("[probe] poles: {} strokes", strokes);
 		}
 		Ski.LOGGER.info("[probe] {}: top speed {}, {} ticks in the air in {} flights, end x {} z {}, greatest jolt on the snow {}", name,
 				String.format("%.3f", topSpeed), flying, flights, String.format("%.2f", player.getX() - X), String.format("%.2f", player.getZ() - Z),

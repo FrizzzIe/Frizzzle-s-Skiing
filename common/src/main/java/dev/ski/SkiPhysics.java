@@ -3,6 +3,7 @@ package dev.ski;
 import java.util.List;
 
 import net.minecraft.util.Mth;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.entity.player.Player;
@@ -61,6 +62,13 @@ public final class SkiPhysics {
 	private static final double SIDESTEP = 0.06;
 	/** The speed from which the skier tucks when pushing on. */
 	private static final double TUCK_SPEED = 0.25;
+	/**
+	 * Where the poles go on working at speed, which is on ice, they do it up to this speed: any faster and the
+	 * ground has gone by before a pole in it can be pushed on, and the skier tucks. Having tucked, they take
+	 * the poles up again only when this much slower.
+	 */
+	static final double POLE_SPEED = 0.75;
+	private static final double POLE_SLACK = 0.05;
 
 	/** Degrees per tick that the skis can be turned: standing, at {@link #FAST} and in the air. */
 	private static final float TURN_SLOW = 14, TURN_FAST = 5, TURN_AIR = 9;
@@ -174,6 +182,8 @@ public final class SkiPhysics {
 
 		boolean forward = input.z > 1.0E-3, back = input.z < -1.0E-3;
 		SkiTerrain.Surface surface = state.surface;
+		boolean poled = state.poling;
+		state.poling = false;
 		state.braking = false;
 		state.skid = 0;
 		state.tucking = player.isShiftKeyDown();
@@ -207,10 +217,20 @@ public final class SkiPhysics {
 			across = slip;
 
 			if (forward) {
+				// A stroke of the poles takes the arms that a tuck folds away, and hands with a pole in them.
+				int poles = state.tucking ? 0 : (SkiState.pole(player, InteractionHand.MAIN_HAND) ? 1 : 0) + (SkiState.pole(player, InteractionHand.OFF_HAND) ? 1 : 0);
+				boolean strokes = surface.stroke > 0 && poles > 0 && along < (poled ? POLE_SPEED : POLE_SPEED - POLE_SLACK);
 				if (along < surface.push) {
 					along = Math.min(surface.push, along + PUSH + (along < CLIMB_SPEED ? Math.max(0, -pull) * Math.min(1, surface.grip) : 0));
+					state.poling = !state.tucking;
 				}
-				state.tucking |= along > TUCK_SPEED;
+				if (strokes) {
+					// Pushed on for as long as the poles are in the ground, which is the less of a tick the faster it goes by.
+					along += surface.stroke * state.planted * poles / 2;
+					state.poling = true;
+				} else {
+					state.tucking |= along > TUCK_SPEED;
+				}
 			} else if (back) {
 				// A snowplough, which also holds on a slope: as much as there is for it to bite on.
 				double fast = Math.abs(along);

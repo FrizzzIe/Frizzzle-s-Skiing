@@ -3,6 +3,7 @@ package dev.ski.client;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 
+import dev.ski.SkiState;
 import dev.ski.SkisItem;
 import net.minecraft.client.model.PlayerModel;
 import net.minecraft.client.model.geom.ModelPart;
@@ -10,8 +11,10 @@ import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.entity.RenderLayerParent;
 import net.minecraft.client.renderer.entity.layers.RenderLayer;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.HumanoidArm;
 
-/** The skis on a player's feet. */
+/** The skis on a player's feet, and the poles in their hands. */
 public class SkiLayer extends RenderLayer<AbstractClientPlayer, PlayerModel<AbstractClientPlayer>> {
 	public SkiLayer(RenderLayerParent<AbstractClientPlayer, PlayerModel<AbstractClientPlayer>> parent) {
 		super(parent);
@@ -28,6 +31,19 @@ public class SkiLayer extends RenderLayer<AbstractClientPlayer, PlayerModel<Abst
 		PlayerModel<AbstractClientPlayer> model = getParentModel();
 		render(pose, consumer, light, model.rightLeg, -stance.toeIn(), stance.skiPitch());
 		render(pose, consumer, light, model.leftLeg, stance.toeIn(), stance.skiPitch());
+		// Poles are for standing up with. Lying down, sitting, in the water or on wings, they are wherever the skier left them.
+		if (!player.isSleeping() && !player.isVisuallySwimming() && !player.isFallFlying() && !player.isPassenger()) {
+			boolean right = player.getMainArm() == HumanoidArm.RIGHT;
+			pole(pose, consumer, light, player, right ? InteractionHand.MAIN_HAND : InteractionHand.OFF_HAND, model.rightArm, 1, stance);
+			pole(pose, consumer, light, player, right ? InteractionHand.OFF_HAND : InteractionHand.MAIN_HAND, model.leftArm, -1, stance);
+		}
+	}
+
+	private static void pole(PoseStack pose, VertexConsumer consumer, int light, AbstractClientPlayer player, InteractionHand hand, ModelPart arm, int side,
+			SkiPose stance) {
+		if (arm.visible && SkiState.pole(player, hand)) {
+			SkiModel.renderPole(pose, consumer, light, arm.x, arm.y, arm.z, arm.xRot, arm.yRot, arm.zRot, side, stance.poleX(), side * stance.poleZ());
+		}
 	}
 
 	private static void render(PoseStack pose, VertexConsumer consumer, int light, ModelPart leg, float yaw, float pitch) {

@@ -48,15 +48,18 @@ public final class SkiTerrain {
 
 	/** What skis are on, as far as how they slide goes. */
 	public enum Surface {
-		SNOW(0.001, 1, 1, 0.2),
+		SNOW(0.001, 1, 1, 0.2, 0),
 		/** Deep and loose: the skis run in it more than on it, which costs a little. */
-		POWDER(0.0012, 1.1, 1, 0.19),
-		/** Next to no friction and nothing to plough through, but little for an edge or a pole to bite on either. */
-		ICE(0.0003, 0.7, 0.35, 0.15),
+		POWDER(0.0012, 1.1, 1, 0.19, 0),
+		/**
+		 * Next to no friction and nothing to plough through, but little for an edge or a pole to bite on either.
+		 * What a pole does get out of it is not lost again before the next push, though.
+		 */
+		ICE(0.0003, 0.7, 0.35, 0.15, 0.015),
 		/** Slides, on enough of a slope. */
-		GRASS(0.004, 1.4, 1, 0.17),
+		GRASS(0.004, 1.4, 1, 0.17, 0),
 		/** Anything else, which skis grind to a halt on. */
-		NONE(0.03, 1, 1, 0.2);
+		NONE(0.03, 1, 1, 0.2, 0);
 
 		/** Speed lost to friction each tick. */
 		public final double friction;
@@ -66,12 +69,18 @@ public final class SkiTerrain {
 		public final double grip;
 		/** The speed that pushing with the poles can get to. */
 		public final double push;
+		/**
+		 * The speed that the poles add in each tick that they are in the ground, whatever the speed is already.
+		 * Only where it slides well enough for one push to be there still for the next to add to.
+		 */
+		public final double stroke;
 
-		Surface(double friction, double drag, double grip, double push) {
+		Surface(double friction, double drag, double grip, double push, double stroke) {
 			this.friction = friction;
 			this.drag = drag;
 			this.grip = grip;
 			this.push = push;
+			this.stroke = stroke;
 		}
 
 		public boolean skiable() {

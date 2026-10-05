@@ -20,6 +20,7 @@ import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.Mth;
 import net.minecraft.util.RandomSource;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
@@ -100,6 +101,11 @@ public final class SkiClient {
 		if (player.isLocalPlayer() && (state.crashed || state.landed != 0)) {
 			player.displayClientMessage(state.crashed ? Component.translatable("message.ski.crashed")
 					: Component.translatable(state.landed > 0 ? "message.ski.front_flip" : "message.ski.back_flip", Math.abs(state.landed)), true);
+		}
+		if (state.struck && (SkiState.pole(player, InteractionHand.MAIN_HAND) || SkiState.pole(player, InteractionHand.OFF_HAND))) {
+			// The poles go in.
+			level.playLocalSound(x, y, z, powder ? SoundEvents.POWDER_SNOW_HIT : snow ? SoundEvents.SNOW_HIT : under.getSoundType().getHitSound(), SoundSource.PLAYERS,
+					0.25F, 1.2F + random.nextFloat() * 0.3F, false);
 		}
 		if (state.airborne || state.speed < 0.05) {
 			return;
