@@ -82,7 +82,7 @@ public final class SkiModel {
 			return;
 		}
 		SkiState state = SkiState.of(player);
-		SkiPose stance = SkiPose.of(state, partialTick);
+		SkiPose stance = SkiPose.of(player, partialTick);
 		if (stance.amount() <= 0) {
 			return;
 		}
@@ -94,7 +94,7 @@ public final class SkiModel {
 		// As the player's own model is put in place.
 		float scale = player.getScale() * 0.9375F;
 		pose.mulPose(Axis.YP.rotationDegrees(180 - Mth.rotLerp(partialTick, player.yBodyRotO, player.yBodyRot)));
-		SkiPose.lean(pose, state, partialTick);
+		SkiPose.lean(pose, player, partialTick);
 		pose.scale(-scale, -scale, scale);
 		pose.translate(0, -1.501F, 0);
 

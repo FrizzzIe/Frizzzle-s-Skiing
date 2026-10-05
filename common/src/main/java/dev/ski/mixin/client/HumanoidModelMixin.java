@@ -8,7 +8,6 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-import dev.ski.SkiState;
 import dev.ski.client.SkiPose;
 import net.minecraft.client.model.AgeableListModel;
 import net.minecraft.client.model.HumanoidModel;
@@ -52,9 +51,8 @@ public abstract class HumanoidModelMixin<T extends LivingEntity> extends Ageable
 		if (!(entity instanceof Player player) || ageInTicks == 0) {
 			return;
 		}
-		SkiState state = SkiState.of(player);
 		float partialTick = Mth.clamp(ageInTicks - player.tickCount, 0, 1);
-		SkiPose stance = SkiPose.of(state, partialTick);
+		SkiPose stance = SkiPose.of(player, partialTick);
 		float amount = stance.amount();
 		if (amount <= 0) {
 			return;
@@ -64,7 +62,7 @@ public abstract class HumanoidModelMixin<T extends LivingEntity> extends Ageable
 		body.y = Mth.lerp(amount, body.y, stance.neckY());
 		head.y = Mth.lerp(amount, head.y, stance.neckY());
 		// The eyes stay on where the skier is going, whichever way the body under them leans and points.
-		head.xRot = Mth.clamp(head.xRot - state.lean(partialTick) * Mth.DEG_TO_RAD, -1.5F, 1.5F);
+		head.xRot = Mth.clamp(head.xRot - SkiPose.lean(player, partialTick) * Mth.DEG_TO_RAD, -1.5F, 1.5F);
 		head.yRot = Mth.lerp(amount, head.yRot, Mth.clamp(head.yRot, -1.3F, 1.3F));
 		hat.copyFrom(head);
 

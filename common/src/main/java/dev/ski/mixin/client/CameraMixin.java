@@ -30,9 +30,6 @@ public abstract class CameraMixin implements SkiCamera {
 	/** How much of the body's lean into a turn the view takes on. All of it is more than a stomach likes. */
 	@Unique
 	private static final float ROLL = 0.4F;
-	/** How far the head moves into a turn and out over the skis, in blocks at a right angle of lean. */
-	@Unique
-	private static final double SWAY = 0.25, REACH = 0.3;
 	/** How far the view sinks in the stance and in a tuck, and how far the snow shakes it. */
 	@Unique
 	private static final double STANCE = 0.12, TUCK = 0.3, CHATTER = 0.012;
@@ -88,7 +85,7 @@ public abstract class CameraMixin implements SkiCamera {
 
 		double down = amount * STANCE * (1 - 0.5 * air) + state.tuck(partialTick) * (player.isCrouching() ? 0.05 : TUCK) + compress - shake * CHATTER;
 		down = Math.min(down, Math.max(0, player.getEyeHeight() - KNEES));
-		double side = Math.sin(roll * Mth.DEG_TO_RAD) * SWAY, ahead = Math.sin(state.lean(partialTick) * Mth.DEG_TO_RAD) * REACH;
+		double side = Math.sin(roll * Mth.DEG_TO_RAD) * SkiPose.SWAY, ahead = Math.sin(state.lean(partialTick) * Mth.DEG_TO_RAD) * SkiPose.REACH;
 		float yaw = Mth.rotLerp(partialTick, player.yBodyRotO, player.yBodyRot) * Mth.DEG_TO_RAD;
 		double headX = -Mth.sin(yaw), headZ = Mth.cos(yaw);
 		ski$shift(new Vec3(headX * ahead - headZ * side, lift - down, headZ * ahead + headX * side));

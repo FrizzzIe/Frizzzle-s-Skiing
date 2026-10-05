@@ -3,7 +3,6 @@ package dev.ski.client;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 
-import dev.ski.SkiState;
 import dev.ski.SkisItem;
 import net.minecraft.client.model.PlayerModel;
 import net.minecraft.client.model.geom.ModelPart;
@@ -24,7 +23,7 @@ public class SkiLayer extends RenderLayer<AbstractClientPlayer, PlayerModel<Abst
 		if (!SkisItem.wornBy(player) || player.isInvisible()) {
 			return;
 		}
-		SkiPose stance = SkiPose.of(SkiState.of(player), partialTick);
+		SkiPose stance = SkiPose.of(player, partialTick);
 		VertexConsumer consumer = buffers.getBuffer(SkiModel.renderType());
 		PlayerModel<AbstractClientPlayer> model = getParentModel();
 		render(pose, consumer, light, model.rightLeg, -stance.toeIn(), stance.skiPitch());
