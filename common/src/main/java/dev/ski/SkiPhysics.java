@@ -66,7 +66,7 @@ public final class SkiPhysics {
 	/** Below this speed a push also holds against the slope, so that hills can be climbed. */
 	private static final double CLIMB_SPEED = 0.1;
 	/** Braking: speed lost per tick, and the share of the speed lost on top of that. */
-	private static final double BRAKE = 0.012, BRAKE_SHARE = 0.06;
+	private static final double BRAKE = 0.008, BRAKE_SHARE = 0.025;
 	private static final double SIDESTEP = 0.06;
 	/** The speed from which the skier tucks when pushing on. */
 	private static final double TUCK_SPEED = 0.25;
