@@ -96,7 +96,7 @@ public final class SkiTerrain {
 		return lying != Surface.NONE ? lying : surface(level.getBlockState(pos));
 	}
 
-	static Surface surface(BlockState state) {
+	public static Surface surface(BlockState state) {
 		if (state.is(Blocks.POWDER_SNOW)) {
 			return Surface.POWDER;
 		}

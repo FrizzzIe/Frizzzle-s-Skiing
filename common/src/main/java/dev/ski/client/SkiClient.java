@@ -144,6 +144,7 @@ public final class SkiClient {
 		if (surface.skiable()) {
 			if (surface != SkiTerrain.Surface.GRASS) {
 				SkiSnow.thrown(player, state, surface, x, y, z);
+				SkiTracks.on(player, state, surface, x, y, z);
 			} else if (!under.isAir()) {
 				// Grass gives up bits of itself, and only what the edges cut loose: to the outside of the turn, or ahead when braking.
 				ParticleOptions torn = new BlockParticleOption(ParticleTypes.BLOCK, under);

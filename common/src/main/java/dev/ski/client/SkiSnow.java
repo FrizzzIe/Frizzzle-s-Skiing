@@ -97,6 +97,15 @@ final class SkiSnow {
 		return names;
 	}
 
+	/** How much there is to be of the snow that skis throw up and of what they leave in it, of what there is by default: as much as the player wants of it, and of particles. */
+	static double share() {
+		return SkiConfig.snow / 100.0 * switch (Minecraft.getInstance().options.particles().get()) {
+			case ALL -> 1;
+			case DECREASED -> FEWER;
+			default -> FEWEST;
+		};
+	}
+
 	/**
 	 * Looks at how much snow a skier is to be seen to throw, which is none if they are too far off, and at how
 	 * light it is where they are: snow that is thrown does not get far enough for that to be looked at again.
@@ -107,11 +116,7 @@ final class SkiSnow {
 				|| !(minecraft.getTextureManager().getTexture(TextureAtlas.LOCATION_PARTICLES) instanceof TextureAtlas atlas)) {
 			return false;
 		}
-		double share = SkiConfig.snow / 100.0 * switch (minecraft.options.particles().get()) {
-			case ALL -> 1;
-			case DECREASED -> FEWER;
-			default -> FEWEST;
-		};
+		double share = share();
 		double far = Math.sqrt(minecraft.gameRenderer.getMainCamera().getPosition().distanceToSqr(x, y, z));
 		grains = share * Mth.clamp((GRAINS_SEEN - far) / (GRAINS_SEEN - NEAR), 0, 1);
 		dust = share * Mth.clamp((DUST_SEEN - far) / (DUST_SEEN - NEAR), 0, 1);

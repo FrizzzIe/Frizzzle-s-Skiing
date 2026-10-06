@@ -1,11 +1,12 @@
 """
-Makes the snow that skis throw up, a few pixels of it at a time, and writes it where the game looks for it.
+Makes the snow that skis throw up, a few pixels of it at a time, and the tracks that they leave in it, and
+writes them where the game looks for them.
 
     python tools/make_particles.py
 
 Needs numpy and Pillow. The pictures come out the same each time. Any of them can be replaced by one drawn by
 hand under the same name: the game takes whatever is in that folder for something a particle may be drawn with,
-and SkiSnow asks for these by name.
+and SkiSnow and SkiTracks ask for these by name.
 """
 
 import pathlib
@@ -18,6 +19,9 @@ OUT = pathlib.Path(__file__).resolve().parent.parent / "common/src/main/resource
 # Snow in the light, and in its own shade.
 LIT = (255, 255, 255)
 SHADE = (226, 238, 252)
+# And where it has been pressed down: darker than any snow is, and laid over it thinly, so that it is a shade
+# on snow in the light and on snow in a corner alike.
+PRESSED = (118, 140, 184)
 
 
 def grains(rng, size=8):
@@ -60,6 +64,37 @@ def dust(rng, size=32):
 	return picture
 
 
+def track(rng, size=8):
+	"""
+	What skis leave that run straight: two grooves side by side, the way they went from the top of the picture
+	to the bottom of it. Each is deeper along the one side, which the light does not get into.
+	"""
+	picture = np.zeros((size, size, 4), np.uint8)
+	for groove in (1, 5):
+		for row in range(size):
+			picture[row, groove] = (*PRESSED, 100 if rng.random() < 0.15 else 125)
+			picture[row, groove + 1] = (*PRESSED, 0 if rng.random() < 0.1 else 75)
+	return picture
+
+
+def scrape(rng, wide=16, size=8):
+	"""
+	What skis leave that are slid on sideways, or run in deep snow: all of the width of them scraped, in
+	streaks the way they went, and ragged at either side.
+	"""
+	picture = np.zeros((size, wide, 4), np.uint8)
+	steps = (55, 75, 95, 115)
+	for column in range(wide):
+		edge = min(column, wide - 1 - column)
+		# Thin at the sides, and of a thickness of its own in each streak between them.
+		streak = 0 if edge == 0 else 1 if edge == 1 else rng.integers(1, 4)
+		for row in range(size):
+			step = int(np.clip(streak + (rng.random() < 0.2) - (rng.random() < 0.2), 0, 3))
+			if edge > 0 or rng.random() < 0.5:
+				picture[row, column] = (*PRESSED, steps[step])
+	return picture
+
+
 def main():
 	OUT.mkdir(parents=True, exist_ok=True)
 	rng = np.random.default_rng(1936)
@@ -67,6 +102,10 @@ def main():
 		for i in range(count):
 			Image.fromarray(make(rng), "RGBA").save(OUT / f"{name}_{i}.png", optimize=True)
 			print(f"{name}_{i}.png")
+	# After the others, which are as they were whatever is made here.
+	for name, make in (("snow_track", track), ("snow_scrape", scrape)):
+		Image.fromarray(make(rng), "RGBA").save(OUT / f"{name}.png", optimize=True)
+		print(f"{name}.png")
 
 
 if __name__ == "__main__":
