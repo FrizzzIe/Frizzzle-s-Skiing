@@ -17,7 +17,9 @@ public class SkiConfigScreen extends Screen {
 	private static final int[] REACHES = {64, 96, 128, 160, 256, 384, 512, 768, 1024, 1536, 2048, 3072, 4096};
 	/** How steep a way can be set to be liked, as how many blocks along there are to be to one down: the last is as steep as may be. */
 	private static final float[] GENTLES = {6, 4, 3, 2, 1.5F, 1, 1 / SkiConfig.GENTLE_MOST};
-	private static final int WIDTH = 310, WHITE = 0xFFFFFF, GREY = 0xA0A0A0;
+	/** How much snow the skis can be set to throw up, in hundredths, a step of the slider apart. */
+	private static final int SNOW_STEP = 25;
+	private static final int WIDTH = 310, HALF = 150, WHITE = 0xFFFFFF, GREY = 0xA0A0A0;
 
 	@Nullable
 	private final Screen parent;
@@ -39,8 +41,10 @@ public class SkiConfigScreen extends Screen {
 		addRenderableWidget(new Gentle(width / 2 - WIDTH / 2, y));
 		gentleNoteY = y + 26;
 		y = gentleNoteY + gentleNote.getLineCount() * (font.lineHeight + 2) + 6;
-		addRenderableWidget(CycleButton.onOffBuilder(SkiConfig.minimap).create(width / 2 - WIDTH / 2, y, WIDTH, 20, Component.translatable("option.ski.minimap"),
+		// Two to a row, for the screen not to run out of room.
+		addRenderableWidget(CycleButton.onOffBuilder(SkiConfig.minimap).create(width / 2 - WIDTH / 2, y, HALF, 20, Component.translatable("option.ski.minimap"),
 				(button, shown) -> SkiConfig.minimap = shown));
+		addRenderableWidget(new Snow(width / 2 + WIDTH / 2 - HALF, y));
 		addRenderableWidget(Button.builder(CommonComponents.GUI_DONE, button -> onClose()).bounds(width / 2 - 100, height - 30, 200, 20).build());
 	}
 
@@ -81,6 +85,24 @@ public class SkiConfigScreen extends Screen {
 		@Override
 		protected void applyValue() {
 			SkiConfig.reach = REACHES[(int) Math.round(value * (REACHES.length - 1))];
+		}
+	}
+
+	/** Slides from no snow thrown up to the most of it. */
+	private static final class Snow extends AbstractSliderButton {
+		Snow(int x, int y) {
+			super(x, y, HALF, 20, CommonComponents.EMPTY, (double) SkiConfig.snow / SkiConfig.SNOW_MOST);
+			updateMessage();
+		}
+
+		@Override
+		protected void updateMessage() {
+			setMessage(SkiConfig.snow == 0 ? Component.translatable("option.ski.snow.none") : Component.translatable("option.ski.snow", SkiConfig.snow));
+		}
+
+		@Override
+		protected void applyValue() {
+			SkiConfig.snow = (int) Math.round(value * SkiConfig.SNOW_MOST / SNOW_STEP) * SNOW_STEP;
 		}
 	}
 

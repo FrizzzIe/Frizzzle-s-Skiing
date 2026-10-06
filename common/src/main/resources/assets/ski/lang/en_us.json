@@ -34,7 +34,9 @@
   "option.ski.route_gentle": "Steepest way liked: 1 down in %s",
   "option.ski.route_gentle.any": "Steepest way liked: any",
   "option.ski.route_gentle.note": "A way that drops faster than this is taken only where a gentler one costs too much. On steep ground the way then goes down across the slope and turns back, instead of straight down it.",
-  "option.ski.minimap": "Map in the corner while skiing",
+  "option.ski.minimap": "Map while skiing",
+  "option.ski.snow": "Snow thrown up: %s%%",
+  "option.ski.snow.none": "Snow thrown up: none",
   "subtitles.ski.glide": "Skis glide",
   "subtitles.ski.edge": "Skis scrape",
   "subtitles.ski.pole": "Ski pole strikes"

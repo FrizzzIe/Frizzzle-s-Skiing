@@ -106,9 +106,7 @@ public final class SkiClient {
 		double headX = -Mth.sin(yaw), headZ = Mth.cos(yaw);
 		SkiTerrain.Surface surface = SkiTerrain.surface(player);
 		boolean powder = surface == SkiTerrain.Surface.POWDER, snow = powder || surface == SkiTerrain.Surface.SNOW;
-		// Snow flies off snow, and a little of it off ice; grass gives up bits of itself.
 		BlockState under = level.getBlockState(player.getOnPos());
-		ParticleOptions spray = surface == SkiTerrain.Surface.GRASS && !under.isAir() ? new BlockParticleOption(ParticleTypes.BLOCK, under) : ParticleTypes.SNOWFLAKE;
 		SoundEvent fall = powder ? SoundEvents.POWDER_SNOW_FALL : snow ? SoundEvents.SNOW_FALL : surface == SkiTerrain.Surface.GRASS ? SoundEvents.GRASS_FALL : SoundEvents.GENERIC_SMALL_FALL;
 
 		if (state.hit > 0.12F) {
@@ -117,11 +115,7 @@ public final class SkiClient {
 			level.playLocalSound(x, y, z, fall, SoundSource.PLAYERS, 0.4F + hard * 0.6F,
 					0.7F + random.nextFloat() * 0.3F, false);
 			if (snow) {
-				for (int i = Mth.ceil(6 + hard * 24); i > 0; i--) {
-					double angle = random.nextDouble() * Math.PI * 2, out = 0.05 + random.nextDouble() * 0.15 * (0.5 + hard);
-					level.addParticle(ParticleTypes.SNOWFLAKE, x + Math.cos(angle) * 0.4, y + 0.1, z + Math.sin(angle) * 0.4,
-							Math.cos(angle) * out + headX * state.speed * 0.5, 0.05 + random.nextDouble() * 0.12, Math.sin(angle) * out + headZ * state.speed * 0.5);
-				}
+				SkiSnow.landed(player, state, powder, x, y, z, hard);
 			}
 		}
 		if (state.crashed) {
@@ -145,18 +139,21 @@ public final class SkiClient {
 			return;
 		}
 
-		// The harder the edges are worked, the more snow flies and the louder they scrape.
+		// The harder the edges are worked, the more flies and the louder they scrape.
 		double edging = edging(state);
 		if (surface.skiable()) {
-			// Only what the edges cut loose, where there is no loose snow to run through.
-			double thrown = powder ? edging + state.speed * 3 : snow ? edging + state.speed * 0.4 : edging * 0.5;
-			// Thrown to the outside of the turn, or ahead when braking.
-			double side = -Math.signum(state.turn) * Math.min(0.12, edging * 0.05), ahead = state.speed * (state.braking ? 0.7 : 0.25);
-			for (int i = Mth.floor(Math.min(8, thrown) + random.nextDouble()); i > 0; i--) {
-				double across = (random.nextDouble() - 0.5) * 0.7, along = (random.nextDouble() - 0.7) * 0.9;
-				level.addParticle(spray, x + headX * along - headZ * across, y + 0.05 + random.nextDouble() * 0.1, z + headZ * along + headX * across,
-						headX * ahead - headZ * side + (random.nextDouble() - 0.5) * 0.04, 0.02 + random.nextDouble() * Math.min(0.14, 0.03 + edging * 0.04),
-						headZ * ahead + headX * side + (random.nextDouble() - 0.5) * 0.04);
+			if (surface != SkiTerrain.Surface.GRASS) {
+				SkiSnow.thrown(player, state, surface, x, y, z);
+			} else if (!under.isAir()) {
+				// Grass gives up bits of itself, and only what the edges cut loose: to the outside of the turn, or ahead when braking.
+				ParticleOptions torn = new BlockParticleOption(ParticleTypes.BLOCK, under);
+				double side = -Math.signum(state.turn) * Math.min(0.12, edging * 0.05), ahead = state.speed * (state.braking ? 0.7 : 0.25);
+				for (int i = Mth.floor(Math.min(8, edging * 0.5) + random.nextDouble()); i > 0; i--) {
+					double across = (random.nextDouble() - 0.5) * 0.7, along = (random.nextDouble() - 0.7) * 0.9;
+					level.addParticle(torn, x + headX * along - headZ * across, y + 0.05 + random.nextDouble() * 0.1, z + headZ * along + headX * across,
+							headX * ahead - headZ * side + (random.nextDouble() - 0.5) * 0.04, 0.02 + random.nextDouble() * Math.min(0.14, 0.03 + edging * 0.04),
+							headZ * ahead + headX * side + (random.nextDouble() - 0.5) * 0.04);
+				}
 			}
 			SkiSlideSound.on(player, surface);
 		} else if (player.tickCount % (state.speed > 0.5 ? 3 : 5) == 0) {

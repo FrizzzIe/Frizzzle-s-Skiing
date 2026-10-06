@@ -34,7 +34,9 @@
   "option.ski.route_gentle": "路线最陡坡度：每 %s 格下降 1 格",
   "option.ski.route_gentle.any": "路线最陡坡度：不限",
   "option.ski.route_gentle.note": "比这更陡的路只在绕缓坡代价太大时才走。遇到陡坡，路线会斜着横切并折返下降，而不是直冲而下。",
-  "option.ski.minimap": "滑雪时在屏幕角落显示小地图",
+  "option.ski.minimap": "滑雪时显示小地图",
+  "option.ski.snow": "扬起的雪：%s%%",
+  "option.ski.snow.none": "扬起的雪：关闭",
   "subtitles.ski.glide": "雪板：滑行",
   "subtitles.ski.edge": "雪板：刮擦",
   "subtitles.ski.pole": "雪杖：撑地"
