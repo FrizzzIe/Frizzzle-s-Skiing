@@ -156,6 +156,12 @@ public final class SkiProbe {
 					tick -> new Input(tick < 25 ? 1 : 0, 0, false, false, -Mth.clamp((tick - 70) * 6, 0, 90)));
 			run(level, 40, "slowly, turning 90 on the flat at once at tick 70", shortRunOut, 100, 2, tick -> new Input(tick < 25 ? 1 : 0, 0, false, false, tick < 70 ? 0 : -90));
 			run(level, 40, "slowly, turning right about on the flat at once at tick 70", shortRunOut, 110, 2, tick -> new Input(tick < 25 ? 1 : 0, 0, false, false, tick < 70 ? 0 : 180));
+			// Skis that come down pointing another way than they are going, having been turned in the air.
+			IntUnaryOperator table = z -> z < 8 ? 0 : z < 58 ? -((z - 8) / 2) * 2 : z < 68 ? -50 : z < 74 ? -50 + (z - 68) : -56;
+			run(level, 40, "kicker on to the flat, landed straight", table, 170, 2, tick -> tick < 25 ? Input.PUSH : Input.NONE);
+			run(level, 40, "kicker on to the flat, landed with the skis turned 30", table, 170, 2, tick -> new Input(tick < 25 ? 1 : 0, 0, false, false, tick < 114 ? 0 : -30));
+			run(level, 40, "kicker on to the flat, landed with the skis turned 60", table, 170, 2, tick -> new Input(tick < 25 ? 1 : 0, 0, false, false, tick < 114 ? 0 : -60));
+			run(level, 40, "kicker on to the flat, landed with the skis turned 90", table, 170, 2, tick -> new Input(tick < 25 ? 1 : 0, 0, false, false, tick < 114 ? 0 : -90));
 			// Turning over in the air, off the kicker that gives the longest flight.
 			weight = aloft -> aloft > 0 && aloft <= 22 ? 1 : 0;
 			run(level, "front flip: weight forward for the first 22 ticks of the flight", steepKicker, 160, 200, tick -> tick < 25 ? Input.PUSH : Input.NONE);
@@ -174,6 +180,10 @@ public final class SkiProbe {
 			run(level, "ice, 1 in 2 for 20, then flat for 190", z -> z < 8 ? 0 : z < 48 ? -((z - 8) / 2) * 2 : -40, 400, 20, tick -> tick < 25 ? Input.PUSH : Input.NONE);
 			run(level, 40, "ice, turning across 1 in 2: left at tick 50, right at 80, left at 110", z -> z < 8 ? 0 : -((z - 8) / 2) * 2, 140, 5,
 					tick -> new Input(tick < 25 ? 1 : 0, 0, false, false, tick < 50 ? 0 : tick < 80 ? -70 : tick < 110 ? 70 : -70));
+			run(level, 40, "ice, flat for 190, straight on", runOut, 140, 2, tick -> tick < 25 ? Input.PUSH : Input.NONE);
+			run(level, 40, "ice, turning 90 on the flat at once at tick 90", runOut, 140, 2, tick -> new Input(tick < 25 ? 1 : 0, 0, false, false, tick < 90 ? 0 : -90));
+			run(level, 40, "ice, turning right about on the flat at once at tick 90", runOut, 160, 2, tick -> new Input(tick < 25 ? 1 : 0, 0, false, false, tick < 90 ? 0 : 180));
+			run(level, 40, "ice, slowly, turning 90 on the flat at once at tick 70", shortRunOut, 110, 2, tick -> new Input(tick < 25 ? 1 : 0, 0, false, false, tick < 70 ? 0 : -90));
 			// The poles, which go on adding speed on ice.
 			run(level, "ice, flat: poles for 380", z -> 0, 380, 10, tick -> Input.PUSH);
 			run(level, "ice, flat: poles for 120, coast 120, poles again", z -> 0, 380, 10, tick -> tick < 120 || tick >= 240 ? Input.PUSH : Input.NONE);

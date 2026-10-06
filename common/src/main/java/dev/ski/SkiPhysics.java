@@ -59,6 +59,12 @@ public final class SkiPhysics {
 	private static final double HOLD = 0.04, EDGE = 0.4;
 	/** How much of the energy of the slip that the edges took is given back as speed, in a clean turn. */
 	private static final double CARVE = 0.9;
+	/**
+	 * Skis that do not point the way they go are slid on sideways, and that scrubs off this much speed a tick
+	 * when all of it is sideways, and no more: the edges turn the skier their way, and do not stop them. That
+	 * is for braking to do, and with the skis across it is done at once.
+	 */
+	private static final double SCRUB = 0.02;
 
 	/** Pushing off with the poles: the speed it adds each tick. */
 	private static final double PUSH = 0.02;
@@ -265,7 +271,14 @@ public final class SkiPhysics {
 				// What a turn takes out of the speed sideways it mostly puts back in forwards.
 				double freed = Math.max(0, turned * turned - slip * slip);
 				double clean = along * along / (along * along + turned * turned + 1.0E-9);
+				double had = Math.sqrt(along * along + turned * turned);
 				along = Math.copySign(Math.sqrt(along * along + CARVE * clean * freed), along);
+				// Far from clean, it is a slide, and a slide takes what the snow can and not a share of the speed.
+				double left = Math.sqrt(along * along + slip * slip), least = had - SCRUB * surface.grip * Math.abs(turned) / (had + 1.0E-9);
+				if (left > 0 && left < least) {
+					along *= least / left;
+					slip *= least / left;
+				}
 			}
 			across = slip;
 
