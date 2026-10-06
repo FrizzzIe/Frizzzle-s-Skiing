@@ -9,5 +9,8 @@
   "message.ski.worn": "已穿上雪板",
   "message.ski.front_flip": "前空翻 ×%s",
   "message.ski.back_flip": "后空翻 ×%s",
-  "message.ski.crashed": "摔倒了！"
+  "message.ski.crashed": "摔倒了！",
+  "subtitles.ski.glide": "雪板：滑行",
+  "subtitles.ski.edge": "雪板：刮擦",
+  "subtitles.ski.pole": "雪杖：撑地"
 }

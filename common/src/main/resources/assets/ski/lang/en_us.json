@@ -9,5 +9,8 @@
   "message.ski.worn": "Skis on",
   "message.ski.front_flip": "Front flip ×%s",
   "message.ski.back_flip": "Back flip ×%s",
-  "message.ski.crashed": "Wiped out!"
+  "message.ski.crashed": "Wiped out!",
+  "subtitles.ski.glide": "Skis glide",
+  "subtitles.ski.edge": "Skis scrape",
+  "subtitles.ski.pole": "Ski pole strikes"
 }

@@ -37,6 +37,10 @@ public final class SkiClient {
 	@Nullable
 	public static Runnable stow;
 
+	/** The speed from which a pole is put in only lightly, and the slope, in degrees, up which it is put in as hard as can be. */
+	private static final double POLE_LIGHT = 0.5;
+	private static final float POLE_STEEP = 20;
+
 	@Nullable
 	private static SkiWindSound wind;
 
@@ -58,9 +62,17 @@ public final class SkiClient {
 		}
 	}
 
+	/**
+	 * How hard a skier works their edges: slipping sideways, turning at speed, and braking. Around 1 in a turn
+	 * and several times that in one that is thrown, or in a stop from speed.
+	 */
+	static double edging(SkiState state) {
+		return state.skid * 8 + Math.abs(state.turn) / 14 * state.speed * 2 + (state.braking ? state.speed * 4 : 0);
+	}
+
 	/** Called at the end of each tick of a player seen skiing. */
 	private static void tick(Player player, SkiState state) {
-		if (player.isLocalPlayer() && (wind == null || wind.isStopped())) {
+		if (player.isLocalPlayer() && SkiSounds.over(wind)) {
 			wind = new SkiWindSound(player);
 			Minecraft.getInstance().getSoundManager().play(wind);
 		}
@@ -79,8 +91,6 @@ public final class SkiClient {
 		BlockState under = level.getBlockState(player.getOnPos());
 		ParticleOptions spray = surface == SkiTerrain.Surface.GRASS && !under.isAir() ? new BlockParticleOption(ParticleTypes.BLOCK, under) : ParticleTypes.SNOWFLAKE;
 		SoundEvent fall = powder ? SoundEvents.POWDER_SNOW_FALL : snow ? SoundEvents.SNOW_FALL : surface == SkiTerrain.Surface.GRASS ? SoundEvents.GRASS_FALL : SoundEvents.GENERIC_SMALL_FALL;
-		SoundEvent slide = powder ? SoundEvents.POWDER_SNOW_STEP : snow ? SoundEvents.SNOW_STEP : surface == SkiTerrain.Surface.ICE ? SoundEvents.GLASS_STEP
-				: surface == SkiTerrain.Surface.GRASS ? SoundEvents.GRASS_STEP : SoundEvents.GRAVEL_STEP;
 
 		if (state.hit > 0.12F) {
 			// Coming down, or running into something.
@@ -102,17 +112,22 @@ public final class SkiClient {
 			player.displayClientMessage(state.crashed ? Component.translatable("message.ski.crashed")
 					: Component.translatable(state.landed > 0 ? "message.ski.front_flip" : "message.ski.back_flip", Math.abs(state.landed)), true);
 		}
-		if (state.struck && (SkiState.pole(player, InteractionHand.MAIN_HAND) || SkiState.pole(player, InteractionHand.OFF_HAND))) {
-			// The poles go in.
-			level.playLocalSound(x, y, z, powder ? SoundEvents.POWDER_SNOW_HIT : snow ? SoundEvents.SNOW_HIT : under.getSoundType().getHitSound(), SoundSource.PLAYERS,
-					0.25F, 1.2F + random.nextFloat() * 0.3F, false);
+		int poles = (SkiState.pole(player, InteractionHand.MAIN_HAND) ? 1 : 0) + (SkiState.pole(player, InteractionHand.OFF_HAND) ? 1 : 0);
+		if (state.struck && poles > 0) {
+			// The poles go in, as hard as they are about to be pushed on: hardest to get going and to get up a hill,
+			// lightly when the skier is under way and they only keep them so, and half as hard if there is one of them.
+			float slow = 1 - (float) Math.min(1, state.speed / POLE_LIGHT), uphill = Mth.clamp(-state.pitch(1) / POLE_STEEP, 0, 1);
+			float force = Math.min(1, 0.3F + slow * 0.45F + uphill * 0.4F) * poles / 2;
+			int ground = SkiSounds.ground(surface);
+			level.playLocalSound(x, y, z, ground < 0 ? under.getSoundType().getHitSound() : SkiSounds.pole(ground), SoundSource.PLAYERS,
+					0.15F + force * 0.6F, (powder ? 0.8F : 1) * (1.3F - force * 0.45F + random.nextFloat() * 0.1F), false);
 		}
 		if (state.airborne || state.speed < 0.05) {
 			return;
 		}
 
 		// The harder the edges are worked, the more snow flies and the louder they scrape.
-		double edging = state.skid * 8 + Math.abs(state.turn) / 14 * state.speed * 2 + (state.braking ? state.speed * 4 : 0);
+		double edging = edging(state);
 		if (surface.skiable()) {
 			// Only what the edges cut loose, where there is no loose snow to run through.
 			double thrown = powder ? edging + state.speed * 3 : snow ? edging + state.speed * 0.4 : edging * 0.5;
@@ -124,10 +139,11 @@ public final class SkiClient {
 						headX * ahead - headZ * side + (random.nextDouble() - 0.5) * 0.04, 0.02 + random.nextDouble() * Math.min(0.14, 0.03 + edging * 0.04),
 						headZ * ahead + headX * side + (random.nextDouble() - 0.5) * 0.04);
 			}
-		}
-		if (player.tickCount % (state.speed > 0.5 ? 3 : 5) == 0) {
+			SkiSlideSound.on(player, surface);
+		} else if (player.tickCount % (state.speed > 0.5 ? 3 : 5) == 0) {
+			// Skis were not made for this, and it has no sound that goes on: they grind over it in fits and starts.
 			float loud = (float) Math.min(0.6, 0.06 + state.speed * 0.12 + edging * 0.12);
-			level.playLocalSound(x, y, z, slide, SoundSource.PLAYERS, loud,
+			level.playLocalSound(x, y, z, SoundEvents.GRAVEL_STEP, SoundSource.PLAYERS, loud,
 					(float) (0.55 + Math.min(0.5, state.speed * 0.35) + random.nextFloat() * 0.15), false);
 		}
 	}
