@@ -54,6 +54,26 @@ public final class SkiPhysics {
 	 * does, but nobody gets higher than they were for it. At {@link #SPENT} or slower nothing is owed.
 	 */
 	private static final double KEPT = 0.8, RELIEF = 0.5, SPENT = 0.25;
+	/**
+	 * The drag is there for the game's sake: a hill goes on making a skier faster for longer than this lets it,
+	 * and that would be faster than is any good to play. So what a hill cannot give as speed it gives to be
+	 * kept. Of what the slope gave in a tick and the snow took in the same one, this share is put by, as
+	 * energy: half the square of a speed, as that speed is along the slope and not as it shows on the map.
+	 *
+	 * <p>What the snow and the hills take of the skier's speed after that is paid for out of it for as long as
+	 * it lasts, and they go on as fast as they were: friction and drag, and a hill to go up. So a long way down
+	 * is good for a long way on from the foot of it, as it would be for one who had come down as fast as all
+	 * that. It is never speed that was not there before, and nothing is put by that a hill did not give, so
+	 * nobody gets higher than they were for it either.
+	 *
+	 * <p>What a skier does to go slower it does not pay for, or they could not: a turn that slides, and
+	 * braking, and for as long as they brake it pays for nothing else either, and nothing is put by. Nor does
+	 * it pay for ground that skis do not slide on. Those take as much of what is kept as they do of what the
+	 * skier has. Neither is there ever more of it than {@link #STORE_MOST}, nor more than would have a skier
+	 * going {@link #OVER} times as fast as they are, which is for what stops them all at once: a landing, or
+	 * something run into.
+	 */
+	static final double SAVED = 0.6, STORE_MOST = 4, OVER = 2;
 
 	/** Sideways slip that the edges stop dead, and the share of the rest that they take off each tick. */
 	private static final double HOLD = 0.04, EDGE = 0.4;
@@ -169,6 +189,7 @@ public final class SkiPhysics {
 			state.gather = 0;
 			state.aloft = 0;
 			state.sprung = state.airborne;
+			state.store = 0;
 		}
 		state.ran = true;
 		if (player.onGround()) {
@@ -241,7 +262,7 @@ public final class SkiPhysics {
 			vz *= 1 - AIR_DRAG;
 		} else {
 			double along = vx * headX + vz * headZ, across = vx * rightX + vz * rightZ;
-			double turned = across;
+			double turned = across, came = speed;
 			double pull = 0, pullX = 0, pullZ = 0;
 			if (state.contact) {
 				double slide = SLIDE, rising = state.gradX * vx + state.gradZ * vz;
@@ -262,6 +283,8 @@ public final class SkiPhysics {
 				along += pull;
 				across += pullX * rightX + pullZ * rightZ;
 			}
+			// As fast as the hill alone has left them.
+			double pulled = Math.sqrt(along * along + across * across);
 
 			// The edges: skis go the way they point.
 			state.skid = Math.abs(across);
@@ -317,6 +340,22 @@ public final class SkiPhysics {
 				double fall = (pullX * vx + pullZ * vz) / speed, lost = speed - slowed;
 				if (fall > 0 && lost > fall) {
 					slowed = speed - fall - (lost - fall) * (1 - EASE * Math.min(1, fall / GENTLE));
+				}
+				// What is kept of that; and what is had back of what was kept, for what the hill and the snow have
+				// taken in this tick, though never so much as to leave the skier faster than they came into it.
+				double tilt = (state.gradX * vx + state.gradZ * vz) / speed, worth = 1 + tilt * tilt;
+				if (fall > 0 && !back) {
+					state.store = Math.min(STORE_MOST, state.store + SAVED * worth * speed * Math.min(fall, speed - slowed));
+				}
+				double owed = surface.skiable() && !back ? Math.min(Math.max(0, came * came - pulled * pulled) + speed * speed - slowed * slowed, came * came - slowed * slowed) : 0;
+				if (owed > 0 && state.store > 0) {
+					double paid = Math.min(state.store, worth * owed / 2);
+					state.store -= paid;
+					slowed = Math.sqrt(slowed * slowed + 2 * paid / worth);
+				}
+				// Whatever else has slowed them takes as much of what is kept as it has of what they had.
+				if (slowed < came) {
+					state.store *= slowed * slowed / (came * came);
 				}
 				vx *= slowed / speed;
 				vz *= slowed / speed;
@@ -468,6 +507,10 @@ public final class SkiPhysics {
 		state.height = height;
 		state.ground = ground;
 		state.speed = Math.sqrt(vx * vx + vz * vz);
+		if (!state.airborne) {
+			double rise = gradX * vx + gradZ * vz;
+			state.store = Math.min(state.store, (OVER * OVER - 1) / 2 * (state.speed * state.speed + rise * rise));
+		}
 		state.sentClimb = state.airborne ? state.climb : 0;
 		player.setDeltaMovement(vx, state.sentClimb, vz);
 		// Skis do not walk.

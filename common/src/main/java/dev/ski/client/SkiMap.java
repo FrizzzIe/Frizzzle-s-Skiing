@@ -40,6 +40,13 @@ public final class SkiMap {
 	/** The side of the small map on the screen, how far it is from the edges, how far down it is put to be out of the way of what else is in that corner, and how much of the screen there is to a block on it. */
 	private static final int SMALL = 96, MARGIN = 6, BELOW = 52;
 	private static final double SMALL_ZOOM = 0.5;
+	/**
+	 * What a skier has kept of the speed of the way down is shown as a bar that fills, as wide as the small map
+	 * and this far under it, or in its place if there is none: how high it is, its colour, and the least of it
+	 * that is shown at all.
+	 */
+	private static final int KEPT_UNDER = 4, KEPT_HIGH = 3, KEPT = 0xFFA8DCFF;
+	private static final float KEPT_LEAST = 0.01F;
 	/** The cells that the small map is made in, in blocks, and how many of them there are from its middle to its side. */
 	private static final int NEAR_SCALE = 2, NEAR_HALF = 96;
 	/** Another is had when the player has gone this far from the middle of it, in blocks; and after this many ticks, or this many where it is only of what the client had before it. */
@@ -350,19 +357,27 @@ public final class SkiMap {
 		pose.popPose();
 	}
 
-	/** Draws the small map in the corner of the screen, for a player who is one to have it. */
+	/** Draws the small map in the corner of the screen, for a player who is one to have it, and what a skier has kept. */
 	public static void hud(GuiGraphics graphics, float partialTick) {
 		Minecraft minecraft = Minecraft.getInstance();
 		Player player = minecraft.player;
-		if (player == null || !wanted(player) || minecraft.options.hideGui || minecraft.getDebugOverlay().showDebugScreen() || minecraft.screen instanceof SkiMapScreen) {
+		if (player == null || minecraft.options.hideGui || minecraft.getDebugOverlay().showDebugScreen() || minecraft.screen instanceof SkiMapScreen) {
 			return;
 		}
 		int left = graphics.guiWidth() - SMALL - MARGIN, top = MARGIN + (player.getActiveEffects().isEmpty() ? 0 : BELOW);
-		double x = Mth.lerp(partialTick, player.xo, player.getX()), z = Mth.lerp(partialTick, player.zo, player.getZ());
-		graphics.fill(left - 1, top - 1, left + SMALL + 1, top + SMALL + 1, FRAME);
-		graphics.fill(left, top, left + SMALL, top + SMALL, BEHIND);
-		draw(graphics, NEAR, left, top, SMALL, SMALL, x, z, SMALL_ZOOM);
-		way(graphics, left, top, SMALL, SMALL, x, z, SMALL_ZOOM, true);
-		self(graphics, left + SMALL / 2.0, top + SMALL / 2.0, player.getViewYRot(partialTick));
+		if (wanted(player)) {
+			double x = Mth.lerp(partialTick, player.xo, player.getX()), z = Mth.lerp(partialTick, player.zo, player.getZ());
+			graphics.fill(left - 1, top - 1, left + SMALL + 1, top + SMALL + 1, FRAME);
+			graphics.fill(left, top, left + SMALL, top + SMALL, BEHIND);
+			draw(graphics, NEAR, left, top, SMALL, SMALL, x, z, SMALL_ZOOM);
+			way(graphics, left, top, SMALL, SMALL, x, z, SMALL_ZOOM, true);
+			self(graphics, left + SMALL / 2.0, top + SMALL / 2.0, player.getViewYRot(partialTick));
+			top += SMALL + KEPT_UNDER;
+		}
+		float kept = SkiState.of(player).stored(partialTick);
+		if (kept >= KEPT_LEAST) {
+			graphics.fill(left - 1, top - 1, left + SMALL + 1, top + KEPT_HIGH + 1, FRAME);
+			graphics.fill(left, top, left + Math.max(1, Math.round(SMALL * Math.min(1, kept))), top + KEPT_HIGH, KEPT);
+		}
 	}
 }

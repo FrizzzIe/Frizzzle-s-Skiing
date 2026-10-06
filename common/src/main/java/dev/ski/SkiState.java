@@ -95,6 +95,8 @@ public final class SkiState {
 	double gradX, gradZ;
 	/** The height that the skier last came down from at speed, and the lowest that they have been since. */
 	double from, low;
+	/** What the snow took of the speed that hills gave, kept to be had back, as energy: see {@link SkiPhysics#SAVED}. */
+	double store;
 	/** How much of the tick to come the poles are in the ground and pushed on, from 0 to 1. */
 	double planted;
 	/** How far down the skier has gone for a jump, from 0 to 1, with the key for it held. */
@@ -119,6 +121,7 @@ public final class SkiState {
 	private double shown, shownO;
 	private float stroke, strokeO;
 	private float drive, driveO;
+	private float stored, storedO;
 
 	private boolean seen;
 	private double lastX, lastY, lastZ, lastClimb, earlierClimb;
@@ -293,11 +296,12 @@ public final class SkiState {
 		phaseO = phase;
 		shownO = shown;
 		sunkO = sunk;
+		storedO = stored;
 		hit = impact;
 
 		amount = Mth.approach(amount, skiing ? 1 : 0, 0.15F);
 		if (amount <= 0 && amountO <= 0) {
-			roll = pitch = tuck = brake = air = rush = compress = compressSpeed = sunk = 0;
+			roll = pitch = tuck = brake = air = rush = compress = compressSpeed = sunk = stored = 0;
 			shown = shownO = y;
 			return;
 		}
@@ -331,6 +335,8 @@ public final class SkiState {
 		air = Mth.approach(air, skiing && airborne ? 1 : 0, 0.2F);
 		sunk += ((skiing && !airborne && SkiTerrain.surface(player) == SkiTerrain.Surface.POWDER ? POWDER : 0) - sunk) * 0.3F;
 		rush += ((float) speed - rush) * 0.3F;
+		// Only the client that moves a skier knows what they have kept.
+		stored += ((running ? (float) (store / SkiPhysics.STORE_MOST) : 0) - stored) * 0.3F;
 		if (!airborne) {
 			phase += speed * 2.2;
 		}
@@ -424,6 +430,11 @@ public final class SkiState {
 	/** How far the skier is turned over forwards, in degrees. */
 	public float flip(float partialTick) {
 		return Mth.lerp(partialTick, overO, over);
+	}
+
+	/** How much the skier has kept of what hills gave and snow took, from none to all there can be: see {@link SkiPhysics#SAVED}. */
+	public float stored(float partialTick) {
+		return Mth.lerp(partialTick, storedO, stored);
 	}
 
 	/** Smoothed speed. */
