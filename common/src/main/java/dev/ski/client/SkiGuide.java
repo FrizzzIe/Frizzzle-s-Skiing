@@ -25,10 +25,11 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * The way down that a skier asks to be shown: looked for around them, drawn on the ground ahead as arrows in
- * the colours that a piste of that steepness is marked in, and looked for again as they go, since no more of
- * the country is known than is near them. Where it is to go further than that, the server is asked to plan
- * it, and the way through what is near is found to where the plan leaves it.
+ * The way that a skier asks to be shown, down or to a place that they have picked out on the map: looked for
+ * around them, drawn on the ground ahead as arrows in the colours that a piste of that steepness is marked in,
+ * and looked for again as they go, since no more of the country is known than is near them. Where it is to go
+ * further than that, the server is asked to plan it, and the way through what is near is found to where the
+ * plan leaves it.
  */
 public final class SkiGuide {
 	/** Shows the way down from where the player is, and stops showing it. */
@@ -50,6 +51,9 @@ public final class SkiGuide {
 	private static final int HELD = 40, GIVEN_UP = 200, ASK_AGAIN = 100;
 	/** How far, in blocks, the player is to have gone from where a plan was asked for before another is, in place of one that could not be gone by. */
 	private static final double MISLAID = 48;
+	/** A place is come to from this far off, in blocks; and one this near the edge of what can be looked at from here is planned for by the server. */
+	private static final double COME = 5;
+	private static final int EDGE = 8;
 
 	/** There is an arrow to every so many points of the way; to twice as many from this far off, in blocks, and to twice that from as far again. */
 	private static final int EVERY = 3;
@@ -84,6 +88,9 @@ public final class SkiGuide {
 
 	/** Whether a way is shown, whether the one being looked for is the first, and whether the player is to be told of the next that is found. */
 	private static boolean on, asked, told;
+	/** Whether the way is to a place, and not just down, and where that is. */
+	private static boolean there;
+	private static double thereX, thereZ;
 	/** The way as the server planned it, if it has. */
 	@Nullable
 	private static SkiRoute plan;
@@ -112,10 +119,62 @@ public final class SkiGuide {
 	private SkiGuide() {
 	}
 
+	/** Shows the way to a place from where the player is, in place of any that is shown. */
+	public static void go(Player player, double x, double z) {
+		stop();
+		on = true;
+		asked = true;
+		told = true;
+		level = player.level();
+		there = true;
+		thereX = x;
+		thereZ = z;
+	}
+
+	/** Shows no way any more. */
+	public static void forget() {
+		stop();
+	}
+
+	/** Whether a way is shown, or is being looked for to be. */
+	public static boolean going() {
+		return on;
+	}
+
+	/** Whether that is to a place, which is then at {@link #thereX} and {@link #thereZ}. */
+	public static boolean bound() {
+		return on && there;
+	}
+
+	public static double thereX() {
+		return thereX;
+	}
+
+	public static double thereZ() {
+		return thereZ;
+	}
+
+	/** The way that is shown, if one has been found, of which the player is nearest to the point {@link #at}. */
+	@Nullable
+	public static SkiRoute route() {
+		return on ? route : null;
+	}
+
+	public static int at() {
+		return at;
+	}
+
+	/** The colour that a point of a way is marked in, each part of it from none to 1. */
+	static float[] colour(SkiRoute route, int point) {
+		float slope = route.slope[point];
+		return route.speed[point] <= 0 ? YELLOW : slope < EASY ? GREEN : slope < MIDDLING ? BLUE : slope < HARD ? RED : BLACK;
+	}
+
 	private static void stop() {
 		on = false;
 		asked = false;
 		told = false;
+		there = false;
 		level = null;
 		route = null;
 		search = null;
@@ -149,7 +208,16 @@ public final class SkiGuide {
 		}
 		SkiState state = SkiState.of(player);
 		boolean grounded = state.skiing ? !state.airborne : player.onGround();
-		int reach = SkiConfig.reach;
+		double away = Math.hypot(thereX - player.getX(), thereZ - player.getZ());
+		if (there && away < COME) {
+			stop();
+			player.displayClientMessage(Component.translatable("message.ski.route.there"), true);
+			return;
+		}
+		// To a place the way goes as far as that is, and is planned by the server if it is further than can be seen from here.
+		int reach = there ? Mth.ceil(away) : SkiConfig.reach;
+		boolean beyond = there ? Math.max(Math.abs(thereX - player.getX()), Math.abs(thereZ - player.getZ())) > SkiRoute.REACH - EDGE : reach > SkiRoute.REACH;
+		SkiRoute.Wish wish = there ? SkiRoute.Wish.to(SkiConfig.gentle, thereX, thereZ) : SkiRoute.Wish.down(SkiConfig.gentle);
 		if (route != null) {
 			at = route.nearest(player.getX(), player.getZ(), at, Math.min(route.size - 1, at + AHEAD));
 			off = Math.hypot(route.x[at] - player.getX(), route.z[at] - player.getZ());
@@ -162,9 +230,9 @@ public final class SkiGuide {
 		// A way that is to go further than can be seen from here is planned by the server: at first, again where the plan
 		// could not be gone by, and again some way on, where there is none or what there is of it is running out.
 		double moved = Math.hypot(player.getX() - askedX, player.getZ() - askedZ);
-		if (reach > SkiRoute.REACH && ask != null && grounded && awaited < 0 && sinceAsked >= ASK_AGAIN
+		if (beyond && ask != null && grounded && awaited < 0 && sinceAsked >= ASK_AGAIN
 				&& (first || mislaid && moved >= MISLAID || moved >= Math.max(MISLAID, reach / 4) && (plan == null || route != null && route.size - at < reach / 2))
-				&& ask.test(new SkiAskPayload(reach, (float) (state.skiing ? state.speed : 0)))) {
+				&& ask.test(new SkiAskPayload(reach, (float) (state.skiing ? state.speed : 0), SkiConfig.gentle, there, thereX, thereZ))) {
 			awaited = 0;
 			sinceAsked = 0;
 			askedX = player.getX();
@@ -173,9 +241,11 @@ public final class SkiGuide {
 		}
 		// A way starts from the ground. Another is wanted where the player has left this one, or is coming to the end of what
 		// was looked at for it, or there is a new plan to go by; and the first waits a little while for a plan.
+		// One that has been seen all the way to the place that it is to is not to be bettered by looking again as its end comes near.
+		boolean comes = there && route != null && route.seen >= route.size && Math.hypot(route.x[route.size - 1] - thereX, route.z[route.size - 1] - thereZ) < COME;
 		if (search == null && grounded && !(asked && awaited >= 0 && awaited < HELD)
-				&& (route == null || fresh || since >= AGAIN && (off > STRAYED || at >= (route.seen < route.size ? route.seen : route.size) - RUNNING_OUT))) {
-			search = new SkiRoute.Search(player.getX(), player.getY(), player.getZ(), state.skiing ? state.speed : 0, reach, plan);
+				&& (route == null || fresh || since >= AGAIN && (off > STRAYED || !comes && at >= (route.seen < route.size ? route.seen : route.size) - RUNNING_OUT))) {
+			search = new SkiRoute.Search(player.getX(), player.getY(), player.getZ(), state.skiing ? state.speed : 0, there ? SkiRoute.REACH : reach, plan, wish);
 			guided = plan != null;
 			fresh = false;
 			since = 0;
@@ -190,14 +260,15 @@ public final class SkiGuide {
 			}
 			if (found != null) {
 				if (told) {
-					player.displayClientMessage(Component.translatable("message.ski.route", Math.round(found.drop), Math.round(found.length)), true);
+					player.displayClientMessage(!there ? Component.translatable("message.ski.route", Math.round(found.drop), Math.round(found.length))
+							: Component.translatable(found.drop < 0 ? "message.ski.route.up" : "message.ski.route.to", Math.round(found.length), Math.abs(Math.round(found.drop))), true);
 					told = false;
 				}
 				route = found;
 				at = 0;
 				off = 0;
 			} else if (asked || route == null || at >= route.size - END) {
-				player.displayClientMessage(Component.translatable(asked ? "message.ski.route.none" : "message.ski.route.end"), true);
+				player.displayClientMessage(Component.translatable(!asked ? "message.ski.route.end" : there ? "message.ski.route.nowhere" : "message.ski.route.none"), true);
 				stop();
 			}
 			asked = false;
@@ -281,7 +352,7 @@ public final class SkiGuide {
 				}
 			}
 			float y = Math.min(top, middle + LIFT_MOST * (float) grown) + LIFT;
-			float[] colour = route.speed[i] <= 0 ? YELLOW : slope < EASY ? GREEN : slope < MIDDLING ? BLUE : slope < HARD ? RED : BLACK;
+			float[] colour = colour(route, i);
 			float light = Math.max(0, Mth.sin(i * WAVE - time * WAVE_RUNS));
 			light *= light * WAVE_LIGHT;
 			float red = Mth.lerp(light, colour[0], 1), green = Mth.lerp(light, colour[1], 1), blue = Mth.lerp(light, colour[2], 1);

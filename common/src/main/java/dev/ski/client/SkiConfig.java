@@ -19,6 +19,12 @@ public final class SkiConfig {
 	public static final int REACH_LEAST = 64, REACH_MOST = SkiRoute.REACH_MOST;
 	/** How far around the player a way down may go, in blocks. */
 	public static int reach = 1024;
+	/** The least and the most that {@link #gentle} can be set to: the most is as good as no saying. */
+	public static final float GENTLE_LEAST = 0.1F, GENTLE_MOST = 16;
+	/** How much a way may drop for each block along before that is held against it. */
+	public static float gentle = SkiRoute.GENTLE;
+	/** Whether a skier has a map of what is around them in the corner of the screen. */
+	public static boolean minimap = true;
 
 	@Nullable
 	private static Path file;
@@ -36,6 +42,8 @@ public final class SkiConfig {
 		try (Reader reader = Files.newBufferedReader(file)) {
 			kept.load(reader);
 			reach = Mth.clamp(Integer.parseInt(kept.getProperty("route_reach", String.valueOf(reach)).trim()), REACH_LEAST, REACH_MOST);
+			gentle = Mth.clamp(Float.parseFloat(kept.getProperty("route_gentle", String.valueOf(gentle)).trim()), GENTLE_LEAST, GENTLE_MOST);
+			minimap = Boolean.parseBoolean(kept.getProperty("minimap", String.valueOf(minimap)).trim());
 		} catch (IOException | IllegalArgumentException e) {
 			Ski.LOGGER.warn("Nothing is to be made of {}, and it is done without", file, e);
 		}
@@ -48,8 +56,12 @@ public final class SkiConfig {
 		}
 		Properties kept = new Properties();
 		kept.setProperty("route_reach", String.valueOf(reach));
+		kept.setProperty("route_gentle", String.valueOf(gentle));
+		kept.setProperty("minimap", String.valueOf(minimap));
 		try (Writer writer = Files.newBufferedWriter(file)) {
-			kept.store(writer, "Ski: route_reach is how far a way down may go, in blocks, from " + REACH_LEAST + " to " + REACH_MOST);
+			kept.store(writer, "Ski: route_reach is how far a way down may go, in blocks, from " + REACH_LEAST + " to " + REACH_MOST
+					+ "; route_gentle is how much a way may drop for each block along before a gentler one is liked better, from " + GENTLE_LEAST + " to " + GENTLE_MOST
+					+ "; minimap is whether there is a map in the corner of the screen");
 		} catch (IOException e) {
 			Ski.LOGGER.warn("{} could not be written", file, e);
 		}

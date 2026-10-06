@@ -1,0 +1,69 @@
+package dev.ski;
+
+import java.util.Map;
+import java.util.WeakHashMap;
+import java.util.function.Consumer;
+
+import io.netty.buffer.ByteBuf;
+import net.minecraft.network.codec.ByteBufCodecs;
+import net.minecraft.network.codec.StreamCodec;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.TickTask;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.util.Mth;
+
+/**
+ * Sent by a client whose player is looking at a map: the server has the country for it, and what the world
+ * is made out of where there is none yet. It answers with a {@link SkiMapPayload}.
+ *
+ * @param x     the block that the map is to be of the country around; and so {@code z}
+ * @param scale how many blocks there are to be to the side of each cell of it
+ * @param half  how many cells it is to go from the middle to each side
+ */
+public record SkiMapAskPayload(int x, int z, int scale, int half) implements CustomPacketPayload {
+	public static final Type<SkiMapAskPayload> TYPE = new Type<>(Ski.id("map_ask"));
+	public static final StreamCodec<ByteBuf, SkiMapAskPayload> CODEC = StreamCodec.composite(
+			ByteBufCodecs.INT, SkiMapAskPayload::x, ByteBufCodecs.INT, SkiMapAskPayload::z, ByteBufCodecs.VAR_INT, SkiMapAskPayload::scale, ByteBufCodecs.VAR_INT, SkiMapAskPayload::half,
+			SkiMapAskPayload::new);
+
+	/** The most blocks that there may be to a cell, and the fewest and the most cells from the middle of a map to its side. */
+	public static final int SCALE_MOST = 32, HALF_LEAST = 16, HALF_MOST = 256;
+	/** No map is made of what is further than this from the player who asks, in blocks. */
+	public static final int FURTHEST = 4 * SkiRoute.REACH_MOST;
+	/** A player is not answered again until this many ticks after they last asked, nor while they are being answered. */
+	public static final int AGAIN = 8;
+	/** When each player last asked, as the tick of the server, and whether they are yet to be answered: the server's thread's alone. */
+	private static final Map<ServerPlayer, int[]> ASKED = new WeakHashMap<>();
+
+	/** As it is to be had: of cells that are a power of two of blocks, and not too many of them. */
+	public SkiMapAskPayload {
+		scale = Integer.highestOneBit(Mth.clamp(scale, 1, SCALE_MOST));
+		half = Mth.clamp(half, HALF_LEAST, HALF_MOST);
+	}
+
+	/** Had by a server from a player, who is answered in a while with the map. */
+	public void answer(ServerPlayer player, Consumer<SkiMapPayload> reply) {
+		MinecraftServer server = player.server;
+		int[] asked = ASKED.computeIfAbsent(player, whoever -> new int[] {server.getTickCount() - AGAIN, 0});
+		if (asked[1] != 0 || server.getTickCount() - asked[0] < AGAIN || Math.abs(x - player.getX()) > FURTHEST || Math.abs(z - player.getZ()) > FURTHEST) {
+			return;
+		}
+		asked[0] = server.getTickCount();
+		asked[1] = 1;
+		SkiRoute.made(player.serverLevel(), new SkiRoute.Ground(x, z, half * scale, scale), task -> server.tell(new TickTask(server.getTickCount(), task))).thenApply(SkiMapPayload::of)
+				.whenComplete((map, thrown) -> server.execute(() -> {
+					asked[1] = 0;
+					if (thrown != null) {
+						Ski.LOGGER.error("No map could be made", thrown);
+					} else if (!player.hasDisconnected()) {
+						reply.accept(map);
+					}
+				}));
+	}
+
+	@Override
+	public Type<SkiMapAskPayload> type() {
+		return TYPE;
+	}
+}

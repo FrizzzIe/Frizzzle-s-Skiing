@@ -2,15 +2,19 @@ package dev.ski.fabric;
 
 import dev.ski.SkiAskPayload;
 import dev.ski.SkiFlipPayload;
+import dev.ski.SkiMapAskPayload;
+import dev.ski.SkiMapPayload;
 import dev.ski.SkiStowPayload;
 import dev.ski.SkiWayPayload;
 import dev.ski.client.SkiClient;
 import dev.ski.client.SkiConfig;
 import dev.ski.client.SkiGuide;
+import dev.ski.client.SkiMap;
 import dev.ski.client.SkiModel;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
 import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderEvents;
 import net.fabricmc.loader.api.FabricLoader;
 
@@ -23,6 +27,7 @@ public class SkiFabricClient implements ClientModInitializer {
 		KeyBindingHelper.registerKeyBinding(SkiClient.LEAN_FORWARD);
 		KeyBindingHelper.registerKeyBinding(SkiClient.LEAN_BACK);
 		KeyBindingHelper.registerKeyBinding(SkiGuide.ROUTE);
+		KeyBindingHelper.registerKeyBinding(SkiMap.MAP);
 		SkiClient.stow = () -> {
 			if (ClientPlayNetworking.canSend(SkiStowPayload.TYPE)) {
 				ClientPlayNetworking.send(SkiStowPayload.INSTANCE);
@@ -46,6 +51,15 @@ public class SkiFabricClient implements ClientModInitializer {
 			return true;
 		};
 		ClientPlayNetworking.registerGlobalReceiver(SkiWayPayload.TYPE, (payload, context) -> SkiGuide.planned(payload));
+		SkiMap.ask = payload -> {
+			if (!ClientPlayNetworking.canSend(SkiMapAskPayload.TYPE)) {
+				return false;
+			}
+			ClientPlayNetworking.send(payload);
+			return true;
+		};
+		ClientPlayNetworking.registerGlobalReceiver(SkiMapPayload.TYPE, (payload, context) -> SkiMap.had(payload));
+		HudRenderCallback.EVENT.register((graphics, tickCounter) -> SkiMap.hud(graphics, tickCounter.getGameTimeDeltaPartialTick(false)));
 		WorldRenderEvents.AFTER_ENTITIES.register(context -> {
 			float partialTick = context.tickCounter().getGameTimeDeltaPartialTick(false);
 			SkiModel.renderFirstPerson(context.camera(), partialTick);

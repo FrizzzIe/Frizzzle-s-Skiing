@@ -7,6 +7,7 @@ import dev.ski.client.SkiClient;
 import dev.ski.client.SkiConfig;
 import dev.ski.client.SkiConfigScreen;
 import dev.ski.client.SkiGuide;
+import dev.ski.client.SkiMap;
 import dev.ski.client.SkiModel;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.IEventBus;
@@ -14,6 +15,7 @@ import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.fml.loading.FMLPaths;
 import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
+import net.neoforged.neoforge.client.event.RenderGuiEvent;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import net.neoforged.neoforge.client.gui.IConfigScreenFactory;
 import net.neoforged.neoforge.common.NeoForge;
@@ -31,10 +33,16 @@ public class SkiNeoForgeClient {
 			return true;
 		};
 		SkiNeoForge.way = SkiGuide::planned;
+		SkiMap.ask = payload -> {
+			PacketDistributor.sendToServer(payload);
+			return true;
+		};
+		SkiNeoForge.map = SkiMap::had;
 		SkiClient.stow = () -> PacketDistributor.sendToServer(SkiStowPayload.INSTANCE);
 		SkiClient.tell = PacketDistributor::sendToServer;
 		modBus.addListener(SkiNeoForgeClient::registerKeys);
 		NeoForge.EVENT_BUS.addListener(SkiNeoForgeClient::renderSkis);
+		NeoForge.EVENT_BUS.addListener((RenderGuiEvent.Post event) -> SkiMap.hud(event.getGuiGraphics(), event.getPartialTick().getGameTimeDeltaPartialTick(false)));
 		// A data run has the classes of the client and no window: the place to try the mixins for it.
 		modBus.addListener((GatherDataEvent event) -> SkiProbe.audit());
 	}
@@ -44,6 +52,7 @@ public class SkiNeoForgeClient {
 		event.register(SkiClient.LEAN_FORWARD);
 		event.register(SkiClient.LEAN_BACK);
 		event.register(SkiGuide.ROUTE);
+		event.register(SkiMap.MAP);
 	}
 
 	private static void renderSkis(RenderLevelStageEvent event) {

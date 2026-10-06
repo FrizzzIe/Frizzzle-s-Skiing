@@ -65,9 +65,30 @@ public final class SkiRoute {
 	private static final double ROUGH = 0.6, EVEN = 0.25;
 	/** What a block of ground costs for being steeper than this, as a drop for each block along. */
 	private static final double STEEP = 0.5, STEEPEST = 1;
+	/** And what one costs for being steeper than the skier would have the way be, whichever way that goes over it. */
+	private static final double SLOPED = 0.06;
 	/** What a block costs next to a tree, and next but one; and what one costs among trees that were not told apart. */
 	private static final double[] NEAR = {0, 0.4, 0.12};
 	private static final double AMONG = 0.1;
+	/**
+	 * What a block of the way costs for each block that it drops over a block along more than the skier would
+	 * have it: by how the ground lies taken all in all, and not step by step.
+	 */
+	private static final double DOWN = 0.6;
+	/**
+	 * What it costs a way that goes across a slope to turn and go back across it the other way. It is going
+	 * across where the ground falls away to one side of it by this much for each block along, and by this much
+	 * of what it falls away ahead.
+	 */
+	private static final double TURN = 0.8, SIDED = 0.15, SIDED_OF = 0.3;
+	/** How much a way may drop for each block along before that is held against it, where nothing else is said. */
+	public static final float GENTLE = 1 / 3F;
+	/** Ground is to be this much of as steep as that for a way across it to be looked for at a slant. */
+	private static final double ACROSS = 0.8;
+	/** A corner is not cut where that makes the way this much steeper than it was, or than it may be. */
+	private static final float CUT_STEEPER = 0.05F;
+	/** What each block costs that a way stops short of where it was to go. */
+	private static final double TOWARDS = 0.5;
 	/** How many cells of several blocks from where the skier is the ground is taken to be good enough, whatever it looks like. */
 	private static final int STOOD = 2;
 	/**
@@ -75,7 +96,7 @@ public final class SkiRoute {
 	 * this; nor, where the country is in cells of several blocks, down what drops more than this for each block
 	 * along, which is as like as not a cliff.
 	 */
-	private static final double FALL = 0.6, FALL_MOST = 3, FALL_AWAY = 2;
+	private static final double FALL = 1, FALL_MOST = 3, FALL_AWAY = 2;
 	/** What a block costs that is poled along, that is walked, and what each block climbed without the speed for it costs besides. */
 	private static final double POLED = 0.35, WALKED = 0.5, CLIMBED = 2.5;
 	/** The most that can be stepped up on skis without the speed for it, and at all. */
@@ -98,10 +119,77 @@ public final class SkiRoute {
 	private static final int SETTLES = 64;
 	/** For how long at a time, in nanoseconds, a server looks at the country for a plan. */
 	private static final long SLICE = 3_000_000;
+	/** A way from one place to another is planned in the country between them and this far to every side of them at the least, in blocks. */
+	private static final int AROUND = 96;
 
 	/** Open ground, a tree, water, what has not been seen, and trees that were not told apart: ground among them is open, at a price. */
 	static final byte OPEN = 0, TREE = 1, WET = 2, UNSEEN = 3, WOODED = 4;
 	private static final SkiTerrain.Surface[] SURFACES = SkiTerrain.Surface.values();
+
+	/** The eight steps from a cell to one next to it. */
+	private static final int[] STEP_X = {-1, -1, -1, 0, 0, 1, 1, 1}, STEP_Z = {-1, 0, 1, -1, 1, -1, 0, 1};
+	/** A way may go on from a cell one cell this way and this many that, which are the directions between those. */
+	private static final int[] SLANTS = {2, 3, 4, 6};
+	private static final int MOVES = 8 + 8 * SLANTS.length;
+	/** For each of the moves that there are from a cell: the steps that it is made in, which way it goes, and how far. */
+	private static final byte[][] STEPS = new byte[MOVES][];
+	private static final double[] MOVE_X = new double[MOVES], MOVE_Z = new double[MOVES], MOVE_LENGTH = new double[MOVES];
+
+	static {
+		int[] movesX = new int[MOVES], movesZ = new int[MOVES];
+		for (int move = 0; move < 8; move++) {
+			movesX[move] = STEP_X[move];
+			movesZ[move] = STEP_Z[move];
+		}
+		for (int slant = 0; slant < SLANTS.length; slant++) {
+			for (int turn = 0; turn < 8; turn++) {
+				int far = (turn & 1) == 0 ? SLANTS[slant] : -SLANTS[slant], near = (turn & 2) == 0 ? 1 : -1;
+				movesX[8 + slant * 8 + turn] = (turn & 4) == 0 ? far : near;
+				movesZ[8 + slant * 8 + turn] = (turn & 4) == 0 ? near : far;
+			}
+		}
+		for (int move = 0; move < MOVES; move++) {
+			int most = Math.max(Math.abs(movesX[move]), Math.abs(movesZ[move]));
+			MOVE_LENGTH[move] = Math.hypot(movesX[move], movesZ[move]);
+			MOVE_X[move] = movesX[move] / MOVE_LENGTH[move];
+			MOVE_Z[move] = movesZ[move] / MOVE_LENGTH[move];
+			STEPS[move] = new byte[most];
+			for (int i = 1, atX = 0, atZ = 0; i <= most; i++) {
+				int toX = Math.floorDiv(2 * i * movesX[move] + most, 2 * most), toZ = Math.floorDiv(2 * i * movesZ[move] + most, 2 * most);
+				for (byte step = 0; step < 8; step++) {
+					if (STEP_X[step] == toX - atX && STEP_Z[step] == toZ - atZ) {
+						STEPS[move][i - 1] = step;
+					}
+				}
+				atX = toX;
+				atZ = toZ;
+			}
+		}
+	}
+
+	/**
+	 * What is wanted of a way.
+	 *
+	 * @param gentle how much it may drop for each block along before that is held against it
+	 * @param there  whether it is to go to a place, and not just down
+	 * @param x      where that is; and so {@code z}
+	 */
+	public record Wish(float gentle, boolean there, double x, double z) {
+		public Wish {
+			gentle = Float.isFinite(gentle) ? Mth.clamp(gentle, 0.05F, 16) : GENTLE;
+			there &= Double.isFinite(x) && Double.isFinite(z);
+		}
+
+		/** Down, by the way that is best. */
+		public static Wish down(float gentle) {
+			return new Wish(gentle, false, 0, 0);
+		}
+
+		/** To a place. */
+		public static Wish to(float gentle, double x, double z) {
+			return new Wish(gentle, true, x, z);
+		}
+	}
 
 	/** How many points there are along the way, a block apart; the first is where the skier was. */
 	public final int size;
@@ -236,13 +324,28 @@ public final class SkiRoute {
 	 * be called by the server, from the thread that the world belongs to. What of the country is there is
 	 * looked at from that thread, a little at a time; the rest of it is guessed at, and the way found, elsewhere.
 	 *
+	 * @param reach how far around the place the way may go, if it is not to go anywhere in particular
 	 * @param later runs what it is given on the thread that the world belongs to, some time after this
 	 * @return what will be the way, or null if there is none worth the name
 	 */
-	public static CompletableFuture<SkiRoute> plan(ServerLevel level, double x, double y, double z, double speed, int reach, Executor later) {
-		Ground country = Ground.far(x, z, reach);
+	public static CompletableFuture<SkiRoute> plan(ServerLevel level, double x, double y, double z, double speed, int reach, Wish wish, Executor later) {
+		Ground country = wish.there ? Ground.between(x, z, wish.x, wish.z) : Ground.far(x, z, reach);
+		return made(level, country, later).thenApplyAsync(made -> find(made, x, y, z, speed, null, wish), Util.backgroundExecutor()).exceptionally(thrown -> {
+			Ski.LOGGER.error("No way could be planned", thrown);
+			return null;
+		});
+	}
+
+	/**
+	 * Makes out a country as a server can: what of it is there is looked at from the thread that the world
+	 * belongs to, which this is to be called from, a little at a time; and the rest of it is guessed at elsewhere.
+	 *
+	 * @param later runs what it is given on the thread that the world belongs to, some time after this
+	 * @return what will be the country, when all that can be told of it has been
+	 */
+	static CompletableFuture<Ground> made(ServerLevel level, Ground country, Executor later) {
 		Guess guess = Guess.of(level);
-		CompletableFuture<SkiRoute> planned = new CompletableFuture<>();
+		CompletableFuture<Ground> made = new CompletableFuture<>();
 		new Runnable() {
 			@Override
 			public void run() {
@@ -250,20 +353,20 @@ public final class SkiRoute {
 					later.execute(this);
 					return;
 				}
-				CompletableFuture.supplyAsync(() -> {
+				CompletableFuture.runAsync(() -> {
 					if (guess != null) {
 						country.guess(guess);
 					}
-					return find(country, x, y, z, speed, null);
-				}, Util.backgroundExecutor()).whenComplete((route, thrown) -> {
+				}, Util.backgroundExecutor()).whenComplete((nothing, thrown) -> {
 					if (thrown != null) {
-						Ski.LOGGER.error("No way down could be planned", thrown);
+						made.completeExceptionally(thrown);
+					} else {
+						made.complete(country);
 					}
-					planned.complete(route);
 				});
 			}
 		}.run();
-		return planned;
+		return made;
 	}
 
 	/**
@@ -277,6 +380,7 @@ public final class SkiRoute {
 		private final double x, y, z, speed;
 		@Nullable
 		private final SkiRoute plan;
+		private final Wish wish;
 		@Nullable
 		private CompletableFuture<SkiRoute> found;
 
@@ -284,22 +388,23 @@ public final class SkiRoute {
 		 * @param reach how far around the place to look, which is no further than {@link #REACH}
 		 * @param plan  the way that was planned from hereabouts, to be joined where it leaves what is looked at, or null
 		 */
-		public Search(double x, double y, double z, double speed, int reach, @Nullable SkiRoute plan) {
+		public Search(double x, double y, double z, double speed, int reach, @Nullable SkiRoute plan, Wish wish) {
 			this.country = new Ground(Mth.floor(x), Mth.floor(z), Math.min(reach, REACH), 1);
 			this.x = x;
 			this.y = y;
 			this.z = z;
 			this.speed = speed;
 			this.plan = plan;
+			this.wish = wish;
 		}
 
 		/** Goes on with it, looking at the country for no longer than this many nanoseconds, and says whether it is done. */
 		public boolean look(Level level, long nanos) {
 			if (found == null) {
-				if (!country.survey(level, System.nanoTime() + nanos)) {
+				if (!country.survey(level, System.nanoTime() + Math.min(nanos, 1_000_000_000L))) {
 					return false;
 				}
-				found = CompletableFuture.supplyAsync(() -> find(country, x, y, z, speed, plan), Util.backgroundExecutor());
+				found = CompletableFuture.supplyAsync(() -> find(country, x, y, z, speed, plan, wish), Util.backgroundExecutor());
 			}
 			return found.isDone();
 		}
@@ -316,14 +421,23 @@ public final class SkiRoute {
 	}
 
 	/**
-	 * Finds the way down through a country from a place in it, for a skier who is there going at some speed.
+	 * Finds the way through a country from a place in it, for a skier who is there going at some speed: down,
+	 * or to where they would go.
+	 *
+	 * <p>From a cell the way may go to any of the eight next to it, and, where the ground is steep, further off
+	 * in the directions between those: a mountain made of blocks is all steps, and it is across them at a slant
+	 * that the way down one is gentle. How steep the way is, is how steep the ground lies in the direction that
+	 * it goes, taken all in all over the steps: and what is steeper than the skier would have it costs the more
+	 * the steeper it is. Turning back across a slope costs too, or the way down a face would be all turns: so
+	 * a steep cell is come to twice over, by a way that last went across with the slope falling away to the one
+	 * hand of it, and to the other.
 	 *
 	 * @param plan a way that was planned from hereabouts and goes on out of this country, to be joined where
 	 *             it does, or null for the way to end where it is best ended
 	 * @return the way, or null if there is none worth the name
 	 */
 	@Nullable
-	static SkiRoute find(Ground country, double x, double y, double z, double speed, @Nullable SkiRoute plan) {
+	static SkiRoute find(Ground country, double x, double y, double z, double speed, @Nullable SkiRoute plan, Wish wish) {
 		int side = country.side, scale = country.scale, start = country.at(x, z);
 		float[] height = country.height;
 		byte[] kind = country.kind;
@@ -336,140 +450,220 @@ public final class SkiRoute {
 		}
 		kind[start] = OPEN;
 		country.look();
+		float[] gradX = country.gradX, gradZ = country.gradZ;
+		double gentle = wish.gentle;
+		int there = wish.there && country.inside(wish.x, wish.z, 0) ? country.at(wish.x, wish.z) : -1;
 
-		float[] cost = new float[side * side], energy = new float[side * side];
-		int[] from = new int[side * side];
+		// Each cell twice: come to with the slope to the one hand, which is all there is of one that is not steep,
+		// and to the other.
+		float[] cost = new float[2 * side * side], energy = new float[2 * side * side];
+		int[] from = new int[2 * side * side];
+		byte[] headed = new byte[2 * side * side];
 		Arrays.fill(cost, Float.POSITIVE_INFINITY);
-		cost[start] = 0;
-		energy[start] = (float) (speed * speed / 2);
-		from[start] = -1;
 		Heap heap = new Heap();
-		heap.add(0, start);
-		int end = start;
+		for (int hand = 0; hand < 2; hand++) {
+			cost[2 * start + hand] = 0;
+			energy[2 * start + hand] = (float) (speed * speed / 2);
+			from[2 * start + hand] = -1;
+			heap.add(0, 2 * start + hand);
+		}
+		int end = 2 * start;
 		double best = 0;
+		boolean arrived = false;
 		while (heap.size > 0) {
 			long next = heap.poll();
-			int cell = (int) next;
-			if (Float.intBitsToFloat((int) (next >>> 32)) > cost[cell]) {
+			int come = (int) next, cell = come >> 1;
+			if (Float.intBitsToFloat((int) (next >>> 32)) > cost[come]) {
 				continue;
 			}
-			double worth = height[start] - height[cell] - cost[cell];
+			if (cell == there) {
+				end = come;
+				arrived = true;
+				break;
+			}
+			double worth = height[start] - height[cell] - cost[come];
 			if (worth > best) {
 				best = worth;
-				end = cell;
+				end = come;
 			}
 			int cellX = cell % side, cellZ = cell / side;
-			for (int way = 0; way < 8; way++) {
-				int stepX = way < 3 ? -1 : way < 5 ? 0 : 1, stepZ = way == 0 || way == 3 || way == 5 ? -1 : way == 1 || way == 6 ? 0 : 1;
-				int toX = cellX + stepX, toZ = cellZ + stepZ;
-				if (toX < 0 || toZ < 0 || toX >= side || toZ >= side) {
-					continue;
+			// Where the ground is not steep there is nothing to be had from going across it at a slant.
+			boolean across = country.steep[cell] > gentle * ACROSS;
+			int moves = across ? MOVES : 8;
+			moving: for (int move = 0; move < moves; move++) {
+				int at = cell, atX = cellX, atZ = cellZ;
+				double costs = cost[come], left = energy[come], down = 0, beside = 0;
+				boolean stood = false;
+				for (byte step : STEPS[move]) {
+					int stepX = STEP_X[step], stepZ = STEP_Z[step], toX = atX + stepX, toZ = atZ + stepZ;
+					if (toX < 0 || toZ < 0 || toX >= side || toZ >= side) {
+						continue moving;
+					}
+					int to = toX + toZ * side;
+					// A cell of several blocks is as so many steps, each of which may be as high as a step may.
+					double rise = height[to] - height[at];
+					if (!open(kind[to]) || rise > STEP_MOST * scale || rise < (scale > 1 ? -FALL_AWAY * scale : -FALL_MOST - 0.01)) {
+						continue moving;
+					}
+					// No squeezing between two things that stand corner to corner.
+					if (stepX != 0 && stepZ != 0 && (!open(kind[at + stepX]) || !open(kind[at + stepZ * side]))) {
+						continue moving;
+					}
+					double along = (stepX != 0 && stepZ != 0 ? Mth.SQRT_OF_TWO : 1) * scale;
+					SkiTerrain.Surface surface = SURFACES[country.surface[to]];
+					// In cells of several blocks, what the ground is like where the skier stands is what it is like for
+					// some way off to every side, which may be over the edge of what they stand on: and they are there
+					// already, and the way from there is looked for block by block when it comes to it.
+					stood = scale > 1 && Math.abs(toX - start % side) <= STOOD && Math.abs(toZ - start / side) <= STOOD;
+					costs += along * (LENGTH + (stood ? 0 : ROUGH * Math.max(0, country.rough[to] - EVEN) + STEEP * Math.max(0, country.steep[to] - STEEPEST)
+							+ SLOPED * Math.max(0, country.steep[to] - gentle))
+							+ NEAR[country.near[to]] + (kind[to] == WOODED ? AMONG : 0)) + FALL * Math.max(0, -rise - scale);
+					double glided = glide(left, surface, along, rise);
+					if (!surface.skiable()) {
+						costs += WALKED * along + CLIMBED * Math.max(0, rise);
+						glided = 0;
+					} else if (glided < surface.push * surface.push / 2) {
+						costs += (rise > STEP * scale ? WALKED : POLED) * along + CLIMBED * Math.max(0, rise);
+						glided = rise > STEP * scale ? 0 : surface.push * surface.push / 2;
+					}
+					left = glided;
+					down -= gradX[to] * MOVE_X[move] + gradZ[to] * MOVE_Z[move];
+					beside += gradX[to] * MOVE_Z[move] - gradZ[to] * MOVE_X[move];
+					at = to;
+					atX = toX;
+					atZ = toZ;
 				}
-				int to = toX + toZ * side;
-				// A cell of several blocks is as so many steps, each of which may be as high as a step may.
-				double rise = height[to] - height[cell];
-				if (!open(kind[to]) || rise > STEP_MOST * scale || rise < (scale > 1 ? -FALL_AWAY * scale : -FALL_MOST - 0.01)) {
-					continue;
+				if (!stood) {
+					costs += MOVE_LENGTH[move] * scale * DOWN * Math.max(0, down / STEPS[move].length - gentle);
 				}
-				// No squeezing between two things that stand corner to corner.
-				if (stepX != 0 && stepZ != 0 && (!open(kind[cell + stepX]) || !open(kind[cell + stepZ * side]))) {
-					continue;
+				// Which hand the slope is to now. Out of ground that is not steep the way may set off across with it
+				// to either; and what goes straight down has it to the hand that it had it to.
+				int first = come & 1, last = first;
+				if (country.steep[at] <= gentle * ACROSS) {
+					first = last = 0;
+				} else if (Math.abs(beside) > Math.max(SIDED * STEPS[move].length, SIDED_OF * Math.abs(down))) {
+					int hand = beside > 0 ? 1 : 0;
+					if (across && hand != first) {
+						costs += TURN;
+					}
+					first = last = hand;
+				} else if (!across) {
+					first = 0;
+					last = 1;
 				}
-				double along = (stepX != 0 && stepZ != 0 ? Mth.SQRT_OF_TWO : 1) * scale;
-				SkiTerrain.Surface surface = SURFACES[country.surface[to]];
-				// In cells of several blocks, what the ground is like where the skier stands is what it is like for
-				// some way off to every side, which may be over the edge of what they stand on: and they are there
-				// already, and the way from there is looked for block by block when it comes to it.
-				boolean stood = scale > 1 && Math.abs(toX - start % side) <= STOOD && Math.abs(toZ - start / side) <= STOOD;
-				double costs = cost[cell] + along * (LENGTH + (stood ? 0 : ROUGH * Math.max(0, country.rough[to] - EVEN) + STEEP * Math.max(0, country.steep[to] - STEEPEST))
-						+ NEAR[country.near[to]] + (kind[to] == WOODED ? AMONG : 0)) + FALL * Math.max(0, -rise - scale);
-				double left = glide(energy[cell], surface, along, rise);
-				if (!surface.skiable()) {
-					costs += WALKED * along + CLIMBED * Math.max(0, rise);
-					left = 0;
-				} else if (left < surface.push * surface.push / 2) {
-					costs += (rise > STEP * scale ? WALKED : POLED) * along + CLIMBED * Math.max(0, rise);
-					left = rise > STEP * scale ? 0 : surface.push * surface.push / 2;
-				}
-				// As it is kept, or what is less by less than that can tell would be less for ever.
-				if ((float) costs < cost[to]) {
-					cost[to] = (float) costs;
-					energy[to] = (float) left;
-					from[to] = cell;
-					heap.add(cost[to], to);
+				for (int to = 2 * at + first; to <= 2 * at + last; to++) {
+					// As it is kept, or what is less by less than that can tell would be less for ever.
+					if ((float) costs < cost[to]) {
+						cost[to] = (float) costs;
+						energy[to] = (float) left;
+						from[to] = come;
+						headed[to] = (byte) move;
+						heap.add(cost[to], to);
+					}
 				}
 			}
 		}
+		// What it costs to come to each cell, by the cheaper hand.
+		float[] least = new float[side * side];
+		for (int cell = 0; cell < side * side; cell++) {
+			least[cell] = Math.min(cost[2 * cell], cost[2 * cell + 1]);
+		}
 
-		// With a plan that goes on out of this country, the way is to where it does; or to where, short of that,
-		// there is any getting to it. A plan that ends in this country is gone by to its end as well, unless there
-		// is as low a place to be got to that is worth the going for itself: what was worth setting out for from
-		// the top is not to be thought better of half way down, at the foot of the one rise in it.
+		// To where the skier would go, if that is in this country and can be got to. Or else, with a plan that goes
+		// on out of this country, the way is to where it does; or to where, short of that, there is any getting to
+		// it. A plan that ends in this country is gone by to its end as well, unless there is as low a place to be
+		// got to that is worth the going for itself: what was worth setting out for from the top is not to be
+		// thought better of half way down, at the foot of the one rise in it.
 		int join = -1;
 		boolean lost = false;
-		if (plan != null) {
-			int nearest = plan.nearest(x, z, 0, plan.size - 1);
-			if (Mth.lengthSquared(plan.x[nearest] - x, plan.z[nearest] - z) > OFF_PLAN * OFF_PLAN) {
-				lost = true;
-			} else {
-				int out = nearest, joined = -1;
-				while (out + 1 < plan.size && country.inside(plan.x[out + 1], plan.z[out + 1], EDGE)) {
-					out++;
-				}
-				for (int point = out; point > nearest + ON && join < 0; point -= BACK) {
-					int middle = country.at(plan.x[point], plan.z[point]);
-					float cheapest = Float.POSITIVE_INFINITY;
-					for (int toZ = Math.max(0, middle / side - BESIDE); toZ <= Math.min(side - 1, middle / side + BESIDE); toZ++) {
-						for (int toX = Math.max(0, middle % side - BESIDE); toX <= Math.min(side - 1, middle % side + BESIDE); toX++) {
-							if (cost[toX + toZ * side] < cheapest) {
-								cheapest = cost[toX + toZ * side];
-								joined = toX + toZ * side;
-								join = point;
+		if (!arrived) {
+			if (plan != null) {
+				int nearest = plan.nearest(x, z, 0, plan.size - 1);
+				if (Mth.lengthSquared(plan.x[nearest] - x, plan.z[nearest] - z) > OFF_PLAN * OFF_PLAN) {
+					lost = true;
+				} else {
+					int out = nearest, joined = -1;
+					while (out + 1 < plan.size && country.inside(plan.x[out + 1], plan.z[out + 1], EDGE)) {
+						out++;
+					}
+					for (int point = out; point > nearest + ON && join < 0; point -= BACK) {
+						int middle = country.at(plan.x[point], plan.z[point]);
+						float cheapest = Float.POSITIVE_INFINITY;
+						for (int toZ = Math.max(0, middle / side - BESIDE); toZ <= Math.min(side - 1, middle / side + BESIDE); toZ++) {
+							for (int toX = Math.max(0, middle % side - BESIDE); toX <= Math.min(side - 1, middle % side + BESIDE); toX++) {
+								if (least[toX + toZ * side] < cheapest) {
+									cheapest = least[toX + toZ * side];
+									joined = toX + toZ * side;
+									join = point;
+								}
 							}
 						}
 					}
+					if (out + 1 < plan.size) {
+						lost = join < 0;
+					} else if (!wish.there && join >= 0 && best > 0 && height[end >> 1] <= height[joined]) {
+						join = -1;
+					}
+					if (join >= 0) {
+						end = 2 * joined + (cost[2 * joined] <= cost[2 * joined + 1] ? 0 : 1);
+					}
 				}
-				if (out + 1 < plan.size) {
-					lost = join < 0;
-				} else if (join >= 0 && best > 0 && height[end] <= height[joined]) {
-					join = -1;
-				}
-				if (join >= 0) {
-					end = joined;
+			}
+			if (wish.there && join < 0) {
+				// As near to it as can be got for the trouble, which is that much of the way there.
+				double nearest = Double.POSITIVE_INFINITY;
+				for (int cell = 0; cell < side * side; cell++) {
+					if (least[cell] < Float.POSITIVE_INFINITY) {
+						double nearer = least[cell] + TOWARDS * Math.hypot(country.fromX + (cell % side + 0.5) * scale - wish.x, country.fromZ + (cell / side + 0.5) * scale - wish.z);
+						if (nearer < nearest) {
+							nearest = nearer;
+							end = 2 * cell + (cost[2 * cell] <= cost[2 * cell + 1] ? 0 : 1);
+						}
+					}
 				}
 			}
 		}
-		if (join < 0 && height[start] - height[end] < LEAST_DROP) {
+		if (end >> 1 == start || !wish.there && join < 0 && height[start] - height[end >> 1] < LEAST_DROP) {
 			return null;
 		}
 
-		int count = 0;
-		for (int cell = end; cell >= 0; cell = from[cell]) {
-			count++;
+		// The cells of it, from the first to the last, and which way it was going through each.
+		int count = 1;
+		for (int come = end; from[come] >= 0; come = from[come]) {
+			count += STEPS[headed[come]].length;
 		}
 		int[] cells = new int[count];
-		for (int cell = end, i = count - 1; cell >= 0; cell = from[cell], i--) {
-			cells[i] = cell;
+		byte[] moved = new byte[count];
+		cells[0] = start;
+		for (int come = end, i = count - 1; from[come] >= 0; come = from[come]) {
+			byte[] steps = STEPS[headed[come]];
+			i -= steps.length;
+			for (int step = 0, at = from[come] >> 1; step < steps.length; step++) {
+				at += STEP_X[steps[step]] + STEP_Z[steps[step]] * side;
+				cells[i + 1 + step] = at;
+				moved[i + 1 + step] = headed[come];
+			}
 		}
 
-		// From cell to cell the way goes in eight directions and no other. Where the ground is as good straight
-		// across from one place on it to another further on, that is the way to go.
+		// From cell to cell the way goes in so many directions and no other. Where the ground is as good straight
+		// across from one place on it to another further on, and no steeper that way, that is the way to go.
 		int[] corners = new int[count];
 		int cornered = 0;
 		corners[cornered++] = 0;
-		float[] roughs = new float[CUT + 1], steeps = new float[CUT + 1];
+		float[] roughs = new float[CUT + 1], steeps = new float[CUT + 1], downs = new float[CUT + 1];
 		byte[] nears = new byte[CUT + 1];
 		for (int i = 0; i < count - 1;) {
 			int to = i + 1;
-			float rough = country.rough[cells[i]], steep = country.steep[cells[i]];
+			float rough = country.rough[cells[i]], steep = country.steep[cells[i]], down = 0;
 			byte near = country.near[cells[i]];
 			for (int j = i + 1; j <= Math.min(count - 1, i + CUT); j++) {
 				rough = roughs[j - i] = Math.max(rough, country.rough[cells[j]]);
 				steep = steeps[j - i] = Math.max(steep, country.steep[cells[j]]);
 				near = nears[j - i] = (byte) Math.max(near, country.near[cells[j]] == 0 ? 0 : 3 - country.near[cells[j]]);
+				down = downs[j - i] = Math.max(down, -(float) (gradX[cells[j]] * MOVE_X[moved[j]] + gradZ[cells[j]] * MOVE_Z[moved[j]]));
 			}
 			for (int j = Math.min(count - 1, i + CUT); j > i + 1; j--) {
-				if (country.straight(cells[i], cells[j], roughs[j - i] + 0.1F, Math.max(steeps[j - i], (float) STEEPEST), nears[j - i])) {
+				if (country.straight(cells[i], cells[j], roughs[j - i] + 0.1F, Math.max(steeps[j - i], (float) STEEPEST), nears[j - i], (float) Math.max(downs[j - i], gentle) + CUT_STEEPER)) {
 					to = j;
 					break;
 				}
@@ -490,8 +684,8 @@ public final class SkiRoute {
 				pointZ[points++] = Mth.lerp((double) step / steps, fromZ, toZ);
 			}
 		}
-		pointX[points] = end % side + 0.5;
-		pointZ[points++] = end / side + 0.5;
+		pointX[points] = (end >> 1) % side + 0.5;
+		pointZ[points++] = (end >> 1) / side + 0.5;
 		for (int pass = 0; pass < 4 * scale * scale; pass++) {
 			double beforeX = pointX[0], beforeZ = pointZ[0];
 			for (int i = 1; i < points - 1; i++) {
@@ -529,7 +723,7 @@ public final class SkiRoute {
 			}
 		}
 		SkiRoute route = new SkiRoute(scale == 1 ? country : null, wayX, wayZ, ground, surface, scale == 1 ? points : 0, lost, speed);
-		return route.drop < LEAST_DROP || route.length < LEAST_LENGTH ? null : route;
+		return route.size < 2 || !wish.there && (route.drop < LEAST_DROP || route.length < LEAST_LENGTH) ? null : route;
 	}
 
 	/**
@@ -583,6 +777,8 @@ public final class SkiRoute {
 		byte[] near;
 		/** How far, for each block of a cell, the ground around it is off a plane through it, and how steep that plane is. */
 		float[] rough, steep;
+		/** How much that plane rises for each block to the east, and to the south. */
+		float[] gradX, gradZ;
 		/** How many of its chunks have been looked at. */
 		private int surveyed;
 
@@ -609,6 +805,12 @@ public final class SkiRoute {
 				scale *= 2;
 			}
 			return new Ground(Mth.floor(x), Mth.floor(z), far, scale);
+		}
+
+		/** The country that a way is planned in from one place to another: the two of them, and as much to every side as a way between them may want. */
+		static Ground between(double x, double z, double toX, double toZ) {
+			double apart = Math.hypot(toX - x, toZ - z);
+			return far((x + toX) / 2, (z + toZ) / 2, (int) Math.min(REACH_MOST, apart / 2 + Math.max(AROUND, apart / 4)));
 		}
 
 		int at(double x, double z) {
@@ -682,6 +884,8 @@ public final class SkiRoute {
 			near = new byte[side * side];
 			rough = new float[side * side];
 			steep = new float[side * side];
+			gradX = new float[side * side];
+			gradZ = new float[side * side];
 			for (int cell = 0; cell < side * side; cell++) {
 				if (kind[cell] != TREE) {
 					continue;
@@ -715,21 +919,24 @@ public final class SkiRoute {
 							squares += off * off;
 						}
 					}
-					double gradX = sumX / 50, gradZ = sumZ / 50;
-					steep[cell] = (float) Math.hypot(gradX, gradZ) / scale;
-					rough[cell] = (float) Math.sqrt(Math.max(0, squares - sum * sum / 25 - gradX * sumX - gradZ * sumZ) / 25) / scale;
+					double risesX = sumX / 50, risesZ = sumZ / 50;
+					gradX[cell] = (float) risesX / scale;
+					gradZ[cell] = (float) risesZ / scale;
+					steep[cell] = (float) Math.hypot(risesX, risesZ) / scale;
+					rough[cell] = (float) Math.sqrt(Math.max(0, squares - sum * sum / 25 - risesX * sumX - risesZ * sumZ) / 25) / scale;
 				}
 			}
 		}
 
-		/** Whether the ground straight across from one cell to another is no worse than this, and all of a piece with them. */
-		boolean straight(int from, int to, float roughest, float steepest, byte nearest) {
+		/** Whether the ground straight across from one cell to another is no worse than this, all of a piece with them, and drops no more than so much for each block that way. */
+		boolean straight(int from, int to, float roughest, float steepest, byte nearest, float down) {
 			int fromX = from % side, fromZ = from / side, toX = to % side, toZ = to / side;
 			int steps = 2 * Math.max(Math.abs(toX - fromX), Math.abs(toZ - fromZ));
+			float far = (float) Math.hypot(toX - fromX, toZ - fromZ), wayX = (toX - fromX) / far, wayZ = (toZ - fromZ) / far;
 			for (int step = 1; step < steps; step++) {
 				float part = (float) step / steps;
 				int cell = Mth.floor(Mth.lerp(part, fromX, toX) + 0.5F) + Mth.floor(Mth.lerp(part, fromZ, toZ) + 0.5F) * side;
-				if (!open(kind[cell]) || rough[cell] > roughest || steep[cell] > steepest || (near[cell] == 0 ? 0 : 3 - near[cell]) > nearest
+				if (!open(kind[cell]) || rough[cell] > roughest || steep[cell] > steepest || (near[cell] == 0 ? 0 : 3 - near[cell]) > nearest || -(gradX[cell] * wayX + gradZ[cell] * wayZ) > down
 						|| Math.abs(height[cell] - Mth.lerp(part, height[from], height[to])) > CUT_OFF * scale) {
 					return false;
 				}

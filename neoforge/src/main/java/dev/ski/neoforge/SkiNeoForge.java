@@ -6,6 +6,8 @@ import dev.ski.Ski;
 import dev.ski.SkiAskPayload;
 import dev.ski.SkiFlipPayload;
 import dev.ski.SkiItems;
+import dev.ski.SkiMapAskPayload;
+import dev.ski.SkiMapPayload;
 import dev.ski.SkiProbe;
 import dev.ski.SkiStowPayload;
 import dev.ski.SkiWayPayload;
@@ -28,6 +30,9 @@ import net.neoforged.neoforge.registries.RegisterEvent;
 public class SkiNeoForge {
 	/** What is done with a way that the server has planned: nothing, where there is no client. */
 	static Consumer<SkiWayPayload> way = payload -> {
+	};
+	/** And with a map that it has made. */
+	static Consumer<SkiMapPayload> map = payload -> {
 	};
 
 	public SkiNeoForge(IEventBus modBus) {
@@ -56,6 +61,12 @@ public class SkiNeoForge {
 		});
 		// The client has its own word to say about what it is sent of this: see SkiNeoForgeClient.
 		registrar.playToClient(SkiWayPayload.TYPE, SkiWayPayload.CODEC, (payload, context) -> way.accept(payload));
+		registrar.playToServer(SkiMapAskPayload.TYPE, SkiMapAskPayload.CODEC, (payload, context) -> {
+			if (context.player() instanceof ServerPlayer player) {
+				payload.answer(player, map -> PacketDistributor.sendToPlayer(player, map));
+			}
+		});
+		registrar.playToClient(SkiMapPayload.TYPE, SkiMapPayload.CODEC, (payload, context) -> map.accept(payload));
 	}
 
 	private static void serverStarted(ServerStartedEvent event) {

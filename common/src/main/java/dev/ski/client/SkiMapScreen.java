@@ -1,0 +1,192 @@
+package dev.ski.client;
+
+import org.jetbrains.annotations.Nullable;
+
+import dev.ski.SkiMapAskPayload;
+import dev.ski.SkiRoute;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.network.chat.Component;
+import net.minecraft.util.Mth;
+import net.minecraft.world.entity.player.Player;
+
+/**
+ * The map to look over: dragged about and looked at from nearer and further off, and a place on it picked out
+ * for {@link SkiGuide} to show the way to. The game goes on behind it.
+ */
+public class SkiMapScreen extends Screen {
+	/** How much of the screen there can be to a block, and which of those there is at first. */
+	private static final double[] ZOOMS = {0.125, 0.25, 0.5, 1, 2, 4};
+	private static final int ZOOM = 3;
+	/** A map is asked for that is this many times as wide as the screen at the least, where it can be had so. */
+	private static final double WIDER = 1;
+	/** And another in place of one that does not cover what is looked at, once that is this many of its cells from the middle of it. */
+	private static final int OFF = 48;
+	/** One that is only of what the client had before it is made again after this many ticks. */
+	private static final int STALE = 100;
+	/** The map is not to be dragged further than this from the player, in blocks: the server makes no map of what is. */
+	private static final int FURTHEST = SkiMapAskPayload.FURTHEST - 4096;
+	/** The mouse may go this far with a button held and still be taken to have picked a place and not dragged the map. */
+	private static final double PICKED = 3;
+	private static final int WHITE = 0xFFFFFF, GREY = 0xC8C8C8, LINE = 11;
+
+	/** The place that is in the middle of the screen, and which of {@link #ZOOMS} it is looked at by. */
+	private double x, z;
+	private int zoom = ZOOM;
+	private boolean placed, held;
+	/** How far the mouse has gone since its button was pressed. */
+	private double dragged;
+
+	public SkiMapScreen() {
+		super(Component.translatable("screen.ski.map"));
+	}
+
+	@Override
+	protected void init() {
+		Player player = minecraft.player;
+		if (!placed && player != null) {
+			x = player.getX();
+			z = player.getZ();
+			placed = true;
+		}
+	}
+
+	@Override
+	public boolean isPauseScreen() {
+		return false;
+	}
+
+	@Override
+	public void removed() {
+		SkiMap.WIDE.want(null);
+	}
+
+	/** Whether a map that was asked for so is the one to draw what is looked at now from. */
+	private boolean does(@Nullable SkiMapAskPayload asked, int scale) {
+		if (asked == null || asked.scale() != scale) {
+			return false;
+		}
+		double reach = asked.half() * scale, offX = Math.abs(x - asked.x()), offZ = Math.abs(z - asked.z()), size = ZOOMS[zoom];
+		return offX + width / 2.0 / size <= reach && offZ + height / 2.0 / size <= reach || Math.max(offX, offZ) <= OFF * scale;
+	}
+
+	@Override
+	public void tick() {
+		Player player = minecraft.player;
+		if (player == null) {
+			return;
+		}
+		x = Mth.clamp(x, player.getX() - FURTHEST, player.getX() + FURTHEST);
+		z = Mth.clamp(z, player.getZ() - FURTHEST, player.getZ() + FURTHEST);
+		// In cells as small as will do for a map that is wider than the screen.
+		int scale = 1;
+		while (scale < SkiMapAskPayload.SCALE_MOST && 2 * SkiMapAskPayload.HALF_MOST * scale * ZOOMS[zoom] < WIDER * Math.max(width, height)) {
+			scale *= 2;
+		}
+		SkiMap.Sheet sheet = SkiMap.WIDE;
+		if (!does(sheet.wanted(), scale) && (!does(sheet.had(), scale) || sheet.wanted() == null && !SkiMap.served() && sheet.age() > STALE)) {
+			sheet.want(new SkiMapAskPayload(Mth.floor(x), Mth.floor(z), scale, SkiMapAskPayload.HALF_MOST));
+		}
+	}
+
+	@Override
+	public void renderBackground(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
+		double size = ZOOMS[zoom];
+		graphics.fill(0, 0, width, height, SkiMap.BEHIND);
+		// What is near the player, until there is a map of what is looked at.
+		SkiMap.draw(graphics, SkiMap.WIDE.had() == null ? SkiMap.NEAR : SkiMap.WIDE, 0, 0, width, height, x, z, size);
+		SkiMap.way(graphics, 0, 0, width, height, x, z, size, false);
+		Player player = minecraft.player;
+		if (player != null) {
+			SkiMap.self(graphics, width / 2.0 + (Mth.lerp(partialTick, player.xo, player.getX()) - x) * size, height / 2.0 + (Mth.lerp(partialTick, player.zo, player.getZ()) - z) * size,
+					player.getViewYRot(partialTick));
+		}
+	}
+
+	private void said(GuiGraphics graphics, Component words, int x, int y, int colour) {
+		graphics.fill(x - 3, y - 2, x + font.width(words) + 3, y + font.lineHeight + 1, SkiMap.FRAME);
+		graphics.drawString(font, words, x, y, colour);
+	}
+
+	@Override
+	public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
+		super.render(graphics, mouseX, mouseY, partialTick);
+		double size = ZOOMS[zoom], overX = x + (mouseX - width / 2.0) / size, overZ = z + (mouseY - height / 2.0) / size;
+		SkiMap.Sheet sheet = SkiMap.WIDE.had() == null ? SkiMap.NEAR : SkiMap.WIDE;
+		float high = sheet.height(overX, overZ);
+		int y = 6;
+		said(graphics, Float.isNaN(high) ? Component.translatable("screen.ski.map.over", Mth.floor(overX), Mth.floor(overZ))
+				: Component.translatable("screen.ski.map.over.high", Mth.floor(overX), Mth.floor(overZ), Math.round(high)), 6, y, WHITE);
+		Player player = minecraft.player;
+		if (SkiGuide.bound() && player != null) {
+			y += LINE + 3;
+			said(graphics, Component.translatable("screen.ski.map.to", Mth.floor(SkiGuide.thereX()), Mth.floor(SkiGuide.thereZ()),
+					Math.round(Math.hypot(SkiGuide.thereX() - player.getX(), SkiGuide.thereZ() - player.getZ()))), 6, y, WHITE);
+			SkiRoute route = SkiGuide.route();
+			y += LINE + 3;
+			if (route == null) {
+				said(graphics, Component.translatable("screen.ski.map.looking"), 6, y, GREY);
+			} else {
+				int at = Math.min(SkiGuide.at(), route.size - 1);
+				float drops = route.ground[at] - route.ground[route.size - 1];
+				said(graphics, Component.translatable(drops < 0 ? "screen.ski.map.way.up" : "screen.ski.map.way", route.size - 1 - at, Math.abs(Math.round(drops))), 6, y, WHITE);
+			}
+		}
+		Component hint = Component.translatable("screen.ski.map.hint");
+		said(graphics, hint, (width - font.width(hint)) / 2, height - LINE - 5, GREY);
+	}
+
+	@Override
+	public boolean mouseClicked(double mouseX, double mouseY, int button) {
+		if (button == 0) {
+			held = true;
+			dragged = 0;
+		} else if (button == 1) {
+			SkiGuide.forget();
+		}
+		return true;
+	}
+
+	@Override
+	public boolean mouseDragged(double mouseX, double mouseY, int button, double dragX, double dragY) {
+		if (button == 0 && held) {
+			dragged += Math.abs(dragX) + Math.abs(dragY);
+			if (dragged >= PICKED) {
+				x -= dragX / ZOOMS[zoom];
+				z -= dragY / ZOOMS[zoom];
+			}
+		}
+		return true;
+	}
+
+	@Override
+	public boolean mouseReleased(double mouseX, double mouseY, int button) {
+		Player player = minecraft.player;
+		if (button == 0 && held && dragged < PICKED && player != null) {
+			// The middle of the block that was picked.
+			SkiGuide.go(player, Mth.floor(x + (mouseX - width / 2.0) / ZOOMS[zoom]) + 0.5, Mth.floor(z + (mouseY - height / 2.0) / ZOOMS[zoom]) + 0.5);
+		}
+		held &= button != 0;
+		return true;
+	}
+
+	@Override
+	public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
+		int to = Mth.clamp(zoom + (int) Math.signum(scrollY), 0, ZOOMS.length - 1);
+		// What is under the mouse stays under it.
+		double offX = mouseX - width / 2.0, offZ = mouseY - height / 2.0;
+		x += offX / ZOOMS[zoom] - offX / ZOOMS[to];
+		z += offZ / ZOOMS[zoom] - offZ / ZOOMS[to];
+		zoom = to;
+		return true;
+	}
+
+	@Override
+	public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+		if (SkiMap.MAP.matches(keyCode, scanCode)) {
+			onClose();
+			return true;
+		}
+		return super.keyPressed(keyCode, scanCode, modifiers);
+	}
+}

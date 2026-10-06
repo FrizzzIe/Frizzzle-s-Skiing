@@ -70,6 +70,7 @@ public final class SkiClient {
 			}
 		}
 		SkiGuide.tick(player);
+		SkiMap.tick(player);
 	}
 
 	/**
