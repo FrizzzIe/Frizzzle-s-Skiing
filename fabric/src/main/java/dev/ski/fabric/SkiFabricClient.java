@@ -3,6 +3,7 @@ package dev.ski.fabric;
 import dev.ski.SkiFlipPayload;
 import dev.ski.SkiStowPayload;
 import dev.ski.client.SkiClient;
+import dev.ski.client.SkiGuide;
 import dev.ski.client.SkiModel;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
@@ -16,6 +17,7 @@ public class SkiFabricClient implements ClientModInitializer {
 		KeyBindingHelper.registerKeyBinding(SkiClient.STOW);
 		KeyBindingHelper.registerKeyBinding(SkiClient.LEAN_FORWARD);
 		KeyBindingHelper.registerKeyBinding(SkiClient.LEAN_BACK);
+		KeyBindingHelper.registerKeyBinding(SkiGuide.ROUTE);
 		SkiClient.stow = () -> {
 			if (ClientPlayNetworking.canSend(SkiStowPayload.TYPE)) {
 				ClientPlayNetworking.send(SkiStowPayload.INSTANCE);
@@ -31,6 +33,10 @@ public class SkiFabricClient implements ClientModInitializer {
 				payload.seen(context.client().level);
 			}
 		});
-		WorldRenderEvents.AFTER_ENTITIES.register(context -> SkiModel.renderFirstPerson(context.camera(), context.tickCounter().getGameTimeDeltaPartialTick(false)));
+		WorldRenderEvents.AFTER_ENTITIES.register(context -> {
+			float partialTick = context.tickCounter().getGameTimeDeltaPartialTick(false);
+			SkiModel.renderFirstPerson(context.camera(), partialTick);
+			SkiGuide.render(context.camera(), partialTick);
+		});
 	}
 }

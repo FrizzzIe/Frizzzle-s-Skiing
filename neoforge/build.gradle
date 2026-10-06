@@ -28,6 +28,9 @@ neoForge {
 			if (project.hasProperty("skiProbe")) {
 				systemProperty "ski.probe", "true"
 			}
+			if (project.hasProperty("skiRoute")) {
+				systemProperty "ski.route", "true"
+			}
 			if (project.hasProperty("skiAudit")) {
 				systemProperty "ski.audit", "true"
 			}

@@ -1,0 +1,204 @@
+package dev.ski.client;
+
+import org.jetbrains.annotations.Nullable;
+
+import org.lwjgl.glfw.GLFW;
+
+import com.mojang.blaze3d.platform.InputConstants;
+import com.mojang.blaze3d.vertex.VertexConsumer;
+
+import dev.ski.SkiRoute;
+import dev.ski.SkiState;
+import net.minecraft.client.Camera;
+import net.minecraft.client.KeyMapping;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.MultiBufferSource;
+import net.minecraft.client.renderer.RenderType;
+import net.minecraft.network.chat.Component;
+import net.minecraft.util.Mth;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.Vec3;
+
+/**
+ * The way down that a skier asks to be shown: looked for around them, drawn on the ground ahead as arrows in
+ * the colours that a piste of that steepness is marked in, and looked for again as they go, since no more of
+ * the country is known than is near them.
+ */
+public final class SkiGuide {
+	/** Shows the way down from where the player is, and stops showing it. */
+	public static final KeyMapping ROUTE = new KeyMapping("key.ski.route", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_R, SkiClient.KEYS);
+
+	/** For how long in a tick, in nanoseconds, the country is looked at for a way that was asked for, and for one that is only kept up. */
+	private static final long ASKED = 8_000_000, KEPT = 2_000_000;
+	/** How many ticks there are at the least from looking for a way to looking for another. */
+	private static final int AGAIN = 20;
+	/** How far off the way, in blocks, the player may be before another is looked for from where they are. */
+	private static final double STRAYED = 8;
+	/** How many points ahead the player is looked for along the way, how many from its end another is looked for, and how many from it is the end. */
+	private static final int AHEAD = 40, RUNNING_OUT = 48, END = 8;
+
+	/** There is an arrow to every so many points of the way. */
+	private static final int EVERY = 3;
+	/** Half the width of an arrow in blocks, how many blocks off make it as wide again, and how many times as wide it gets. */
+	private static final double HALF = 0.55, GROWS = 30, GROWN = 3;
+	/** How far an arrow is off the highest ground under it, and how far it is lifted over what is under its middle at most. */
+	private static final float LIFT = 0.15F, LIFT_MOST = 1.5F;
+	/** The corners of an arrow: how far along the way and how far across it, in halves of its width. */
+	private static final float[][] ARROW = {{0.6F, 0}, {-0.4F, 1}, {-0.9F, 1}, {0.1F, 0}, {-0.9F, -1}, {-0.4F, -1}};
+	/** One side of it and the other, which meet at the point. */
+	private static final int[] SIDES = {0, 1, 2, 3, 0, 3, 4, 5};
+	/** The side of a square of the line across the end of the way, in halves of the width of an arrow, and how many there are to each side. */
+	private static final float SQUARE = 0.5F;
+	private static final int SQUARES = 3;
+	/** A way that drops less than this for each block along is marked as an easy one, a middling one, and a hard one. */
+	private static final float EASY = 0.29F, MIDDLING = 0.55F, HARD = 0.9F;
+	/** The colours of those, of one that is harder yet, and of where skis have to be poled along or carried. */
+	private static final float[] GREEN = {0.15F, 0.75F, 0.25F}, BLUE = {0.15F, 0.4F, 0.95F}, RED = {0.9F, 0.15F, 0.15F}, BLACK = {0.08F, 0.08F, 0.1F},
+			YELLOW = {1, 0.8F, 0.1F}, WHITE = {1, 1, 1};
+	private static final float SOLID = 0.85F;
+	/** A wave of light runs down the arrows: how far on it is at each point than at the one before and at each tick, in radians, and how light it gets. */
+	private static final float WAVE = 0.4F, WAVE_RUNS = 0.2F, WAVE_LIGHT = 0.4F;
+
+	/** Whether a way is shown, and whether the one being looked for is the first, that the player is told the outcome of. */
+	private static boolean on, asked;
+	/** The world that the way is in. */
+	@Nullable
+	private static Level level;
+	@Nullable
+	private static SkiRoute route;
+	@Nullable
+	private static SkiRoute.Search search;
+	/** The point of the way that the player is nearest to, and how many ticks ago a way was last looked for. */
+	private static int at, since;
+	/** How far the player is from that point. */
+	private static double off;
+	private static final double[] cornerX = new double[ARROW.length], cornerZ = new double[ARROW.length];
+
+	private SkiGuide() {
+	}
+
+	private static void stop() {
+		on = false;
+		asked = false;
+		level = null;
+		route = null;
+		search = null;
+	}
+
+	/** Called each tick for the player of this client. */
+	static void tick(Player player) {
+		while (ROUTE.consumeClick()) {
+			if (on) {
+				stop();
+				player.displayClientMessage(Component.translatable("message.ski.route.off"), true);
+			} else {
+				on = true;
+				asked = true;
+				level = player.level();
+			}
+		}
+		if (on && level != player.level()) {
+			// The way was in the world that was left.
+			stop();
+		}
+		if (!on) {
+			return;
+		}
+		SkiState state = SkiState.of(player);
+		if (route != null) {
+			off = Double.MAX_VALUE;
+			for (int i = at, last = Math.min(route.size - 1, at + AHEAD); i <= last; i++) {
+				double away = Mth.lengthSquared(route.x[i] - player.getX(), route.z[i] - player.getZ());
+				if (away < off) {
+					off = away;
+					at = i;
+				}
+			}
+			off = Math.sqrt(off);
+		}
+		// A way starts from the ground. Another is wanted where the player has left this one, or is coming to the end of it,
+		// which may only be as far as the country was there to be seen.
+		since++;
+		if (search == null && (state.skiing ? !state.airborne : player.onGround())
+				&& (route == null || since >= AGAIN && (off > STRAYED || at >= route.size - RUNNING_OUT))) {
+			search = new SkiRoute.Search(player.getX(), player.getY(), player.getZ(), state.skiing ? state.speed : 0);
+			since = 0;
+		}
+		if (search != null && search.look(player.level(), asked ? ASKED : KEPT)) {
+			SkiRoute found = search.route();
+			search = null;
+			if (found != null) {
+				if (asked) {
+					player.displayClientMessage(Component.translatable("message.ski.route", Math.round(found.drop), Math.round(found.length)), true);
+				}
+				route = found;
+				at = 0;
+				off = 0;
+			} else if (asked || route == null || at >= route.size - END) {
+				player.displayClientMessage(Component.translatable(asked ? "message.ski.route.none" : "message.ski.route.end"), true);
+				stop();
+			}
+			asked = false;
+		}
+	}
+
+	/** Draws what is left of the way, in the world as the camera sees it. */
+	public static void render(Camera camera, float partialTick) {
+		SkiRoute route = SkiGuide.route;
+		Minecraft minecraft = Minecraft.getInstance();
+		if (!on || route == null || minecraft.level != level || minecraft.options.hideGui) {
+			return;
+		}
+		Vec3 eye = camera.getPosition();
+		float time = camera.getEntity().tickCount + partialTick;
+		MultiBufferSource.BufferSource buffers = minecraft.renderBuffers().bufferSource();
+		VertexConsumer consumer = buffers.getBuffer(RenderType.debugQuads());
+		int last = route.size - 1;
+		for (int i = Math.min(last, (at + EVERY - 1) / EVERY * EVERY); i <= last; i = i < last && i + EVERY > last ? last : i + EVERY) {
+			int before = Math.max(0, i - 2), after = Math.min(last, i + 2);
+			double alongX = route.x[after] - route.x[before], alongZ = route.z[after] - route.z[before], far = Math.hypot(alongX, alongZ);
+			if (far < 1.0E-4) {
+				continue;
+			}
+			alongX /= far;
+			alongZ /= far;
+			double half = HALF * Math.min(GROWN, 1 + Math.hypot(route.x[i] - eye.x, route.z[i] - eye.z) / GROWS);
+			if (i == last) {
+				// A line across the end, in squares of black and white.
+				float y = route.ground[i] + LIFT;
+				for (int row = 0; row < 2; row++) {
+					for (int square = -SQUARES; square < SQUARES; square++) {
+						float[] colour = (row + square & 1) == 0 ? WHITE : BLACK;
+						for (int corner = 0; corner < 4; corner++) {
+							double along = (row + (corner == 1 || corner == 2 ? 1 : 0)) * SQUARE * half, across = (square + (corner >> 1)) * SQUARE * half;
+							consumer.addVertex((float) (route.x[i] + alongX * along - alongZ * across - eye.x), (float) (y - eye.y),
+									(float) (route.z[i] + alongZ * along + alongX * across - eye.z)).setColor(colour[0], colour[1], colour[2], SOLID);
+						}
+					}
+				}
+				break;
+			}
+			// Flat, over the highest of the ground under it: the ground is in steps that it would be cut by, laid along them.
+			float top = route.ground[i];
+			for (int corner = 0; corner < ARROW.length; corner++) {
+				cornerX[corner] = route.x[i] + (alongX * ARROW[corner][0] - alongZ * ARROW[corner][1]) * half;
+				cornerZ[corner] = route.z[i] + (alongZ * ARROW[corner][0] + alongX * ARROW[corner][1]) * half;
+				float ground = route.ground(cornerX[corner], cornerZ[corner]);
+				if (ground > top) {
+					top = ground;
+				}
+			}
+			float y = Math.min(top, route.ground[i] + LIFT_MOST) + LIFT;
+			float slope = route.slope[i];
+			float[] colour = route.speed[i] <= 0 ? YELLOW : slope < EASY ? GREEN : slope < MIDDLING ? BLUE : slope < HARD ? RED : BLACK;
+			float light = Math.max(0, Mth.sin(i * WAVE - time * WAVE_RUNS));
+			light *= light * WAVE_LIGHT;
+			float red = Mth.lerp(light, colour[0], 1), green = Mth.lerp(light, colour[1], 1), blue = Mth.lerp(light, colour[2], 1);
+			for (int corner : SIDES) {
+				consumer.addVertex((float) (cornerX[corner] - eye.x), (float) (y - eye.y), (float) (cornerZ[corner] - eye.z)).setColor(red, green, blue, SOLID);
+			}
+		}
+		buffers.endBatch(RenderType.debugQuads());
+	}
+}

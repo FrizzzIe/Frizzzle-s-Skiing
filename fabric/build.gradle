@@ -9,6 +9,10 @@ loom {
 			if (project.hasProperty("skiProbe")) {
 				vmArg "-Dski.probe=true"
 			}
+			// With -PskiRoute as well, it is ways down that are looked for
+			if (project.hasProperty("skiRoute")) {
+				vmArg "-Dski.route=true"
+			}
 			if (project.hasProperty("skiAudit")) {
 				vmArg "-Dski.audit=true"
 			}

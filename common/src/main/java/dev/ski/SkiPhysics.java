@@ -24,7 +24,7 @@ public final class SkiPhysics {
 	/** Gravity on a skier in the air. Vanilla's is 0.08, with a drag on falling that this does not have. */
 	public static final double GRAVITY = 0.065;
 	/** Gravity as it pulls a skier down a slope: less, or the hills of this world would be too quick. */
-	private static final double SLIDE = 0.05;
+	static final double SLIDE = 0.05;
 
 	/**
 	 * Drag on snow, as the share of speed lost per tick at a speed of one, standing and in a tuck. That share
@@ -32,7 +32,7 @@ public final class SkiPhysics {
 	 * slope gets to, and next to nothing to what is left of it on the run-out, where skis are to go on and on.
 	 * Friction, and how other ground compares, is in {@link SkiTerrain.Surface}.
 	 */
-	private static final double DRAG = 0.007, DRAG_TUCK = 0.0035;
+	static final double DRAG = 0.007, DRAG_TUCK = 0.0035;
 	/** In the air there is the drag and nothing else. */
 	private static final double AIR_DRAG = 0.004;
 	/**

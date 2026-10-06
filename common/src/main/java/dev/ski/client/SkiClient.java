@@ -30,7 +30,7 @@ import net.minecraft.world.level.block.state.BlockState;
 
 /** What skiing throws up and sounds like, and the keys that a skier has. */
 public final class SkiClient {
-	private static final String KEYS = "key.categories.ski";
+	static final String KEYS = "key.categories.ski";
 	/** Steps out of the skis, to walk with them carried, and back into them. */
 	public static final KeyMapping STOW = new KeyMapping("key.ski.stow", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_G, KEYS);
 	/** Throw the weight forward and back, which in the air turns the skier over: the buttons on the side of a mouse. */
@@ -69,6 +69,7 @@ public final class SkiClient {
 				stow.run();
 			}
 		}
+		SkiGuide.tick(player);
 	}
 
 	/**

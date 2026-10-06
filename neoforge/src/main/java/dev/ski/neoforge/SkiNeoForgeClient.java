@@ -4,6 +4,7 @@ import dev.ski.Ski;
 import dev.ski.SkiProbe;
 import dev.ski.SkiStowPayload;
 import dev.ski.client.SkiClient;
+import dev.ski.client.SkiGuide;
 import dev.ski.client.SkiModel;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.IEventBus;
@@ -30,11 +31,14 @@ public class SkiNeoForgeClient {
 		event.register(SkiClient.STOW);
 		event.register(SkiClient.LEAN_FORWARD);
 		event.register(SkiClient.LEAN_BACK);
+		event.register(SkiGuide.ROUTE);
 	}
 
 	private static void renderSkis(RenderLevelStageEvent event) {
 		if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_ENTITIES) {
-			SkiModel.renderFirstPerson(event.getCamera(), event.getPartialTick().getGameTimeDeltaPartialTick(false));
+			float partialTick = event.getPartialTick().getGameTimeDeltaPartialTick(false);
+			SkiModel.renderFirstPerson(event.getCamera(), partialTick);
+			SkiGuide.render(event.getCamera(), partialTick);
 		}
 	}
 }
