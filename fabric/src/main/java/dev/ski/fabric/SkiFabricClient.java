@@ -1,5 +1,6 @@
 package dev.ski.fabric;
 
+import dev.ski.SkiFlipPayload;
 import dev.ski.SkiStowPayload;
 import dev.ski.client.SkiClient;
 import dev.ski.client.SkiModel;
@@ -20,6 +21,16 @@ public class SkiFabricClient implements ClientModInitializer {
 				ClientPlayNetworking.send(SkiStowPayload.INSTANCE);
 			}
 		};
+		SkiClient.tell = payload -> {
+			if (ClientPlayNetworking.canSend(SkiFlipPayload.TYPE)) {
+				ClientPlayNetworking.send(payload);
+			}
+		};
+		ClientPlayNetworking.registerGlobalReceiver(SkiFlipPayload.TYPE, (payload, context) -> {
+			if (context.client().level != null) {
+				payload.seen(context.client().level);
+			}
+		});
 		WorldRenderEvents.AFTER_ENTITIES.register(context -> SkiModel.renderFirstPerson(context.camera(), context.tickCounter().getGameTimeDeltaPartialTick(false)));
 	}
 }

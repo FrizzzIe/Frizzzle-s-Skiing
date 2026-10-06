@@ -1,11 +1,14 @@
 package dev.ski.client;
 
+import java.util.function.Consumer;
+
 import org.jetbrains.annotations.Nullable;
 
 import org.lwjgl.glfw.GLFW;
 
 import com.mojang.blaze3d.platform.InputConstants;
 
+import dev.ski.SkiFlipPayload;
 import dev.ski.SkiState;
 import dev.ski.SkiTerrain;
 import dev.ski.SkisItem;
@@ -36,6 +39,12 @@ public final class SkiClient {
 	/** Set by the loader: tells the server that the player wants out of their skis, or back into them. */
 	@Nullable
 	public static Runnable stow;
+	/** Set by the loader: tells the server how far over the player has turned, for all who see them to be told. */
+	@Nullable
+	public static Consumer<SkiFlipPayload> tell;
+	/** How far over the server was last told that the player is, in degrees, and what is as good as upright. */
+	private static float told;
+	private static final float UPRIGHT = 0.1F;
 
 	/** The speed from which a pole is put in only lightly, and the slope, in degrees, up which it is put in as hard as can be. */
 	private static final double POLE_LIGHT = 0.5;
@@ -72,6 +81,14 @@ public final class SkiClient {
 
 	/** Called at the end of each tick of a player seen skiing. */
 	private static void tick(Player player, SkiState state) {
+		if (player.isLocalPlayer() && tell != null) {
+			// What is left of a turn after landing fades for far longer than it can be seen to.
+			float flip = Math.abs(state.flip) < UPRIGHT ? 0 : state.flip;
+			if (flip != told) {
+				tell.accept(new SkiFlipPayload(player.getId(), flip));
+				told = flip;
+			}
+		}
 		if (player.isLocalPlayer() && SkiSounds.over(wind)) {
 			wind = new SkiWindSound(player);
 			Minecraft.getInstance().getSoundManager().play(wind);

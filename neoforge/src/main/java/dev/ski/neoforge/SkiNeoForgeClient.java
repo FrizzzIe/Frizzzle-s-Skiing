@@ -19,6 +19,7 @@ public class SkiNeoForgeClient {
 	public SkiNeoForgeClient(IEventBus modBus) {
 		SkiClient.init();
 		SkiClient.stow = () -> PacketDistributor.sendToServer(SkiStowPayload.INSTANCE);
+		SkiClient.tell = PacketDistributor::sendToServer;
 		modBus.addListener(SkiNeoForgeClient::registerKeys);
 		NeoForge.EVENT_BUS.addListener(SkiNeoForgeClient::renderSkis);
 		// A data run has the classes of the client and no window: the place to try the mixins for it.

@@ -12,8 +12,9 @@ import net.minecraft.world.entity.player.Player;
  * A player's skiing: whether they are at it, what {@link SkiPhysics} needs to remember from tick to tick, and
  * the smoothed quantities that the view and the model are drawn from.
  *
- * <p>Nothing here is sent over the network. The player's own client runs the physics; for everyone else, and
- * on the server, the state is worked out from how the player is seen to move.
+ * <p>Next to nothing here is sent over the network. The player's own client runs the physics; for everyone
+ * else, and on the server, the state is worked out from how the player is seen to move. All but how far over
+ * they have turned in the air, which their client has to tell: see {@link SkiFlipPayload}.
  */
 public final class SkiState {
 	/**
@@ -67,6 +68,8 @@ public final class SkiState {
 	public int weight;
 	/** How far over forwards the skier has turned since leaving the ground, in degrees, and by how much a tick. */
 	public float flip, spin;
+	/** How far over the client that moves the skier says that they have turned: what {@link #flip} is, seen from outside. */
+	public float told;
 	/** The turns head over heels that were landed this tick, forwards if positive, and whether it was not the skis that landed. */
 	public int landed;
 	public boolean crashed;
@@ -168,7 +171,8 @@ public final class SkiState {
 			speed = Math.sqrt(dx * dx + dz * dz);
 			turn = moved ? 0 : Mth.wrapDegrees(player.yBodyRot - heading);
 			heading = player.yBodyRot;
-			flip = spin = 0;
+			flip = told;
+			spin = 0;
 			gather = 0;
 			airborne = !player.onGround();
 			braking = false;
