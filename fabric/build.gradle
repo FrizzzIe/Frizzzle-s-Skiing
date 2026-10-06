@@ -20,11 +20,20 @@ loom {
 	}
 }
 
+repositories {
+	maven {
+		name = 'TerraformersMC'
+		url = 'https://maven.terraformersmc.com/releases/'
+	}
+}
+
 dependencies {
 	minecraft "com.mojang:minecraft:${rootProject.minecraft_version}"
 	mappings loom.officialMojangMappings()
 	modImplementation "net.fabricmc:fabric-loader:${rootProject.loader_version}"
 	modImplementation "net.fabricmc.fabric-api:fabric-api:${rootProject.fabric_version}"
+	// Not needed to run: it is where a player gets to the settings from, if they have it.
+	modCompileOnly "com.terraformersmc:modmenu:${rootProject.modmenu_version}"
 
 	testImplementation "net.fabricmc:fabric-loader-junit:${rootProject.loader_version}"
 }

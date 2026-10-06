@@ -1,12 +1,17 @@
 package dev.ski.neoforge;
 
+import java.util.function.Consumer;
+
 import dev.ski.Ski;
+import dev.ski.SkiAskPayload;
 import dev.ski.SkiFlipPayload;
 import dev.ski.SkiItems;
 import dev.ski.SkiProbe;
 import dev.ski.SkiStowPayload;
+import dev.ski.SkiWayPayload;
 import dev.ski.SkisItem;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.CreativeModeTabs;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.common.Mod;
@@ -21,6 +26,10 @@ import net.neoforged.neoforge.registries.RegisterEvent;
 
 @Mod(Ski.MOD_ID)
 public class SkiNeoForge {
+	/** What is done with a way that the server has planned: nothing, where there is no client. */
+	static Consumer<SkiWayPayload> way = payload -> {
+	};
+
 	public SkiNeoForge(IEventBus modBus) {
 		modBus.addListener(SkiNeoForge::register);
 		modBus.addListener(SkiNeoForge::fillTabs);
@@ -40,6 +49,13 @@ public class SkiNeoForge {
 		registrar.playBidirectional(SkiFlipPayload.TYPE, SkiFlipPayload.CODEC, new DirectionalPayloadHandler<>(
 				(payload, context) -> payload.seen(context.player().level()),
 				(payload, context) -> PacketDistributor.sendToPlayersTrackingEntityAndSelf(context.player(), payload.from(context.player()))));
+		registrar.playToServer(SkiAskPayload.TYPE, SkiAskPayload.CODEC, (payload, context) -> {
+			if (context.player() instanceof ServerPlayer player) {
+				payload.answer(player, way -> PacketDistributor.sendToPlayer(player, way));
+			}
+		});
+		// The client has its own word to say about what it is sent of this: see SkiNeoForgeClient.
+		registrar.playToClient(SkiWayPayload.TYPE, SkiWayPayload.CODEC, (payload, context) -> way.accept(payload));
 	}
 
 	private static void serverStarted(ServerStartedEvent event) {

@@ -12,6 +12,9 @@
 		],
 		"client": [
 			"dev.ski.fabric.SkiFabricClient"
+		],
+		"modmenu": [
+			"dev.ski.fabric.SkiModMenu"
 		]
 	},
 	"mixins": [

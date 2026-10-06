@@ -15,6 +15,9 @@
   "message.ski.route.none": "No way down worth skiing from here",
   "message.ski.route.off": "Way down hidden",
   "message.ski.route.end": "End of the run",
+  "screen.ski.config": "Ski Settings",
+  "option.ski.route_reach": "Way down reaches: %s blocks",
+  "option.ski.route_reach.note": "How far from you the way down may go. Up to 160 blocks it is found in the terrain you can see. Beyond that the server plans the rest, guessing at terrain that has not been generated yet, and the way is worked out exactly as you get near.",
   "subtitles.ski.glide": "Skis glide",
   "subtitles.ski.edge": "Skis scrape",
   "subtitles.ski.pole": "Ski pole strikes"

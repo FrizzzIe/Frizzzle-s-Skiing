@@ -1,19 +1,24 @@
 package dev.ski.fabric;
 
+import dev.ski.SkiAskPayload;
 import dev.ski.SkiFlipPayload;
 import dev.ski.SkiStowPayload;
+import dev.ski.SkiWayPayload;
 import dev.ski.client.SkiClient;
+import dev.ski.client.SkiConfig;
 import dev.ski.client.SkiGuide;
 import dev.ski.client.SkiModel;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderEvents;
+import net.fabricmc.loader.api.FabricLoader;
 
 public class SkiFabricClient implements ClientModInitializer {
 	@Override
 	public void onInitializeClient() {
 		SkiClient.init();
+		SkiConfig.load(FabricLoader.getInstance().getConfigDir());
 		KeyBindingHelper.registerKeyBinding(SkiClient.STOW);
 		KeyBindingHelper.registerKeyBinding(SkiClient.LEAN_FORWARD);
 		KeyBindingHelper.registerKeyBinding(SkiClient.LEAN_BACK);
@@ -33,6 +38,14 @@ public class SkiFabricClient implements ClientModInitializer {
 				payload.seen(context.client().level);
 			}
 		});
+		SkiGuide.ask = payload -> {
+			if (!ClientPlayNetworking.canSend(SkiAskPayload.TYPE)) {
+				return false;
+			}
+			ClientPlayNetworking.send(payload);
+			return true;
+		};
+		ClientPlayNetworking.registerGlobalReceiver(SkiWayPayload.TYPE, (payload, context) -> SkiGuide.planned(payload));
 		WorldRenderEvents.AFTER_ENTITIES.register(context -> {
 			float partialTick = context.tickCounter().getGameTimeDeltaPartialTick(false);
 			SkiModel.renderFirstPerson(context.camera(), partialTick);

@@ -4,21 +4,33 @@ import dev.ski.Ski;
 import dev.ski.SkiProbe;
 import dev.ski.SkiStowPayload;
 import dev.ski.client.SkiClient;
+import dev.ski.client.SkiConfig;
+import dev.ski.client.SkiConfigScreen;
 import dev.ski.client.SkiGuide;
 import dev.ski.client.SkiModel;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.IEventBus;
+import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.common.Mod;
+import net.neoforged.fml.loading.FMLPaths;
 import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
+import net.neoforged.neoforge.client.gui.IConfigScreenFactory;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.data.event.GatherDataEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
 
 @Mod(value = Ski.MOD_ID, dist = Dist.CLIENT)
 public class SkiNeoForgeClient {
-	public SkiNeoForgeClient(IEventBus modBus) {
+	public SkiNeoForgeClient(IEventBus modBus, ModContainer container) {
 		SkiClient.init();
+		SkiConfig.load(FMLPaths.CONFIGDIR.get());
+		container.registerExtensionPoint(IConfigScreenFactory.class, (mod, parent) -> new SkiConfigScreen(parent));
+		SkiGuide.ask = payload -> {
+			PacketDistributor.sendToServer(payload);
+			return true;
+		};
+		SkiNeoForge.way = SkiGuide::planned;
 		SkiClient.stow = () -> PacketDistributor.sendToServer(SkiStowPayload.INSTANCE);
 		SkiClient.tell = PacketDistributor::sendToServer;
 		modBus.addListener(SkiNeoForgeClient::registerKeys);

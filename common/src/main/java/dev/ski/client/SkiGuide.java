@@ -1,5 +1,7 @@
 package dev.ski.client;
 
+import java.util.function.Predicate;
+
 import org.jetbrains.annotations.Nullable;
 
 import org.lwjgl.glfw.GLFW;
@@ -7,8 +9,10 @@ import org.lwjgl.glfw.GLFW;
 import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 
+import dev.ski.SkiAskPayload;
 import dev.ski.SkiRoute;
 import dev.ski.SkiState;
+import dev.ski.SkiWayPayload;
 import net.minecraft.client.Camera;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
@@ -23,7 +27,8 @@ import net.minecraft.world.phys.Vec3;
 /**
  * The way down that a skier asks to be shown: looked for around them, drawn on the ground ahead as arrows in
  * the colours that a piste of that steepness is marked in, and looked for again as they go, since no more of
- * the country is known than is near them.
+ * the country is known than is near them. Where it is to go further than that, the server is asked to plan
+ * it, and the way through what is near is found to where the plan leaves it.
  */
 public final class SkiGuide {
 	/** Shows the way down from where the player is, and stops showing it. */
@@ -38,11 +43,24 @@ public final class SkiGuide {
 	/** How many points ahead the player is looked for along the way, how many from its end another is looked for, and how many from it is the end. */
 	private static final int AHEAD = 40, RUNNING_OUT = 48, END = 8;
 
-	/** There is an arrow to every so many points of the way. */
+	/**
+	 * How many ticks the first way waits for the server to have planned it, how many it is before a plan that
+	 * has not come is given up, and how many there are at the least from asking for one to asking for another.
+	 */
+	private static final int HELD = 40, GIVEN_UP = 200, ASK_AGAIN = 100;
+	/** How far, in blocks, the player is to have gone from where a plan was asked for before another is, in place of one that could not be gone by. */
+	private static final double MISLAID = 48;
+
+	/** There is an arrow to every so many points of the way; to twice as many from this far off, in blocks, and to twice that from as far again. */
 	private static final int EVERY = 3;
+	private static final double FEWER = 75;
 	/** Half the width of an arrow in blocks, how many blocks off make it as wide again, and how many times as wide it gets. */
-	private static final double HALF = 0.55, GROWS = 30, GROWN = 3;
-	/** How far an arrow is off the highest ground under it, and how far it is lifted over what is under its middle at most. */
+	private static final double HALF = 0.55, GROWS = 30, GROWN = 8;
+	/** An arrow lies flat until it is this many times as wide, and wholly as the way slopes from twice that. */
+	private static final double FLAT = 2.5;
+	/** No arrow is drawn further off than this, in blocks. */
+	private static final double SHOWN = 384;
+	/** How far an arrow is off the highest ground under it, and how far it is lifted over what is under its middle at most, for each time as wide that it is. */
 	private static final float LIFT = 0.15F, LIFT_MOST = 1.5F;
 	/** The corners of an arrow: how far along the way and how far across it, in halves of its width. */
 	private static final float[][] ARROW = {{0.6F, 0}, {-0.4F, 1}, {-0.9F, 1}, {0.1F, 0}, {-0.9F, -1}, {-0.4F, -1}};
@@ -60,8 +78,24 @@ public final class SkiGuide {
 	/** A wave of light runs down the arrows: how far on it is at each point than at the one before and at each tick, in radians, and how light it gets. */
 	private static final float WAVE = 0.4F, WAVE_RUNS = 0.2F, WAVE_LIGHT = 0.4F;
 
-	/** Whether a way is shown, and whether the one being looked for is the first, that the player is told the outcome of. */
-	private static boolean on, asked;
+	/** Set by the loader: asks the server to plan a way, and says whether there is a server to ask that would. */
+	@Nullable
+	public static Predicate<SkiAskPayload> ask;
+
+	/** Whether a way is shown, whether the one being looked for is the first, and whether the player is to be told of the next that is found. */
+	private static boolean on, asked, told;
+	/** The way as the server planned it, if it has. */
+	@Nullable
+	private static SkiRoute plan;
+	/**
+	 * Whether no plan has been had yet, whether there is one that no way has been looked for by, whether the
+	 * way being looked for goes by one, and whether the last could not be gone by.
+	 */
+	private static boolean first = true, fresh, guided, mislaid;
+	/** For how many ticks the server has been waited for, or less than nothing if it is not, and how many ticks ago it was last asked. */
+	private static int awaited = -1, sinceAsked = ASK_AGAIN;
+	/** Where the player was then. */
+	private static double askedX, askedZ;
 	/** The world that the way is in. */
 	@Nullable
 	private static Level level;
@@ -81,9 +115,16 @@ public final class SkiGuide {
 	private static void stop() {
 		on = false;
 		asked = false;
+		told = false;
 		level = null;
 		route = null;
 		search = null;
+		plan = null;
+		first = true;
+		fresh = false;
+		mislaid = false;
+		awaited = -1;
+		sinceAsked = ASK_AGAIN;
 	}
 
 	/** Called each tick for the player of this client. */
@@ -95,6 +136,7 @@ public final class SkiGuide {
 			} else {
 				on = true;
 				asked = true;
+				told = true;
 				level = player.level();
 			}
 		}
@@ -106,31 +148,50 @@ public final class SkiGuide {
 			return;
 		}
 		SkiState state = SkiState.of(player);
+		boolean grounded = state.skiing ? !state.airborne : player.onGround();
+		int reach = SkiConfig.reach;
 		if (route != null) {
-			off = Double.MAX_VALUE;
-			for (int i = at, last = Math.min(route.size - 1, at + AHEAD); i <= last; i++) {
-				double away = Mth.lengthSquared(route.x[i] - player.getX(), route.z[i] - player.getZ());
-				if (away < off) {
-					off = away;
-					at = i;
-				}
-			}
-			off = Math.sqrt(off);
+			at = route.nearest(player.getX(), player.getZ(), at, Math.min(route.size - 1, at + AHEAD));
+			off = Math.hypot(route.x[at] - player.getX(), route.z[at] - player.getZ());
 		}
-		// A way starts from the ground. Another is wanted where the player has left this one, or is coming to the end of it,
-		// which may only be as far as the country was there to be seen.
 		since++;
-		if (search == null && (state.skiing ? !state.airborne : player.onGround())
-				&& (route == null || since >= AGAIN && (off > STRAYED || at >= route.size - RUNNING_OUT))) {
-			search = new SkiRoute.Search(player.getX(), player.getY(), player.getZ(), state.skiing ? state.speed : 0);
+		sinceAsked++;
+		if (awaited >= 0 && ++awaited > GIVEN_UP) {
+			awaited = -1;
+		}
+		// A way that is to go further than can be seen from here is planned by the server: at first, again where the plan
+		// could not be gone by, and again some way on, where there is none or what there is of it is running out.
+		double moved = Math.hypot(player.getX() - askedX, player.getZ() - askedZ);
+		if (reach > SkiRoute.REACH && ask != null && grounded && awaited < 0 && sinceAsked >= ASK_AGAIN
+				&& (first || mislaid && moved >= MISLAID || moved >= Math.max(MISLAID, reach / 4) && (plan == null || route != null && route.size - at < reach / 2))
+				&& ask.test(new SkiAskPayload(reach, (float) (state.skiing ? state.speed : 0)))) {
+			awaited = 0;
+			sinceAsked = 0;
+			askedX = player.getX();
+			askedZ = player.getZ();
+			mislaid = false;
+		}
+		// A way starts from the ground. Another is wanted where the player has left this one, or is coming to the end of what
+		// was looked at for it, or there is a new plan to go by; and the first waits a little while for a plan.
+		if (search == null && grounded && !(asked && awaited >= 0 && awaited < HELD)
+				&& (route == null || fresh || since >= AGAIN && (off > STRAYED || at >= (route.seen < route.size ? route.seen : route.size) - RUNNING_OUT))) {
+			search = new SkiRoute.Search(player.getX(), player.getY(), player.getZ(), state.skiing ? state.speed : 0, reach, plan);
+			guided = plan != null;
+			fresh = false;
 			since = 0;
 		}
 		if (search != null && search.look(player.level(), asked ? ASKED : KEPT)) {
 			SkiRoute found = search.route();
 			search = null;
+			if (guided && (found == null || found.lost) && !fresh) {
+				// The plan is somewhere else by now, or goes where there turns out to be no going.
+				plan = null;
+				mislaid = true;
+			}
 			if (found != null) {
-				if (asked) {
+				if (told) {
 					player.displayClientMessage(Component.translatable("message.ski.route", Math.round(found.drop), Math.round(found.length)), true);
+					told = false;
 				}
 				route = found;
 				at = 0;
@@ -143,11 +204,30 @@ public final class SkiGuide {
 		}
 	}
 
+	/** Had from the server: the way that it has planned, some time after it was asked. */
+	public static void planned(SkiWayPayload way) {
+		if (!on || awaited < 0) {
+			return;
+		}
+		awaited = -1;
+		plan = way.route();
+		fresh = plan != null;
+		// The player is told of the way as soon as there is one, and again if it then turns out to go on.
+		told |= first && plan != null;
+		first = false;
+	}
+
+	/** How high the ground is at a place: as it was looked at for the way, or as the world has it there now, or NaN if it has not. */
+	private static float ground(SkiRoute route, Level level, double x, double z) {
+		float ground = route.ground(x, z);
+		return Float.isNaN(ground) ? SkiRoute.ground(level, x, z) : ground;
+	}
+
 	/** Draws what is left of the way, in the world as the camera sees it. */
 	public static void render(Camera camera, float partialTick) {
 		SkiRoute route = SkiGuide.route;
 		Minecraft minecraft = Minecraft.getInstance();
-		if (!on || route == null || minecraft.level != level || minecraft.options.hideGui) {
+		if (!on || route == null || minecraft.level == null || minecraft.level != level || minecraft.options.hideGui) {
 			return;
 		}
 		Vec3 eye = camera.getPosition();
@@ -156,6 +236,11 @@ public final class SkiGuide {
 		VertexConsumer consumer = buffers.getBuffer(RenderType.debugQuads());
 		int last = route.size - 1;
 		for (int i = Math.min(last, (at + EVERY - 1) / EVERY * EVERY); i <= last; i = i < last && i + EVERY > last ? last : i + EVERY) {
+			// The further off, the bigger and the fewer.
+			double away = Math.hypot(route.x[i] - eye.x, route.z[i] - eye.z);
+			if (away > SHOWN || i < last && i / EVERY % (away < FEWER ? 1 : away < 2 * FEWER ? 2 : 4) != 0) {
+				continue;
+			}
 			int before = Math.max(0, i - 2), after = Math.min(last, i + 2);
 			double alongX = route.x[after] - route.x[before], alongZ = route.z[after] - route.z[before], far = Math.hypot(alongX, alongZ);
 			if (far < 1.0E-4) {
@@ -163,10 +248,15 @@ public final class SkiGuide {
 			}
 			alongX /= far;
 			alongZ /= far;
-			double half = HALF * Math.min(GROWN, 1 + Math.hypot(route.x[i] - eye.x, route.z[i] - eye.z) / GROWS);
+			double grown = Math.min(GROWN, 1 + away / GROWS), half = HALF * grown;
+			// What was planned is over ground that was guessed at, until the world is there to say better.
+			float middle = i < route.seen ? route.ground[i] : SkiRoute.ground(minecraft.level, route.x[i], route.z[i]);
+			if (Float.isNaN(middle)) {
+				middle = route.ground[i];
+			}
 			if (i == last) {
 				// A line across the end, in squares of black and white.
-				float y = route.ground[i] + LIFT;
+				float y = middle + LIFT;
 				for (int row = 0; row < 2; row++) {
 					for (int square = -SQUARES; square < SQUARES; square++) {
 						float[] colour = (row + square & 1) == 0 ? WHITE : BLACK;
@@ -179,24 +269,24 @@ public final class SkiGuide {
 				}
 				break;
 			}
-			// Flat, over the highest of the ground under it: the ground is in steps that it would be cut by, laid along them.
-			float top = route.ground[i];
+			// Over the highest of the ground under it. A small one lies flat, the ground being in steps that it would be cut by,
+			// laid along them; a big one covers many steps, and lies as the way slopes.
+			float slope = route.slope[i], tilt = (float) (-slope * half * Mth.clamp((grown - FLAT) / FLAT, 0, 1)), top = middle;
 			for (int corner = 0; corner < ARROW.length; corner++) {
 				cornerX[corner] = route.x[i] + (alongX * ARROW[corner][0] - alongZ * ARROW[corner][1]) * half;
 				cornerZ[corner] = route.z[i] + (alongZ * ARROW[corner][0] + alongX * ARROW[corner][1]) * half;
-				float ground = route.ground(cornerX[corner], cornerZ[corner]);
+				float ground = ground(route, minecraft.level, cornerX[corner], cornerZ[corner]) - tilt * ARROW[corner][0];
 				if (ground > top) {
 					top = ground;
 				}
 			}
-			float y = Math.min(top, route.ground[i] + LIFT_MOST) + LIFT;
-			float slope = route.slope[i];
+			float y = Math.min(top, middle + LIFT_MOST * (float) grown) + LIFT;
 			float[] colour = route.speed[i] <= 0 ? YELLOW : slope < EASY ? GREEN : slope < MIDDLING ? BLUE : slope < HARD ? RED : BLACK;
 			float light = Math.max(0, Mth.sin(i * WAVE - time * WAVE_RUNS));
 			light *= light * WAVE_LIGHT;
 			float red = Mth.lerp(light, colour[0], 1), green = Mth.lerp(light, colour[1], 1), blue = Mth.lerp(light, colour[2], 1);
 			for (int corner : SIDES) {
-				consumer.addVertex((float) (cornerX[corner] - eye.x), (float) (y - eye.y), (float) (cornerZ[corner] - eye.z)).setColor(red, green, blue, SOLID);
+				consumer.addVertex((float) (cornerX[corner] - eye.x), (float) (y + tilt * ARROW[corner][0] - eye.y), (float) (cornerZ[corner] - eye.z)).setColor(red, green, blue, SOLID);
 			}
 		}
 		buffers.endBatch(RenderType.debugQuads());

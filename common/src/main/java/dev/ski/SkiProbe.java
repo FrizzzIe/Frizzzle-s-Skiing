@@ -1,7 +1,9 @@
 package dev.ski;
 
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.function.DoublePredicate;
 import java.util.function.IntBinaryOperator;
 import java.util.function.IntFunction;
@@ -14,7 +16,9 @@ import com.mojang.authlib.GameProfile;
 import com.mojang.datafixers.util.Pair;
 
 import net.minecraft.core.BlockPos;
+import io.netty.buffer.Unpooled;
 import net.minecraft.core.Holder;
+import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ClientInformation;
@@ -56,6 +60,13 @@ public final class SkiProbe {
 	private static DoublePredicate gathering = z -> false;
 	/** What the skier has in their hands, where a pole would be. */
 	private static ItemStack mainHand = ItemStack.EMPTY, offHand = ItemStack.EMPTY;
+	/** How far the ways down that are planned for following go, how many times at most one is looked for along it, and for how long, in nanoseconds. */
+	private static final int FAR = 1024, HOPS = 80;
+	/** How many of the highest places around ways down are planned from, and how far apart they are at the least. */
+	private static final int TOPS = 3, TOPS_APART = 1200;
+	/** Where a piste is built in the sky, how long it is, how far down it goes, and how far it winds to either side. */
+	private static final int PISTE_X = 6000, PISTE_Y = 316, PISTE_Z = 3000, PISTE = 1500, PISTE_DROPS = 120, PISTE_WINDS = 40, PISTE_WIDE = 24;
+	private static final long HOPPING = 100_000_000_000L;
 	private static final UUID SKIER = UUID.nameUUIDFromBytes("ski probe".getBytes(StandardCharsets.UTF_8));
 
 	private SkiProbe() {
@@ -381,6 +392,44 @@ public final class SkiProbe {
 		wild(level, "snowy slopes", Biomes.SNOWY_SLOPES);
 		wild(level, "a grove", Biomes.GROVE);
 		wild(level, "jagged peaks", Biomes.JAGGED_PEAKS);
+
+		// A piste built in the sky, over everything, that winds and is longer than can be planned at once at the reach
+		// it is followed with. It is no wider than can be made out in cells of four blocks: in larger it is all edge.
+		BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+		for (int x = -6; x <= PISTE; x++) {
+			int middle = PISTE_Z + (int) Math.round(PISTE_WINDS * Math.sin(x / 120.0)), top = PISTE_Y - Math.max(0, x) * PISTE_DROPS / PISTE;
+			for (int z = middle - PISTE_WIDE; z <= middle + PISTE_WIDE; z++) {
+				level.setBlock(pos.set(PISTE_X + x, top - 1, z), Blocks.SNOW_BLOCK.defaultBlockState(), Block.UPDATE_CLIENTS);
+				level.setBlock(pos.set(PISTE_X + x, top - 2, z), Blocks.SNOW_BLOCK.defaultBlockState(), Block.UPDATE_CLIENTS);
+			}
+		}
+		far(level, "a piste in the sky, " + PISTE + " long and " + PISTE_DROPS + " down", PISTE_X + 0.5, PISTE_Y, PISTE_Z + 0.5);
+
+		// And from the tops of the highest ground for a long way around, as far as that can be told without going to look:
+		// with no more of the world there than a server keeps about a player who cannot see far.
+		SkiRoute.Guess guess = SkiRoute.Guess.of(level);
+		if (guess != null) {
+			SkiRoute.Ground around = new SkiRoute.Ground(0, 0, SkiRoute.REACH_MOST, 32);
+			around.guess(guess);
+			for (int time = 0; time < TOPS; time++) {
+				int top = -1;
+				for (int cell = 0; cell < around.kind.length; cell++) {
+					if (around.kind[cell] == SkiRoute.OPEN && SkiTerrain.Surface.values()[around.surface[cell]].skiable() && (top < 0 || around.height[cell] > around.height[top])) {
+						top = cell;
+					}
+				}
+				if (top < 0) {
+					break;
+				}
+				from(level, "a top of things", around.fromX + top % around.side * around.scale + 16 >> 4, around.fromZ + top / around.side * around.scale + 16 >> 4, false);
+				// The next is not to be a shoulder of this one.
+				for (int cell = 0; cell < around.kind.length; cell++) {
+					if (Math.hypot(cell % around.side - top % around.side, cell / around.side - top / around.side) * around.scale < TOPS_APART) {
+						around.kind[cell] = SkiRoute.UNSEEN;
+					}
+				}
+			}
+		}
 	}
 
 	/** Builds country of the height given for each block of it, with trees where that is asked for: 2 for a trunk and 1 for its branches. */
@@ -409,14 +458,19 @@ public final class SkiProbe {
 			Ski.LOGGER.info("[probe] ---- {}: there is none ----", name);
 			return;
 		}
-		int chunkX = found.getFirst().getX() >> 4, chunkZ = found.getFirst().getZ() >> 4, chunks = (SkiRoute.REACH >> 4) + 4;
+		from(level, name, found.getFirst().getX() >> 4, found.getFirst().getZ() >> 4, true);
+	}
+
+	/** Looks for the way down from the highest place about a chunk: through what is near, if that is asked for, and then as far as may be. */
+	private static void from(ServerLevel level, String name, int chunkX, int chunkZ, boolean near) {
+		int chunks = near ? (SkiRoute.REACH >> 4) + 4 : 5;
 		for (int x = chunkX - chunks; x <= chunkX + chunks; x++) {
 			for (int z = chunkZ - chunks; z <= chunkZ + chunks; z++) {
 				level.getChunk(x, z);
 			}
 		}
 		// From the highest place around that is open and that skis slide on.
-		SkiRoute.Ground country = new SkiRoute.Ground(chunkX << 4, chunkZ << 4);
+		SkiRoute.Ground country = new SkiRoute.Ground(chunkX << 4, chunkZ << 4, SkiRoute.REACH, 1);
 		country.survey(level, Long.MAX_VALUE);
 		int startX = 0, startZ = 0;
 		float startY = Float.NEGATIVE_INFINITY;
@@ -430,7 +484,184 @@ public final class SkiProbe {
 				}
 			}
 		}
-		way(level, name + " at " + startX + " " + startY + " " + startZ, startX + 0.5, startY, startZ + 0.5);
+		if (near) {
+			way(level, name + " at " + startX + " " + startY + " " + startZ, startX + 0.5, startY, startZ + 0.5);
+		}
+		far(level, name + " at " + startX + " " + startY + " " + startZ, startX + 0.5, startY, startZ + 0.5);
+	}
+
+	/** The way down from a place as a server plans it, and as the client that asked for it then has it. */
+	private static SkiRoute planned(ServerLevel level, double x, double y, double z, int reach) {
+		SkiRoute.Ground country = SkiRoute.Ground.far(x, z, reach);
+		country.survey(level, Long.MAX_VALUE);
+		SkiRoute.Guess guess = SkiRoute.Guess.of(level);
+		if (guess != null) {
+			country.guess(guess);
+		}
+		FriendlyByteBuf buffer = new FriendlyByteBuf(Unpooled.buffer());
+		SkiWayPayload.CODEC.encode(buffer, SkiWayPayload.of(SkiRoute.find(country, x, y, z, 0, null)));
+		return SkiWayPayload.CODEC.decode(buffer).route();
+	}
+
+	/**
+	 * Plans ways down from a place that go further than the country is there to be seen, and then goes down one
+	 * as a player would be led down it: from each place to near the end of what could be looked at from there,
+	 * with more of the world there to be seen at each.
+	 */
+	private static void far(ServerLevel level, String name, double x, double y, double z) {
+		Ski.LOGGER.info("[probe] ---- way down, planned: {} ----", name);
+		SkiRoute.Guess guess = SkiRoute.Guess.of(level);
+		SkiRoute direct = null;
+		for (int reach : new int[] {512, 1024, 2048, 4096}) {
+			long before = System.nanoTime();
+			SkiRoute.Ground country = SkiRoute.Ground.far(x, z, reach);
+			country.survey(level, Long.MAX_VALUE);
+			long surveyed = System.nanoTime();
+			int seen = 0, unknown = 0;
+			for (byte kind : country.kind) {
+				seen += kind != SkiRoute.UNSEEN ? 1 : 0;
+			}
+			if (guess != null) {
+				country.guess(guess);
+			}
+			long guessed = System.nanoTime();
+			for (byte kind : country.kind) {
+				unknown += kind == SkiRoute.UNSEEN ? 1 : 0;
+			}
+			SkiRoute plan = SkiRoute.find(country, x, y, z, 0, null);
+			long found = System.nanoTime();
+			if (reach == FAR) {
+				direct = plan;
+			}
+			Ski.LOGGER.info("[probe] as far as {}: {} cells of {} blocks, {} seen in {} ms, {} guessed at in {} ms, {} unknown; the way found in {} ms: {}", reach, country.kind.length,
+					country.scale, seen, String.format("%.1f", (surveyed - before) / 1.0E6), country.kind.length - seen - unknown, String.format("%.1f", (guessed - surveyed) / 1.0E6), unknown,
+					String.format("%.1f", (found - guessed) / 1.0E6), plan == null ? "there is none"
+							: String.format("drops %.1f in %.1f blocks, to %.1f %.1f from the start", plan.drop, plan.length, plan.x[plan.size - 1] - x, plan.z[plan.size - 1] - z));
+		}
+
+		// As a server that has a game to run meanwhile plans it: a little of the country at a time, and the rest elsewhere.
+		ArrayDeque<Runnable> later = new ArrayDeque<>();
+		long began = System.nanoTime();
+		CompletableFuture<SkiRoute> planning = SkiRoute.plan(level, x, y, z, 0, FAR, later::add);
+		int looks = 1;
+		while (!planning.isDone()) {
+			Runnable next = later.poll();
+			if (next != null) {
+				next.run();
+				looks++;
+			} else {
+				Thread.onSpinWait();
+			}
+		}
+		SkiRoute same = planning.join();
+		boolean agrees = (same == null) == (direct == null);
+		for (int i = 0; agrees && direct != null && i < direct.size; i++) {
+			agrees = same.size == direct.size && same.x[i] == direct.x[i] && same.z[i] == direct.z[i];
+		}
+		Ski.LOGGER.info("[probe] a little at a time: {} looks, {} ms in all, and it comes to {}", looks, String.format("%.1f", (System.nanoTime() - began) / 1.0E6), agrees ? "the same" : "SOMETHING ELSE");
+		if (direct == null) {
+			return;
+		}
+
+		// As the client is sent it.
+		FriendlyByteBuf buffer = new FriendlyByteBuf(Unpooled.buffer());
+		SkiWayPayload.CODEC.encode(buffer, SkiWayPayload.of(direct));
+		int bytes = buffer.readableBytes();
+		SkiRoute first = SkiWayPayload.CODEC.decode(buffer).route();
+		double apart = 0;
+		for (int i = 0; i < direct.size; i++) {
+			int nearest = first.nearest(direct.x[i], direct.z[i], Math.max(0, i - 8), Math.min(first.size - 1, i + 8));
+			apart = Math.max(apart, Math.hypot(first.x[nearest] - direct.x[i], first.z[nearest] - direct.z[i]));
+		}
+		Ski.LOGGER.info("[probe] sent in {} bytes: {} points of {}, drops {} in {} blocks, {} from what was planned at most", bytes, first.size, direct.size,
+				String.format("%.1f", first.drop), String.format("%.1f", first.length), String.format("%.2f", apart));
+
+		// And followed.
+		double atX = x, atY = y, atZ = z, askedX = x, askedZ = z;
+		SkiRoute plan = first, route = null;
+		int hops = 0, asks = 1, mislaid = 0, longest = 0;
+		boolean lost = false;
+		began = System.nanoTime();
+		Ski.LOGGER.info("[probe] hop     x       y     z   seen points   drop length");
+		for (; hops < HOPS && System.nanoTime() - began < HOPPING; hops++) {
+			for (int chunkX = (Mth.floor(atX) >> 4) - (SkiRoute.REACH >> 4) - 1; chunkX <= (Mth.floor(atX) >> 4) + (SkiRoute.REACH >> 4) + 1; chunkX++) {
+				for (int chunkZ = (Mth.floor(atZ) >> 4) - (SkiRoute.REACH >> 4) - 1; chunkZ <= (Mth.floor(atZ) >> 4) + (SkiRoute.REACH >> 4) + 1; chunkZ++) {
+					level.getChunk(chunkX, chunkZ);
+				}
+			}
+			long before = System.nanoTime();
+			SkiRoute.Search search = new SkiRoute.Search(atX, atY, atZ, 0, FAR, plan);
+			while (!search.look(level, 1_000_000_000L)) {
+				Thread.onSpinWait();
+			}
+			SkiRoute found = search.route();
+			longest = Math.max(longest, (int) ((System.nanoTime() - before) / 1_000_000));
+			Ski.LOGGER.info("[probe] {} {} {} {} {}", String.format("%3d", hops), String.format("%5.0f %7.1f %5.0f", atX, atY, atZ),
+					found == null ? "  there is none" : String.format("%6d %6d %6.1f %6.1f", found.seen, found.size, found.drop, found.length),
+					plan == null ? "with no plan" : found == null ? "" : found.lost ? "and the plan cannot be gone by" : found.seen < found.size ? "" : "and the plan ends in sight",
+					"");
+			if (found != null) {
+				int poled = 0;
+				float low = found.ground[0], high = found.ground[0];
+				StringBuilder heights = new StringBuilder();
+				for (int i = 0; i < found.size; i++) {
+					poled += i > 0 && i < found.seen && found.speed[i] == 0 ? 1 : 0;
+					low = Math.min(low, found.ground[i]);
+					high = Math.max(high, found.ground[i]);
+					if (i % 12 == 0) {
+						heights.append(i == found.seen / 12 * 12 + 12 ? " | " : " ").append(Math.round(found.ground[i])).append(found.speed[i] == 0 ? "+" : "");
+					}
+				}
+				Ski.LOGGER.info("[probe]       {} poled or walked of what was seen, from {} to {}:{}", poled, low, high, heights);
+			}
+			if (plan != null && (found == null || found.lost)) {
+				plan = null;
+				lost = true;
+				mislaid++;
+			}
+			if (found == null) {
+				break;
+			}
+			route = found;
+			int end = found.seen < found.size ? found.seen : found.size, to = Math.max(end - 48, Math.min(end - 1, 16));
+			if (found.seen == found.size && end - 48 < 8) {
+				// The end of it is in sight, and there is nothing beyond.
+				atX = found.x[found.size - 1];
+				atY = found.ground[found.size - 1];
+				atZ = found.z[found.size - 1];
+				hops++;
+				break;
+			}
+			atX = found.x[to];
+			atY = found.ground[to];
+			atZ = found.z[to];
+			double moved = Math.hypot(atX - askedX, atZ - askedZ);
+			if (lost && moved >= 48 || moved >= FAR / 4 && (plan == null || found.size - to < FAR / 2)) {
+				plan = planned(level, atX, atY, atZ, FAR);
+				askedX = atX;
+				askedZ = atZ;
+				lost = false;
+				asks++;
+			}
+		}
+		Ski.LOGGER.info("[probe] led: {} hops to {} {} {}, which is {} down and {} away from the start; planned {} times, {} of them not to be gone by; the longest look {} ms; {} s",
+				hops, String.format("%.0f", atX), String.format("%.1f", atY), String.format("%.0f", atZ), String.format("%.1f", y - atY), String.format("%.0f", Math.hypot(atX - x, atZ - z)),
+				asks, mislaid, longest, (System.nanoTime() - began) / 1_000_000_000);
+
+		// How near the first plan was to the ground that has since turned out to be under it.
+		double sum = 0, off = 0, most = 0;
+		int there = 0;
+		for (int i = 0; i < first.size; i++) {
+			float real = SkiRoute.ground(level, first.x[i], first.z[i]);
+			if (!Float.isNaN(real)) {
+				sum += first.ground[i] - real;
+				off += Math.abs(first.ground[i] - real);
+				most = Math.max(most, Math.abs(first.ground[i] - real));
+				there++;
+			}
+		}
+		Ski.LOGGER.info("[probe] the ground is there now under {} points of the {} first planned: it was taken to be {} higher than it is, taken all in all, {} off, and {} at most", there, first.size,
+				String.format("%.1f", sum / Math.max(1, there)), String.format("%.1f", off / Math.max(1, there)), String.format("%.1f", most));
 	}
 
 	private static void way(ServerLevel level, String name, double x, double y, double z) {
@@ -440,15 +671,15 @@ public final class SkiProbe {
 		// A few times over, for the time that it takes once it has been done before.
 		for (int time = 0; time < 4; time++) {
 			long before = System.nanoTime();
-			country = new SkiRoute.Ground(Mth.floor(x), Mth.floor(z));
+			country = new SkiRoute.Ground(Mth.floor(x), Mth.floor(z), SkiRoute.REACH, 1);
 			country.survey(level, Long.MAX_VALUE);
 			long between = System.nanoTime();
-			route = SkiRoute.find(country, x, y, z, 0);
+			route = SkiRoute.find(country, x, y, z, 0, null);
 			survey = between - before;
 			search = System.nanoTime() - between;
 		}
 		// And as a game that is being played finds it: a little of the country at a time, and the rest elsewhere.
-		SkiRoute.Search piecemeal = new SkiRoute.Search(x, y, z, 0);
+		SkiRoute.Search piecemeal = new SkiRoute.Search(x, y, z, 0, SkiRoute.REACH, null);
 		int looks = 1;
 		long began = System.nanoTime(), longest = 0;
 		for (long before = began; !piecemeal.look(level, 2_000_000); looks++) {

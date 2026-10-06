@@ -1,9 +1,11 @@
 package dev.ski.fabric;
 
+import dev.ski.SkiAskPayload;
 import dev.ski.SkiFlipPayload;
 import dev.ski.SkiItems;
 import dev.ski.SkiProbe;
 import dev.ski.SkiStowPayload;
+import dev.ski.SkiWayPayload;
 import dev.ski.SkisItem;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
@@ -32,6 +34,9 @@ public class SkiFabric implements ModInitializer {
 				}
 			}
 		});
+		PayloadTypeRegistry.playC2S().register(SkiAskPayload.TYPE, SkiAskPayload.CODEC);
+		PayloadTypeRegistry.playS2C().register(SkiWayPayload.TYPE, SkiWayPayload.CODEC);
+		ServerPlayNetworking.registerGlobalReceiver(SkiAskPayload.TYPE, (payload, context) -> payload.answer(context.player(), way -> ServerPlayNetworking.send(context.player(), way)));
 		ServerLifecycleEvents.SERVER_STARTED.register(SkiProbe::onServerStarted);
 	}
 }
