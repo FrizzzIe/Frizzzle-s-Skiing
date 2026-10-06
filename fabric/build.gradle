@@ -16,6 +16,10 @@ loom {
 			if (project.hasProperty("skiAudit")) {
 				vmArg "-Dski.audit=true"
 			}
+			// With -PskiOctant as well, it is the ground of the octant mod that is skied on, and nothing else: see below
+			if (project.hasProperty("skiOctant")) {
+				vmArg "-Dski.octant=true"
+			}
 		}
 	}
 }
@@ -34,6 +38,12 @@ dependencies {
 	modImplementation "net.fabricmc.fabric-api:fabric-api:${rootProject.fabric_version}"
 	// Not needed to run: it is where a player gets to the settings from, if they have it.
 	modCompileOnly "com.terraformersmc:modmenu:${rootProject.modmenu_version}"
+
+	// Not needed to run either, and only there with -PskiOctant, or -PskiOctant=<its jar>: the mod that cuts ground
+	// into eight parts to a block, as it is built next door, for the probe to try skis on.
+	if (project.hasProperty("skiOctant")) {
+		modLocalRuntime files(project.property("skiOctant") ?: "${rootDir}/<path-to-octant-jar>")
+	}
 
 	testImplementation "net.fabricmc:fabric-loader-junit:${rootProject.loader_version}"
 }

@@ -300,7 +300,8 @@ final class SkiSnow {
 				BlockState in = level.getBlockState(AT.set(x, y, z));
 				if (!in.isAir()) {
 					VoxelShape shape = in.is(Blocks.POWDER_SNOW) ? Shapes.block() : in.getCollisionShape(level, AT);
-					if (!shape.isEmpty() && y - AT.getY() < shape.max(Direction.Axis.Y)) {
+					// As high as it is where the grain is, which not every block is all over.
+					if (!shape.isEmpty() && y - AT.getY() < shape.max(Direction.Axis.Y, z - AT.getZ(), x - AT.getX())) {
 						remove();
 					}
 				}

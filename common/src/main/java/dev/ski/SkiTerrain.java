@@ -21,6 +21,11 @@ import net.minecraft.world.phys.shapes.VoxelShape;
  * What the ground is like under a skier. Blocks make a staircase of any slope, so skiing is done on a plane
  * fitted through the ground around the skier instead: that gives a slope to slide down and a height that
  * changes smoothly. A step of a whole block is still a bump after that, only a rounded one.
+ *
+ * <p>Not all ground is of whole blocks. The octant mod cuts its own into eight parts to a block, so that a
+ * block of it may be of a different height in each of its four quarters; and the ground is looked at here in
+ * the middle of each quarter, which sees all that there is to see of such. That mod is not needed, and
+ * nothing of it is known here but what its blocks are called.
  */
 public final class SkiTerrain {
 	/** Blocks that skis slide on, by what they are like to ski. Blocks with snow lying on them count as snow. */
@@ -37,6 +42,9 @@ public final class SkiTerrain {
 	private static final double STEP = 2.01;
 	/** How far above and below a skier's feet the ground under them is looked for. */
 	private static final double REACH_UP = 0.75, REACH_DOWN = 2.5;
+	/** Whose the blocks of the octant mod are, what they are called that have snow lying on them, and how thick it is drawn there. */
+	private static final String OCTANT = "octant", LYING = "snow";
+	private static final double SHEET = 0.125;
 
 	private SkiTerrain() {
 	}
@@ -110,6 +118,21 @@ public final class SkiTerrain {
 			}
 		}
 		return state.is(ICE) ? Surface.ICE : state.is(GRASS) ? Surface.GRASS : Surface.NONE;
+	}
+
+	/** How high a shape reaches in the middle of one of the four quarters of its block, or negative infinity if nothing of it is there. */
+	public static double quarter(VoxelShape shape, int quarter) {
+		return shape.max(Direction.Axis.Y, (quarter >> 1) * 0.5 + 0.25, (quarter & 1) * 0.5 + 0.25);
+	}
+
+	/**
+	 * How far over what holds a skier up the snow is seen to reach on a block, if it is one of the octant mod's
+	 * with snow lying on it. That mod draws a sheet of snow on each quarter of such a block that ends short of
+	 * its top, and where a quarter has nothing in it, on the block under it; and none of that is in anyone's way.
+	 */
+	public static double lying(BlockState state) {
+		return state.getBlock().builtInRegistryHolder().key().location().getNamespace().equals(OCTANT)
+				&& state.getBlock().getStateDefinition().getProperty(LYING) instanceof BooleanProperty lying && state.getValue(lying) ? SHEET : 0;
 	}
 
 	/**

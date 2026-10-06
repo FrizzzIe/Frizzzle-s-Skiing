@@ -4,6 +4,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.DoubleBinaryOperator;
 import java.util.function.DoublePredicate;
 import java.util.function.IntBinaryOperator;
 import java.util.function.IntFunction;
@@ -18,8 +19,10 @@ import com.mojang.datafixers.util.Pair;
 import net.minecraft.core.BlockPos;
 import io.netty.buffer.Unpooled;
 import net.minecraft.core.Holder;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.resources.ResourceKey;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ClientInformation;
 import net.minecraft.server.level.ServerLevel;
@@ -36,6 +39,8 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.LeavesBlock;
 import net.minecraft.world.level.block.SnowLayerBlock;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BooleanProperty;
+import net.minecraft.world.level.block.state.properties.IntegerProperty;
 import net.minecraft.world.phys.Vec3;
 
 /**
@@ -99,6 +104,15 @@ public final class SkiProbe {
 		if (System.getProperty("ski.route") != null) {
 			try {
 				routes(server.overworld());
+			} catch (RuntimeException e) {
+				Ski.LOGGER.error("[probe] failed", e);
+			}
+			server.halt(false);
+			return;
+		}
+		if (Boolean.getBoolean("ski.octant")) {
+			try {
+				octants(server.overworld());
 			} catch (RuntimeException e) {
 				Ski.LOGGER.error("[probe] failed", e);
 			}
@@ -298,6 +312,11 @@ public final class SkiProbe {
 
 	private static void run(ServerLevel level, int halfWidth, String name, IntUnaryOperator halves, int ticks, int every, IntFunction<Input> inputs) {
 		build(level, halfWidth, z -> halves.applyAsInt(z) * 0.5);
+		ski(level, name, ticks, every, inputs);
+	}
+
+	/** Sends a skier down the piste that there is, and says how that goes. */
+	private static void ski(ServerLevel level, String name, int ticks, int every, IntFunction<Input> inputs) {
 		ServerPlayer player = new ServerPlayer(level.getServer(), level, new GameProfile(SKIER, "skier"), ClientInformation.createDefault());
 		player.getInventory().armor.set(0, new ItemStack(SkiItems.SKIS));
 		player.setItemInHand(InteractionHand.MAIN_HAND, mainHand.copy());
@@ -401,6 +420,108 @@ public final class SkiProbe {
 		Ski.LOGGER.info("[probe] {}: top speed {}, {} ticks in the air in {} flights, end x {} z {}, greatest jolt on the snow {}", name,
 				String.format("%.3f", topSpeed), flying, flights, String.format("%.2f", player.getX() - X), String.format("%.2f", player.getZ() - Z),
 				String.format("%.3f", jolt));
+	}
+
+	/**
+	 * With {@code -Dski.octant=true} as well, and the octant mod there, which cuts ground into eight parts to a
+	 * block: the same hills of whole blocks and of its blocks, one after the other, to see what skis make of the
+	 * finer ground. Nothing of that mod is known here but what its blocks are called.
+	 */
+	private static void octants(ServerLevel level) {
+		Block snow = BuiltInRegistries.BLOCK.getOptional(ResourceLocation.fromNamespaceAndPath("octant", "snow_block")).orElse(null);
+		if (snow == null || !(snow.getStateDefinition().getProperty("mask") instanceof IntegerProperty mask)) {
+			Ski.LOGGER.info("[probe] octants: the mod is not there");
+			return;
+		}
+		// What its blocks are to ski on, by what they are called.
+		StringBuilder kinds = new StringBuilder();
+		for (String name : new String[] {"snow_block", "packed_ice", "grass_block", "dirt", "stone", "sand", "snow"}) {
+			Block block = BuiltInRegistries.BLOCK.getOptional(ResourceLocation.fromNamespaceAndPath("octant", name)).orElse(null);
+			if (block == null) {
+				kinds.append(' ').append(name).append(" is not there;");
+				continue;
+			}
+			BlockState state = block.defaultBlockState();
+			kinds.append(' ').append(name).append(' ').append(SkiTerrain.surface(state));
+			if (block.getStateDefinition().getProperty("snow") instanceof BooleanProperty lying) {
+				state = state.setValue(lying, true);
+				kinds.append(", and with snow on it ").append(SkiTerrain.surface(state)).append(" drawn ").append(SkiTerrain.lying(state)).append(" higher");
+			}
+			kinds.append(';');
+		}
+		Ski.LOGGER.info("[probe] octants:{}", kinds);
+
+		IntFunction<Input> pushed = tick -> tick < 25 ? Input.PUSH : Input.NONE;
+		String[] made = {"whole blocks", "octants"};
+		for (int cut = 0; cut < 2; cut++) {
+			boolean fine = cut == 1;
+			String of = ", of " + made[cut];
+			build(level, 5, snow, mask, fine, (x, z) -> z < 8 ? 0 : z < 58 ? -(z - 8) : -50);
+			ski(level, "1 in 1, then flat" + of, 110, 5, pushed);
+			build(level, 5, snow, mask, fine, (x, z) -> z < 8 ? 0 : z < 88 ? -(z - 8) / 2 : -40);
+			ski(level, "1 in 2, then flat" + of, 160, 5, pushed);
+			build(level, 5, snow, mask, fine, (x, z) -> z < 8 ? 0 : -(z - 8) / 3);
+			ski(level, "1 in 3" + of, 200, 5, pushed);
+			build(level, 5, snow, mask, fine, (x, z) -> z < 8 ? 0 : -(z - 8) / 5);
+			ski(level, "1 in 5" + of, 240, 5, pushed);
+			build(level, 5, snow, mask, fine, (x, z) -> z < 8 ? 0 : -(z - 8) / 8);
+			ski(level, "1 in 8" + of, 300, 10, pushed);
+			build(level, 5, snow, mask, fine, (x, z) -> z < 8 ? 0 : -(z - 8) * 0.7);
+			ski(level, "7 in 10" + of, 110, 5, pushed);
+			// Down a hill that falls away across the way that blocks lie, as most do.
+			build(level, 40, snow, mask, fine, (x, z) -> x + z < 8 ? 0 : -(x + z - 8) / Math.sqrt(2) / 2);
+			ski(level, "1 in 2 across the corners of the blocks" + of, 85, 5, tick -> new Input(tick < 25 ? 1 : 0, 0, false, false, -45));
+			build(level, 40, snow, mask, fine, (x, z) -> x + z < 8 ? 0 : -(x + z - 8) / Math.sqrt(2) / 4);
+			ski(level, "1 in 4 across the corners of the blocks" + of, 110, 5, tick -> new Input(tick < 25 ? 1 : 0, 0, false, false, -45));
+			build(level, 40, snow, mask, fine, (x, z) -> z < 8 ? 0 : -(z - 8) / 2);
+			ski(level, "turning across 1 in 2: left at tick 50, right at 80, left at 110" + of, 140, 2,
+					tick -> new Input(tick < 25 ? 1 : 0, 0, false, false, tick < 50 ? 0 : tick < 80 ? -70 : tick < 110 ? 70 : -70));
+			build(level, 5, snow, mask, fine, (x, z) -> z < 8 ? 0 : -(z - 8) / 2);
+			ski(level, "braking on 1 in 2 from tick 60" + of, 160, 5, tick -> tick < 25 ? Input.PUSH : tick < 60 ? Input.NONE : Input.BRAKE);
+			build(level, 5, snow, mask, fine, (x, z) -> z < 8 ? 0 : (z - 8) / 4);
+			ski(level, "climbing 1 in 4" + of, 200, 10, tick -> Input.PUSH);
+			build(level, 5, snow, mask, fine, (x, z) -> z < 8 ? 0 : z < 48 ? -(z - 8) / 2 : z < 60 ? -20 : -20 + (z - 60) / 2);
+			ski(level, "down 1 in 2 and up again" + of, 260, 5, pushed);
+		}
+	}
+
+	/**
+	 * Builds a piste of snow as the octant mod would make it of ground that is so high at each place, which is
+	 * given by how far it is to the side of the line and along it; or as the game would, of whole blocks.
+	 *
+	 * <p>That mod looks at the ground in the middle of each quarter of a block, and makes it there as high as
+	 * the half of a block that is nearest. Where it rises by less than a block in two, though, it keeps to whole
+	 * blocks but for a strip a block wide along where one ends and the next begins.
+	 */
+	private static void build(ServerLevel level, int halfWidth, Block snow, IntegerProperty mask, boolean fine, DoubleBinaryOperator height) {
+		BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+		double[] high = new double[4];
+		for (int z = -3; z < LENGTH; z++) {
+			for (int x = -WIDEST; x <= WIDEST; x++) {
+				double mean = 0, lowest = Double.POSITIVE_INFINITY;
+				for (int quarter = 0; quarter < 4; quarter++) {
+					high[quarter] = height.applyAsDouble(x + 0.25 + (quarter & 1) * 0.5, Math.max(0, z + 0.25 + (quarter >> 1) * 0.5));
+					mean += high[quarter] / 4;
+				}
+				double reach = Math.hypot(high[1] + high[3] - high[0] - high[2], high[2] + high[3] - high[0] - high[1]) / 2;
+				for (int quarter = 0; quarter < 4; quarter++) {
+					double whole = Math.rint(high[quarter]), off = high[quarter] - whole;
+					high[quarter] = !fine ? Math.ceil(mean - 1.0E-9) : off > 0.25 ? whole + 1 : off <= -0.25 ? whole
+							: reach < 0.25 && Math.abs(off) >= reach ? (off > 0 ? whole + 1 : whole) : whole + 0.5;
+					lowest = Math.min(lowest, high[quarter]);
+				}
+				for (int y = Y - DEPTH - 2; y <= Y + 12; y++) {
+					int relative = y - Y, parts = 0;
+					for (int quarter = 0; quarter < 4 && Math.abs(x) <= halfWidth && relative >= Math.floor(lowest) - 3; quarter++) {
+						// As that mod has them: by whether they are to the east, upper and to the south.
+						int lower = quarter & 1 | (quarter >> 1) << 2;
+						parts |= (high[quarter] >= relative + 0.5 ? 1 << lower : 0) | (high[quarter] >= relative + 1 ? 1 << (lower | 2) : 0);
+					}
+					level.setBlock(pos.set(X + x, y, Z + z), parts == 0 ? Blocks.AIR.defaultBlockState() : parts == 0xFF ? Blocks.SNOW_BLOCK.defaultBlockState()
+							: snow.defaultBlockState().setValue(mask, parts), Block.UPDATE_CLIENTS);
+				}
+			}
+		}
 	}
 
 	/** Where country is built to find ways down: it starts here, a hundred blocks wide, and runs towards positive z. */

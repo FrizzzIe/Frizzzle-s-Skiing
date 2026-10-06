@@ -1,5 +1,9 @@
 {
   "values": [
-    "#minecraft:snow"
+    "#minecraft:snow",
+    {
+      "id": "octant:snow_block",
+      "required": false
+    }
   ]
 }

@@ -757,12 +757,33 @@ public final class SkiRoute {
 				continue;
 			}
 			SkiTerrain.Surface lying = SkiTerrain.surface(above);
-			height[cell] = (float) (blockY + shape.max(Direction.Axis.Y));
+			height[cell] = (float) (blockY + level(shape));
 			surface[cell] = (byte) (lying != SkiTerrain.Surface.NONE ? lying : SkiTerrain.surface(state)).ordinal();
 			// A trunk is in the way, and so are branches with no room to stand under them.
 			kind[cell] = trunk || roof < blockY + 3 ? TREE : OPEN;
 			return;
 		}
+	}
+
+	/**
+	 * How high a block is to ski over that has this shape. One that is not all of a height, as the ground is
+	 * that the octant mod makes, is as high as its four quarters come to between them, where skis are held up;
+	 * and one that has nothing in the middle of any quarter is as high as it reaches at all.
+	 */
+	private static double level(VoxelShape shape) {
+		if (shape == Shapes.block()) {
+			return 1;
+		}
+		double all = 0;
+		boolean any = false;
+		for (int quarter = 0; quarter < 4; quarter++) {
+			double high = SkiTerrain.quarter(shape, quarter);
+			if (high > 0) {
+				all += high;
+				any = true;
+			}
+		}
+		return any ? all / 4 : shape.max(Direction.Axis.Y);
 	}
 
 	/** The country that a way is looked for in: cut into cells of a block, or of several, each of which is looked at in the middle. */

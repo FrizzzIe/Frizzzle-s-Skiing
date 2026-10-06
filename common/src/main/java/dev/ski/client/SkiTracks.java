@@ -1,5 +1,6 @@
 package dev.ski.client;
 
+import java.util.Arrays;
 import java.util.Map;
 import java.util.WeakHashMap;
 
@@ -18,7 +19,6 @@ import net.minecraft.client.renderer.texture.MissingTextureAtlasSprite;
 import net.minecraft.client.renderer.texture.TextureAtlas;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.Direction;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.player.Player;
@@ -33,10 +33,11 @@ import net.minecraft.world.phys.shapes.VoxelShape;
  *
  * <p>A track is laid a stretch at a time behind the skier, each stretch joined to the last, and lies flat on
  * the snow that is seen there. Where that is not all of a height, the stretch is cut along the sides of the
- * blocks under it, and each piece of it lies on its own. A piece does nothing from then on but grow old: it is
- * a picture drawn once to the tick it was laid in. It is gone when its time is up, when the snow under it is
- * no longer what it was, or when it is too far off to be seen; and like the snow that is thrown, it is this
- * client's own, and there is less of it the less the player wants of particles.
+ * blocks under it, and each piece of it lies on its own; and where a block is not all of a height, as one of
+ * the octant mod's may be in each of its four quarters, along the sides of those. A piece does nothing from
+ * then on but grow old: it is a picture drawn once to the tick it was laid in. It is gone when its time is up,
+ * when the snow under it is no longer what it was, or when it is too far off to be seen; and like the snow
+ * that is thrown, it is this client's own, and there is less of it the less the player wants of particles.
  */
 final class SkiTracks {
 	private static final ResourceLocation RUN = Ski.id("snow_track"), SCRAPED = Ski.id("snow_scrape");
@@ -79,10 +80,10 @@ final class SkiTracks {
 	 * corner, each where it is in the world and then where it is in the picture.
 	 */
 	private static final double[] WHOLE = new double[4 * 4], PIECE = new double[4 * 12], OTHER = new double[4 * 12];
-	/** For each block under a stretch, how high the snow reaches there, and what it is and at what height. */
-	private static final double[] HIGH = new double[UNDER];
-	private static final int[] LEVELS = new int[UNDER];
-	private static final BlockState[] SNOW = new BlockState[UNDER];
+	/** For each quarter of each block under a stretch, how high the snow reaches there, and what it is and at what height. */
+	private static final double[] HIGH = new double[UNDER * 4];
+	private static final int[] LEVELS = new int[UNDER * 4];
+	private static final BlockState[] SNOW = new BlockState[UNDER * 4];
 
 	private SkiTracks() {
 	}
@@ -190,7 +191,10 @@ final class SkiTracks {
 		WHOLE[which * 4 + 3] = v;
 	}
 
-	/** Puts the stretch that was made on the snow that there is under it near a height: in one piece if that is all of one height, or in one to a block. */
+	/**
+	 * Puts the stretch that was made on the snow that there is under it near a height: in one piece if that is
+	 * all of one height, or in one to a block, or to as much of a block as is of one height.
+	 */
 	private static void lay(ClientLevel level, TextureAtlasSprite sprite, double y, float thick, int life) {
 		double leastX = WHOLE[0], mostX = leastX, leastZ = WHOLE[1], mostZ = leastZ;
 		for (int i = 4; i < 16; i += 4) {
@@ -206,41 +210,74 @@ final class SkiTracks {
 		int first = -1;
 		boolean even = true;
 		for (int i = 0; i < under; i++) {
-			int blockX = fromX + i % acrossX, blockZ = fromZ + i / acrossX;
-			HIGH[i] = Double.NaN;
-			if (cut(blockX, blockZ) == 0) {
+			int blockX = fromX + i % acrossX, blockZ = fromZ + i / acrossX, quarters = i * 4;
+			Arrays.fill(HIGH, quarters, quarters + 4, Double.NaN);
+			if (cut(blockX, blockZ, blockX + 1, blockZ + 1) == 0) {
 				continue;
 			}
-			HIGH[i] = top(level, blockX, blockZ, y, i);
-			if (Double.isNaN(HIGH[i])) {
-				even = false;
-			} else if (first < 0) {
-				first = i;
-			} else {
-				even &= HIGH[i] == HIGH[first];
+			top(level, blockX, blockZ, y, quarters);
+			for (int quarter = quarters; quarter < quarters + 4; quarter++) {
+				if (Double.isNaN(HIGH[quarter])) {
+					even = false;
+				} else if (first < 0) {
+					first = quarter;
+				} else {
+					even &= HIGH[quarter] == HIGH[first];
+				}
 			}
 		}
 		if (first < 0) {
 			return;
 		}
 		if (even) {
-			piece(level, sprite, WHOLE, 4, fromX, fromZ, fromX + first % acrossX, fromZ + first / acrossX, first, thick, life);
+			piece(level, sprite, WHOLE, 4, fromX, fromZ, fromX + (first >> 2) % acrossX, fromZ + (first >> 2) / acrossX, first, thick, life);
 			return;
 		}
-		for (int i = first; i < under; i++) {
-			if (!Double.isNaN(HIGH[i])) {
-				int blockX = fromX + i % acrossX, blockZ = fromZ + i / acrossX;
-				piece(level, sprite, PIECE, cut(blockX, blockZ), blockX, blockZ, blockX, blockZ, i, thick, life);
+		for (int i = first >> 2; i < under; i++) {
+			int blockX = fromX + i % acrossX, blockZ = fromZ + i / acrossX, west = i * 4, east = west + 1, south = west + 2;
+			// In as few pieces as the block has heights that lie side by side: all of it, its two halves either way, or its four quarters.
+			boolean rows = same(west, east) && same(south, south + 1), columns = same(west, south) && same(east, south + 1);
+			if (rows && columns) {
+				part(level, sprite, blockX, blockZ, 0, 0, 1, 1, west, thick, life);
+			} else if (rows) {
+				part(level, sprite, blockX, blockZ, 0, 0, 1, 0.5, west, thick, life);
+				part(level, sprite, blockX, blockZ, 0, 0.5, 1, 1, south, thick, life);
+			} else if (columns) {
+				part(level, sprite, blockX, blockZ, 0, 0, 0.5, 1, west, thick, life);
+				part(level, sprite, blockX, blockZ, 0.5, 0, 1, 1, east, thick, life);
+			} else {
+				for (int quarter = 0; quarter < 4; quarter++) {
+					double x = (quarter & 1) * 0.5, z = (quarter >> 1) * 0.5;
+					part(level, sprite, blockX, blockZ, x, z, x + 0.5, z + 0.5, west + quarter, thick, life);
+				}
 			}
 		}
 	}
 
+	/** Whether the snow is as high in one quarter that was looked at as in another, or there is none in either. */
+	private static boolean same(int one, int other) {
+		return Double.compare(HIGH[one], HIGH[other]) == 0;
+	}
+
+	/** Leaves what there is of the stretch over a part of a block, if there is snow there, which was looked at as {@code which}. */
+	private static void part(ClientLevel level, TextureAtlasSprite sprite, int blockX, int blockZ, double fromX, double fromZ, double toX, double toZ, int which, float thick, int life) {
+		if (Double.isNaN(HIGH[which])) {
+			return;
+		}
+		int count = cut(blockX + fromX, blockZ + fromZ, blockX + toX, blockZ + toZ);
+		if (count > 0) {
+			piece(level, sprite, PIECE, count, blockX, blockZ, blockX, blockZ, which, thick, life);
+		}
+	}
+
 	/**
-	 * How high what is seen of a block reaches, the topmost that there is in a column near a height, if it is snow
-	 * that a track is left in; and if it is not, or there is nothing there, NaN.
+	 * Looks at what is seen in a column of blocks near a height, in each of its four quarters, since not every
+	 * block is as high in one as in the next. Of each it is put down from {@code which} on how high the topmost
+	 * thing reaches there, if that is snow that a track is left in; and if it is not, or there is nothing there, nothing.
 	 */
-	private static double top(ClientLevel level, int x, int z, double y, int which) {
-		for (int at = Mth.floor(y + UP), least = Mth.floor(y - DOWN); at >= least; at--) {
+	private static void top(ClientLevel level, int x, int z, double y, int which) {
+		int left = 0xF;
+		for (int at = Mth.floor(y + UP), least = Mth.floor(y - DOWN); at >= least && left != 0; at--) {
 			BlockState state = level.getBlockState(AT.set(x, at, z));
 			if (state.isAir()) {
 				continue;
@@ -251,26 +288,42 @@ final class SkiTracks {
 				continue;
 			}
 			SkiTerrain.Surface surface = SkiTerrain.surface(state);
-			if (surface != SkiTerrain.Surface.SNOW && surface != SkiTerrain.Surface.POWDER) {
-				break;
+			boolean snow = surface == SkiTerrain.Surface.SNOW || surface == SkiTerrain.Surface.POWDER;
+			// And more yet where snow is only drawn on it.
+			double lying = SkiTerrain.lying(state);
+			for (int quarter = 0; quarter < 4; quarter++) {
+				if ((left & 1 << quarter) == 0) {
+					continue;
+				}
+				double high = SkiTerrain.quarter(shape, quarter);
+				if (high == Double.NEGATIVE_INFINITY) {
+					if (lying == 0) {
+						continue;
+					}
+					// Nothing of the block is there but its snow, which lies on the block under it.
+					high = 0;
+				}
+				left &= ~(1 << quarter);
+				if (snow) {
+					// What reaches the top of its block has its snow in the block over it, if it has any.
+					HIGH[which + quarter] = at + high + (high < 1 ? lying : 0);
+					LEVELS[which + quarter] = at;
+					SNOW[which + quarter] = state;
+				}
 			}
-			LEVELS[which] = at;
-			SNOW[which] = state;
-			return at + shape.max(Direction.Axis.Y);
 		}
-		return Double.NaN;
 	}
 
 	/**
-	 * Cuts from the stretch what is of it over a block, into {@link #PIECE}.
+	 * Cuts from the stretch what is of it over a block, or over a part of one, into {@link #PIECE}.
 	 *
 	 * @return how many corners that has, or none if there is next to nothing of it
 	 */
-	private static int cut(int blockX, int blockZ) {
-		int count = cut(WHOLE, 4, OTHER, 0, blockX, 1);
-		count = cut(OTHER, count, PIECE, 0, blockX + 1, -1);
-		count = cut(PIECE, count, OTHER, 1, blockZ, 1);
-		count = cut(OTHER, count, PIECE, 1, blockZ + 1, -1);
+	private static int cut(double fromX, double fromZ, double toX, double toZ) {
+		int count = cut(WHOLE, 4, OTHER, 0, fromX, 1);
+		count = cut(OTHER, count, PIECE, 0, toX, -1);
+		count = cut(PIECE, count, OTHER, 1, fromZ, 1);
+		count = cut(OTHER, count, PIECE, 1, toZ, -1);
 		double twice = 0;
 		for (int i = 0; i < count; i++) {
 			int a = i * 4, b = (i + 1) % count * 4;
@@ -300,7 +353,7 @@ final class SkiTracks {
 		return kept;
 	}
 
-	/** Leaves a piece of track that has these corners, on the snow of the block that was looked at as {@code which}. */
+	/** Leaves a piece of track that has these corners, on the snow that was looked at as {@code which}. */
 	private static void piece(ClientLevel level, TextureAtlasSprite sprite, double[] from, int count, int x, int z, int blockX, int blockZ, int which, float thick, int life) {
 		// From a place near by, as near as a float tells apart however far out in the world that is.
 		float[] corners = new float[count * 4];

@@ -1,5 +1,9 @@
 {
   "values": [
-    "#minecraft:ice"
+    "#minecraft:ice",
+    {
+      "id": "octant:packed_ice",
+      "required": false
+    }
   ]
 }
