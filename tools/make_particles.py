@@ -40,15 +40,16 @@ def grains(rng, size=8):
 	return picture
 
 
-def dust(rng, size=16):
+def dust(rng, size=32):
 	"""A puff of the finest of it, which hangs in the air: thick in the middle and thinning out to nothing, in lumps."""
 	y, x = np.mgrid[0:size, 0:size] + 0.5
 	thick = np.zeros((size, size))
-	for _ in range(5):
-		angle, far, wide = rng.random() * 2 * np.pi, rng.random() * size * 0.2, size * (0.26 + rng.random() * 0.1)
+	for _ in range(9):
+		# As far out as the picture goes, and no further: what of it is empty is so much of a particle that is not seen.
+		angle, far, wide = rng.random() * 2 * np.pi, (0.3 + 0.7 * rng.random()) * size * 0.17, size * (0.33 + rng.random() * 0.06)
 		cx, cy = size / 2 + np.cos(angle) * far, size / 2 + np.sin(angle) * far
 		thick = np.maximum(thick, 1 - ((x - cx) ** 2 + (y - cy) ** 2) / wide ** 2)
-	thick = np.clip(thick, 0, 1) ** 1.4 * (0.75 + 0.5 * rng.random((size, size)))
+	thick = np.clip(thick, 0, 1) ** 1.1 * (0.6 + 0.5 * rng.random((size, size)))
 	# In a few steps and not a smooth fading, as everything else in the game is drawn.
 	steps = np.array([0, 70, 120, 175, 225])
 	alpha = steps[np.clip(np.floor(thick * 5.2), 0, 4).astype(int)]

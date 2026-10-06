@@ -48,8 +48,11 @@ final class SkiSnow {
 	private static final double NEAR = 16, GRAINS_SEEN = 48, DUST_SEEN = 96;
 	/** How much of it there is where the player has asked for fewer particles, and for as few as can be. */
 	private static final double FEWER = 0.5, FEWEST = 0.2;
-	/** The most grains in a tick that are thrown to the side, pushed ahead, and run through; and the most puffs of dust in all. */
-	private static final double SIDE_MOST = 9, AHEAD_MOST = 7, RUN_MOST = 4, DUST_MOST = 3;
+	/**
+	 * The most grains in a tick that are thrown to the side, pushed ahead, and run through; and the most puffs
+	 * of dust in all, which are few and big, and stay: a skier who turns has some eight of them about.
+	 */
+	private static final double SIDE_MOST = 9, AHEAD_MOST = 7, RUN_MOST = 4, DUST_MOST = 0.7;
 	/** Snow is not thrown faster than this, however fast the skis slide: it is light, and the air stops it. */
 	private static final double THROWN_MOST = 0.4;
 	/** Skis that go sideways by less than this in a tick are not seen to: which way a turn throws the snow is then told by the turn. */
@@ -65,9 +68,11 @@ final class SkiSnow {
 	/** Half the width of a grain's picture, in blocks. */
 	private static final float GRAIN_SIZE = 0.06F;
 	/** How much of its speed the air leaves a puff of dust each tick, how fast it sinks, and how much wider it gets than it was. */
-	private static final float DUST_KEPT = 0.88F, DUST_SINKS = 0.0015F, DUST_GROWS = 1.2F;
+	private static final float DUST_KEPT = 0.88F, DUST_SINKS = 0.0004F, DUST_GROWS = 1.5F;
 	/** For how many ticks a puff of dust comes to be seen, and is not there all at once. */
-	private static final float DUST_COMES = 2;
+	private static final float DUST_COMES = 3;
+	/** How long a puff of dust hangs at the least, in ticks, and how much longer it may; and the same in deep snow. */
+	private static final int DUST_LIFE = 32, DUST_LONGER = 20, DUST_LIFE_DEEP = 44, DUST_LONGER_DEEP = 28;
 
 	/** Where a grain is, to look at what is there: one of these does for all of them, which are moved one after another. */
 	private static final BlockPos.MutableBlockPos AT = new BlockPos.MutableBlockPos();
@@ -196,28 +201,28 @@ final class SkiSnow {
 		}
 
 		// The dust of it, which goes the same ways and not as far: of what is thrown, of what is pushed, and of what is run through.
-		double thrown = Math.min(1.5, carve * 0.35 * loose), pushed = Math.min(1.5, plough * 0.3 * loose);
-		double run = powder ? Math.min(2, speed * 2.5) : Math.max(0, speed - 0.35) * 0.6;
+		double thrown = Math.min(0.5, carve * 0.25 * loose), pushed = Math.min(0.5, plough * 0.15 * loose);
+		double run = powder ? Math.min(0.5, speed * 0.6) : Math.max(0, speed - 0.3) * 0.2;
 		double less = dust * Math.min(1, DUST_MOST / (thrown + pushed + run + 1.0E-9));
 		for (int i = count(thrown * less); i > 0; i--) {
 			double along = random.nextDouble() * 1.2 - 0.4, off = out * (0.2 + random.nextDouble() * 0.2), far = out * push * (0.3 + random.nextDouble() * 0.3);
-			dust(x + headX * along + rightX * off, y + 0.1 + random.nextDouble() * 0.15, z + headZ * along + rightZ * off,
-					rightX * far + jitter(), 0.01 + push * random.nextDouble() * 0.15, rightZ * far + jitter(),
-					(float) (0.14 + push * 0.4 + random.nextDouble() * 0.08), 0.35F + random.nextFloat() * 0.2F, 12 + random.nextInt(10));
+			dust(x + headX * along + rightX * off, y + 0.2 + random.nextDouble() * 0.2, z + headZ * along + rightZ * off,
+					rightX * far + jitter(), 0.02 + push * random.nextDouble() * 0.15, rightZ * far + jitter(),
+					(float) (0.28 + push * 0.6 + random.nextDouble() * 0.12), 0.4F + random.nextFloat() * 0.15F, DUST_LIFE + random.nextInt(DUST_LONGER));
 		}
 		for (int i = count(pushed * less); i > 0; i--) {
 			double along = 0.2 + random.nextDouble() * 0.6, off = (random.nextDouble() - 0.5) * 0.6;
 			double far = Math.signum(off) * speed * random.nextDouble() * 0.2, on = speed * (0.25 + random.nextDouble() * 0.2);
-			dust(x + headX * along + rightX * off, y + 0.1 + random.nextDouble() * 0.15, z + headZ * along + rightZ * off,
-					rightX * far + headX * on + jitter(), 0.01 + speed * random.nextDouble() * 0.06, rightZ * far + headZ * on + jitter(),
-					(float) (0.14 + speed * 0.15 + random.nextDouble() * 0.08), 0.35F + random.nextFloat() * 0.2F, 12 + random.nextInt(10));
+			dust(x + headX * along + rightX * off, y + 0.2 + random.nextDouble() * 0.2, z + headZ * along + rightZ * off,
+					rightX * far + headX * on + jitter(), 0.02 + speed * random.nextDouble() * 0.06, rightZ * far + headZ * on + jitter(),
+					(float) (0.28 + speed * 0.25 + random.nextDouble() * 0.12), 0.4F + random.nextFloat() * 0.15F, DUST_LIFE + random.nextInt(DUST_LONGER));
 		}
 		for (int i = count(run * less); i > 0; i--) {
 			double along = -0.2 - random.nextDouble() * 0.5, off = (random.nextDouble() - 0.5) * (powder ? 0.7 : 0.4), on = speed * random.nextDouble() * (powder ? 0.3 : 0.15);
-			dust(x + headX * along + rightX * off, y + 0.08 + random.nextDouble() * (powder ? 0.3 : 0.1), z + headZ * along + rightZ * off,
-					headX * on + jitter(), 0.005 + random.nextDouble() * (powder ? 0.04 : 0.015), headZ * on + jitter(),
-					(float) ((powder ? 0.22 : 0.1) + speed * 0.08 + random.nextDouble() * 0.08), powder ? 0.4F + random.nextFloat() * 0.15F : 0.22F + random.nextFloat() * 0.1F,
-					powder ? 18 + random.nextInt(12) : 10 + random.nextInt(8));
+			dust(x + headX * along + rightX * off, y + 0.15 + random.nextDouble() * (powder ? 0.35 : 0.15), z + headZ * along + rightZ * off,
+					headX * on + jitter(), 0.01 + random.nextDouble() * (powder ? 0.04 : 0.02), headZ * on + jitter(),
+					(float) ((powder ? 0.4 : 0.22) + speed * 0.12 + random.nextDouble() * 0.1), powder ? 0.4F + random.nextFloat() * 0.15F : 0.3F + random.nextFloat() * 0.1F,
+					powder ? DUST_LIFE_DEEP + random.nextInt(DUST_LONGER_DEEP) : DUST_LIFE + random.nextInt(DUST_LONGER));
 		}
 	}
 
@@ -238,11 +243,11 @@ final class SkiSnow {
 			grain(x + Math.cos(angle) * 0.4, y + 0.08, z + Math.sin(angle) * 0.4,
 					Math.cos(angle) * out + onX, 0.05 + random.nextDouble() * (0.08 + 0.12 * hard), Math.sin(angle) * out + onZ, 1);
 		}
-		for (int i = count((2 + hard * 5) * loose * dust); i > 0; i--) {
-			double angle = random.nextDouble() * Math.PI * 2, out = 0.04 + random.nextDouble() * 0.08 * (0.5 + hard);
-			dust(x + Math.cos(angle) * 0.3, y + 0.1 + random.nextDouble() * 0.15, z + Math.sin(angle) * 0.3,
-					Math.cos(angle) * out + onX * 0.6, 0.01 + random.nextDouble() * 0.03, Math.sin(angle) * out + onZ * 0.6,
-					0.2F + hard * 0.15F + random.nextFloat() * 0.08F, 0.4F + random.nextFloat() * 0.15F, 14 + random.nextInt(10));
+		for (int i = count((2 + hard * 4) * loose * dust); i > 0; i--) {
+			double angle = random.nextDouble() * Math.PI * 2, out = 0.05 + random.nextDouble() * 0.1 * (0.5 + hard);
+			dust(x + Math.cos(angle) * 0.4, y + 0.2 + random.nextDouble() * 0.2, z + Math.sin(angle) * 0.4,
+					Math.cos(angle) * out + onX * 0.6, 0.02 + random.nextDouble() * 0.03, Math.sin(angle) * out + onZ * 0.6,
+					0.35F + hard * 0.3F + random.nextFloat() * 0.1F, 0.4F + random.nextFloat() * 0.15F, DUST_LIFE + random.nextInt(DUST_LONGER));
 		}
 	}
 
@@ -353,7 +358,9 @@ final class SkiSnow {
 
 		@Override
 		public void render(VertexConsumer buffer, Camera camera, float partialTick) {
-			alpha = thick * Math.min(1, (age + partialTick) / DUST_COMES) * (1 - through(partialTick));
+			// It is there for most of its time, and goes at the last.
+			float through = through(partialTick);
+			alpha = thick * Math.min(1, (age + partialTick) / DUST_COMES) * (1 - through * through);
 			super.render(buffer, camera, partialTick);
 		}
 
