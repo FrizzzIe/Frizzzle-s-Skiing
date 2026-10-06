@@ -178,7 +178,16 @@ public final class SkiProbe {
 			IntUnaryOperator runOut = z -> z < 8 ? 0 : z < 48 ? -((z - 8) / 2) * 2 : -40;
 			run(level, 40, "sweeping through 90 on the flat, 3 a tick from tick 90", runOut, 132, 2,
 					tick -> new Input(tick < 25 ? 1 : 0, 0, false, false, -Mth.clamp((tick - 90) * 3, 0, 90)));
+			run(level, 40, "sweeping through 90 on the flat, 6 a tick from tick 90", runOut, 132, 2,
+					tick -> new Input(tick < 25 ? 1 : 0, 0, false, false, -Mth.clamp((tick - 90) * 6, 0, 90)));
+			run(level, 40, "sweeping right round on the flat, 3 a tick from tick 90", runOut, 215, 3,
+					tick -> new Input(tick < 25 ? 1 : 0, 0, false, false, -Mth.clamp((tick - 90) * 3, 0, 360)));
+			run(level, 40, "turning 30 on the flat at once at tick 90", runOut, 124, 2, tick -> new Input(tick < 25 ? 1 : 0, 0, false, false, tick < 90 ? 0 : -30));
+			run(level, 40, "turning 60 on the flat at once at tick 90", runOut, 124, 2, tick -> new Input(tick < 25 ? 1 : 0, 0, false, false, tick < 90 ? 0 : -60));
 			run(level, 40, "turning 90 on the flat at once at tick 90", runOut, 124, 2, tick -> new Input(tick < 25 ? 1 : 0, 0, false, false, tick < 90 ? 0 : -90));
+			run(level, 40, "turning 90 on the flat at once at tick 90, and braking", runOut, 124, 2, tick -> new Input(tick < 25 ? 1 : tick < 90 ? 0 : -1, 0, false, false, tick < 90 ? 0 : -90));
+			run(level, 40, "turning 45 on the flat at once at tick 90, and back at 96", runOut, 124, 2,
+					tick -> new Input(tick < 25 ? 1 : 0, 0, false, false, tick >= 90 && tick < 96 ? -45 : 0));
 			run(level, 40, "turning right about on the flat at once at tick 90", runOut, 140, 2, tick -> new Input(tick < 25 ? 1 : 0, 0, false, false, tick < 90 ? 0 : 180));
 			IntUnaryOperator shortRunOut = z -> z < 8 ? 0 : z < 18 ? -((z - 8) / 2) * 2 : -10;
 			run(level, 40, "slowly, sweeping through 90 on the flat, 6 a tick from tick 70", shortRunOut, 100, 2,
@@ -191,6 +200,10 @@ public final class SkiProbe {
 			run(level, 40, "kicker on to the flat, landed with the skis turned 30", table, 170, 2, tick -> new Input(tick < 25 ? 1 : 0, 0, false, false, tick < 114 ? 0 : -30));
 			run(level, 40, "kicker on to the flat, landed with the skis turned 60", table, 170, 2, tick -> new Input(tick < 25 ? 1 : 0, 0, false, false, tick < 114 ? 0 : -60));
 			run(level, 40, "kicker on to the flat, landed with the skis turned 90", table, 170, 2, tick -> new Input(tick < 25 ? 1 : 0, 0, false, false, tick < 114 ? 0 : -90));
+			run(level, 40, "kicker on to the flat, turned half round in the air", table, 170, 2,
+					tick -> new Input(tick < 25 ? 1 : 0, 0, false, false, -Mth.clamp((tick - 112) * 18, 0, 180)));
+			run(level, 40, "kicker on to the flat, turned right round in the air", table, 170, 2,
+					tick -> new Input(tick < 25 ? 1 : 0, 0, false, false, -Mth.clamp((tick - 112) * 18, 0, 360)));
 			// Turning over in the air, off the kicker that gives the longest flight.
 			weight = aloft -> aloft > 0 && aloft <= 22 ? 1 : 0;
 			run(level, "front flip: weight forward for the first 22 ticks of the flight", steepKicker, 185, 200, tick -> tick < 25 ? Input.PUSH : Input.NONE);
@@ -362,11 +375,12 @@ public final class SkiProbe {
 			}
 			wasFlying = state.airborne;
 			if (tick % every == 0 || impact > 0) {
-				Ski.LOGGER.info("[probe] {} {} {} {} {} {} {} {} {} {} {}{}{}{}{}", String.format("%4d", tick), String.format("%6.2f", player.getX() - X), String.format("%6.2f", player.getZ() - Z),
+				Ski.LOGGER.info("[probe] {} {} {} {} {} {} {} {} {} {} {}{}{}{}{}{}", String.format("%4d", tick), String.format("%6.2f", player.getX() - X), String.format("%6.2f", player.getZ() - Z),
 						String.format("%7.2f", player.getY() - Y), String.format("%7.2f", state.height - Y), String.format("%7.2f", state.ground - Y),
 						String.format("%7.3f", state.speed), String.format("%7.3f", state.climb), String.format("%6.2f", slope), String.format("%7.1f", state.heading),
 						state.airborne ? "air" : state.contact ? "snow" : "light", state.skiing ? "" : " (walking)", state.braking ? " braking" : "",
-						impact > 0 ? String.format(" impact %.2f", impact) : "", state.store >= 0.005 ? String.format(" kept %.2f", state.store) : "");
+						impact > 0 ? String.format(" impact %.2f", impact) : "", state.store >= 0.005 ? String.format(" kept %.2f", state.store) : "",
+						state.skid >= 0.005 ? String.format(state.drifting ? " slides %.2f" : " slips %.2f", state.skid) : "");
 			}
 			if (player.getY() < Y - DEPTH - 20) {
 				Ski.LOGGER.info("[probe] fell off the piste");

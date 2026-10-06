@@ -57,6 +57,8 @@ public final class SkiState {
 	public double speed;
 	/** Speed at which the skis slip sideways. */
 	public double skid;
+	/** Whether their edges have let go, and they slide. Known only to the client that moves the skier. */
+	public boolean drifting;
 	/** The way the skis point, in degrees like a yaw but not wrapped, and how much that changed this tick. */
 	public float heading;
 	public float turn;

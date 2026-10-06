@@ -61,7 +61,8 @@ public final class SkiPhysics {
 	 * energy: half the square of a speed, as that speed is along the slope and not as it shows on the map.
 	 *
 	 * <p>What the snow and the hills take of the skier's speed after that is paid for out of it for as long as
-	 * it lasts, and they go on as fast as they were: friction and drag, and a hill to go up. So a long way down
+	 * it lasts, and they go on as fast as they were: friction and drag, what a clean turn costs, and a hill to
+	 * go up. So a long way down
 	 * is good for a long way on from the foot of it, as it would be for one who had come down as fast as all
 	 * that. It is never speed that was not there before, and nothing is put by that a hill did not give, so
 	 * nobody gets higher than they were for it either.
@@ -75,16 +76,26 @@ public final class SkiPhysics {
 	 */
 	static final double SAVED = 0.6, STORE_MOST = 4, OVER = 2;
 
-	/** Sideways slip that the edges stop dead, and the share of the rest that they take off each tick. */
-	private static final double HOLD = 0.04, EDGE = 0.4;
-	/** How much of the energy of the slip that the edges took is given back as speed, in a clean turn. */
-	private static final double CARVE = 0.9;
 	/**
-	 * Skis that do not point the way they go are slid on sideways, and that scrubs off this much speed a tick
-	 * when all of it is sideways, and no more: the edges turn the skier their way, and do not stop them. That
-	 * is for braking to do, and with the skis across it is done at once.
+	 * Skis go the way they point for as long as their edges hold, and edges hold only so hard: {@link #GRIP} is
+	 * the most that they take off the speed sideways in a tick, on snow that is level. So there is a tightest
+	 * turn to every speed, and the faster the wider. A skier who turns their skis faster than that goes on much
+	 * as they were going, with the skis slid on sideways: and that slows them as a clean turn does not, since
+	 * it is across the skis that the edges push, which is across the way the skier goes only while the two are
+	 * the same way. With the skis right across there is no turning in it at all, and all of it is stopping.
+	 *
+	 * <p>Slipping faster than {@link #LOOSE} times what the edges hold, they let go, and take off only
+	 * {@link #DRIFT} of it until the slip is no more than that. So skis that have been thrown out slide for a
+	 * good while, and are had back by pointing them the way the skier goes, or by going slower. Braking sets
+	 * them as hard as they go, which with the skis across is how to stop.
 	 */
-	private static final double SCRUB = 0.02;
+	private static final double GRIP = 0.1, LOOSE = 2.5, DRIFT = 0.55;
+	/**
+	 * A tick is a long time in a turn, and what the skis are turned by in one is across them all at once, where
+	 * on snow it never would be. So of what that takes out of the speed this much is put back, and what is not
+	 * is what a clean turn costs.
+	 */
+	private static final double CARVE = 0.9;
 
 	/** Pushing off with the poles: the speed it adds each tick. */
 	private static final double PUSH = 0.02;
@@ -111,11 +122,14 @@ public final class SkiPhysics {
 	static final double POLE_SPEED = 0.75;
 	private static final double POLE_SLACK = 0.05;
 
-	/** Degrees per tick that the skis can be turned: standing, at {@link #FAST} and in the air. */
-	private static final float TURN_SLOW = 14, TURN_FAST = 5, TURN_AIR = 9;
-	private static final double FAST = 0.9;
-	/** How much of the way to where the player looks the skis turn in a tick. */
-	private static final float FOLLOW = 0.35F;
+	/**
+	 * Degrees per tick that a skier can turn their skis: on the ground, and in the air, where there is no snow
+	 * to turn them against and they can be spun right round. On the ground that is not to say that the skier
+	 * goes round with them: it is the edges that say so.
+	 */
+	private static final float TURN = 10, TURN_AIR = 24;
+	/** How much of the way to where the player looks the skis turn in a tick, on the ground and in the air. */
+	private static final float FOLLOW = 0.35F, FOLLOW_AIR = 0.5F;
 
 	/**
 	 * Turning over in the air: the degrees per tick that thrown weight adds each tick, and the most that it
@@ -190,6 +204,7 @@ public final class SkiPhysics {
 			state.aloft = 0;
 			state.sprung = state.airborne;
 			state.store = 0;
+			state.drifting = false;
 		}
 		state.ran = true;
 		if (player.onGround()) {
@@ -227,10 +242,13 @@ public final class SkiPhysics {
 			state.gather = 0;
 		}
 
-		// The skis turn towards where the player looks, the slower the faster they go.
+		// The skis turn towards where the player looks, as fast as the skier can turn them. They were slipping
+		// sideways this fast before that.
 		double speed = Math.sqrt(vx * vx + vz * vz);
-		float limit = state.airborne ? TURN_AIR : Mth.lerp((float) Math.min(1, speed / FAST), TURN_SLOW, TURN_FAST);
-		float turn = Mth.clamp(Mth.wrapDegrees(player.getYRot() - state.heading) * FOLLOW, -limit, limit);
+		float was = state.heading * Mth.DEG_TO_RAD;
+		double carried = Math.abs(vx * Mth.cos(was) + vz * Mth.sin(was));
+		float limit = state.airborne ? TURN_AIR : TURN;
+		float turn = Mth.clamp(Mth.wrapDegrees(player.getYRot() - state.heading) * (state.airborne ? FOLLOW_AIR : FOLLOW), -limit, limit);
 		state.heading += turn;
 		state.turn = turn;
 		float yaw = state.heading * Mth.DEG_TO_RAD;
@@ -260,6 +278,7 @@ public final class SkiPhysics {
 		if (state.airborne) {
 			vx *= 1 - AIR_DRAG;
 			vz *= 1 - AIR_DRAG;
+			state.drifting = false;
 		} else {
 			double along = vx * headX + vz * headZ, across = vx * rightX + vz * rightZ;
 			double turned = across, came = speed;
@@ -286,24 +305,21 @@ public final class SkiPhysics {
 			// As fast as the hill alone has left them.
 			double pulled = Math.sqrt(along * along + across * across);
 
-			// The edges: skis go the way they point.
-			state.skid = Math.abs(across);
-			double hold = HOLD * surface.grip;
-			double slip = Math.abs(across) <= hold ? 0 : (across - Math.copySign(hold, across)) * (1 - EDGE * surface.grip);
+			// The edges: skis go the way they point, for as much as the snow holds them to it, and it holds the
+			// less the steeper it is, as there is the less of the skier's weight on it.
+			double slipping = Math.abs(across), grip = GRIP * surface.grip / Math.sqrt(1 + state.gradX * state.gradX + state.gradZ * state.gradZ);
+			state.skid = slipping;
+			state.drifting |= slipping > LOOSE * grip;
+			double holds = state.drifting && !back ? DRIFT * grip : grip;
+			state.drifting &= slipping > holds;
+			double took = Math.min(slipping, holds), carved = 0;
+			across -= Math.copySign(took, across);
 			if (!back) {
-				// What a turn takes out of the speed sideways it mostly puts back in forwards.
-				double freed = Math.max(0, turned * turned - slip * slip);
-				double clean = along * along / (along * along + turned * turned + 1.0E-9);
-				double had = Math.sqrt(along * along + turned * turned);
-				along = Math.copySign(Math.sqrt(along * along + CARVE * clean * freed), along);
-				// Far from clean, it is a slide, and a slide takes what the snow can and not a share of the speed.
-				double left = Math.sqrt(along * along + slip * slip), least = had - SCRUB * surface.grip * Math.abs(turned) / (had + 1.0E-9);
-				if (left > 0 && left < least) {
-					along *= least / left;
-					slip *= least / left;
-				}
+				// What the turn of this tick put across the skis, and the edges took off again, went to turn the skier.
+				double fresh = Math.min(took, Math.abs(turned)) * Math.max(0, Math.abs(turned) - carried);
+				along = Math.copySign(Math.sqrt(along * along + CARVE * fresh), along);
+				carved = took < slipping ? 0 : (1 - CARVE) * fresh;
 			}
-			across = slip;
 
 			if (forward) {
 				// A stroke of the poles takes the arms that a tuck folds away, and hands with a pole in them.
@@ -347,7 +363,7 @@ public final class SkiPhysics {
 				if (fall > 0 && !back) {
 					state.store = Math.min(STORE_MOST, state.store + SAVED * worth * speed * Math.min(fall, speed - slowed));
 				}
-				double owed = surface.skiable() && !back ? Math.min(Math.max(0, came * came - pulled * pulled) + speed * speed - slowed * slowed, came * came - slowed * slowed) : 0;
+				double owed = surface.skiable() && !back ? Math.min(Math.max(0, came * came - pulled * pulled) + carved + speed * speed - slowed * slowed, came * came - slowed * slowed) : 0;
 				if (owed > 0 && state.store > 0) {
 					double paid = Math.min(state.store, worth * owed / 2);
 					state.store -= paid;
