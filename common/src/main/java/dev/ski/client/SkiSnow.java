@@ -174,7 +174,8 @@ final class SkiSnow {
 		// Ice gives up little, and what there is of deep snow is all loose.
 		double loose = powder ? 1.5 : ice ? 0.4 : 1;
 		float size = ice ? 0.7F : 1;
-		double carve = out == 0 ? 0 : slip * 8 + Math.abs(state.turn) / 14 * speed * 2, plough = state.braking ? speed * 4 : 0;
+		// Skis that go sideways are no snowplough, though they brake: they push with their edges, and all to the one side.
+		double carve = out == 0 ? 0 : slip * 8 + Math.abs(state.turn) / 14 * speed * 2, plough = state.braking ? Math.max(0, speed - slip) * 4 : 0;
 
 		// Off the edge of the skis, all along them: as fast as they slip, and the faster the higher.
 		double push = Mth.clamp(slip, 0.05 + Math.abs(state.turn) / 14 * speed * 0.1, THROWN_MOST);

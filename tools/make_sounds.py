@@ -5,7 +5,7 @@ Makes the mod's sounds, which are all noise of one shape or another, and writes 
 
 Needs numpy, and ffmpeg on the path to pack them as Ogg Vorbis. The sounds come out the same each time. Any of
 them can be replaced by a recording under the same name: mono, or the game does not place it, and for those in
-glide/ and edge/ one that can be played end to end without a seam.
+glide/, edge/ and skid/ one that can be played end to end without a seam.
 """
 
 import pathlib
@@ -99,6 +99,41 @@ def edge_grass(rng, s=4.0):
 	return level(noise(rng, s, band(1300, 4500, 2, 3)), 0.04)
 
 
+# What skis add that have let go and slide sideways: the same kind of hush again, lower than the others and
+# wider, which is the whole length of the skis scraping where the edges only cut.
+
+def skid_snow(rng, s=4.0):
+	"""Snow shoved along: coarser than the edges, and under them."""
+	return level(noise(rng, s, band(700, 2600, 2, 3)), 0.075)
+
+
+def skid_ice(rng, s=4.0):
+	"""Steel dragged flat across ice."""
+	return level(noise(rng, s, band(1100, 3600, 2, 4)), 0.055)
+
+
+def skid_grass(rng, s=4.0):
+	"""Torn through."""
+	return level(noise(rng, s, band(900, 3200, 2, 3)), 0.045)
+
+
+# The edges letting go: a rush of that, up at once and gone in a breath. Each a little different from the last.
+
+def loose_snow(rng, s=0.45):
+	n = round(s * RATE)
+	return shot(noise(rng, s, band(700 * rng.uniform(0.9, 1.1), 2800, 2, 3)) * strike(n, 0.02, 0.11), 0.45)
+
+
+def loose_ice(rng, s=0.35):
+	n = round(s * RATE)
+	return shot(noise(rng, s, band(1100 * rng.uniform(0.9, 1.1), 3800, 2, 4)) * strike(n, 0.01, 0.08), 0.4)
+
+
+def loose_grass(rng, s=0.4):
+	n = round(s * RATE)
+	return shot(noise(rng, s, band(900 * rng.uniform(0.9, 1.1), 3200, 2, 3)) * strike(n, 0.02, 0.09), 0.4)
+
+
 # A pole put in the ground. Each a little different from the last, by the numbers drawn for it.
 
 def pole_snow(rng, s=0.25):
@@ -132,6 +167,11 @@ SOUNDS = {
 	"pole/snow1": pole_snow, "pole/snow2": pole_snow, "pole/snow3": pole_snow,
 	"pole/ice1": pole_ice, "pole/ice2": pole_ice, "pole/ice3": pole_ice,
 	"pole/grass1": pole_grass, "pole/grass2": pole_grass, "pole/grass3": pole_grass,
+	# What is added goes on the end: each is made from a number that is its place here.
+	"skid/snow": skid_snow, "skid/ice": skid_ice, "skid/grass": skid_grass,
+	"loose/snow1": loose_snow, "loose/snow2": loose_snow,
+	"loose/ice1": loose_ice, "loose/ice2": loose_ice,
+	"loose/grass1": loose_grass, "loose/grass2": loose_grass,
 }
 
 

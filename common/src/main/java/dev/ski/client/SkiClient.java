@@ -156,6 +156,11 @@ public final class SkiClient {
 							headZ * ahead + headX * side + (random.nextDouble() - 0.5) * 0.04);
 				}
 			}
+			if (state.loosed) {
+				// The edges let go, and the skis are off sideways: the louder the faster.
+				level.playLocalSound(x, y, z, SkiSounds.loose(SkiSounds.ground(surface)), SoundSource.PLAYERS, (float) Math.min(0.6, 0.15 + state.skid * 0.5),
+						(powder ? 0.85F : 1) * (0.95F + random.nextFloat() * 0.1F), false);
+			}
 			SkiSlideSound.on(player, surface);
 		} else if (player.tickCount % (state.speed > 0.5 ? 3 : 5) == 0) {
 			// Skis were not made for this, and it has no sound that goes on: they grind over it in fits and starts.

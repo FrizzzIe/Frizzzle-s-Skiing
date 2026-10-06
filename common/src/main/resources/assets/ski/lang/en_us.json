@@ -39,5 +39,7 @@
   "option.ski.snow.none": "Snow thrown up: none",
   "subtitles.ski.glide": "Skis glide",
   "subtitles.ski.edge": "Skis scrape",
+  "subtitles.ski.skid": "Skis slide sideways",
+  "subtitles.ski.loose": "Edges let go",
   "subtitles.ski.pole": "Ski pole strikes"
 }

@@ -37,6 +37,15 @@ public final class SkiState {
 	private static final float REACHING = 1 / 4F, SWINGING = 1 / 6F;
 	/** How far the legs are bent for a jump, in blocks. */
 	private static final float GATHERED = 0.18F;
+	/**
+	 * Of a skier seen from outside: how much of their speed may be seen to go sideways without that being a
+	 * slide, the eyes that their skis turn after having been seen a little late; the slide from which their
+	 * edges are taken to have let go, and the one down to which they are taken to stay so; and the most that
+	 * edges that slide are taken to push.
+	 */
+	private static final double UNSURE = 0.1, LET_GO = 0.2, CAUGHT = 0.06, PUSHED = 0.06;
+	/** The slide from which a skier stands as one who slides, and how much more of it has them do so altogether. */
+	private static final double SLIDES = 0.03, SLIDING = 0.3;
 
 	/** Set by the client to add particles and sounds, called at the end of the tick of a player seen skiing. */
 	@Nullable
@@ -55,10 +64,15 @@ public final class SkiState {
 	public boolean struck;
 	/** Horizontal speed, in blocks per tick. */
 	public double speed;
-	/** Speed at which the skis slip sideways. */
+	/** Speed at which the skis slip sideways, before their edges have taken off it what they hold. */
 	public double skid;
-	/** Whether their edges have let go, and they slide. Known only to the client that moves the skier. */
-	public boolean drifting;
+	/**
+	 * How hard the skier is pushed sideways in this tick, which is what the edges took off that less what the
+	 * hill put there, and the speed at which the skis go sideways for all that: both to the right if positive.
+	 */
+	public double held, slide;
+	/** Whether their edges have let go, and they slide; and whether it was in this tick that they did. */
+	public boolean drifting, loosed;
 	/** The way the skis point, in degrees like a yaw but not wrapped, and how much that changed this tick. */
 	public float heading;
 	public float turn;
@@ -114,6 +128,7 @@ public final class SkiState {
 	private float pitch, pitchO;
 	private float tuck, tuckO;
 	private float brake, brakeO;
+	private float slid, slidO;
 	private float air, airO;
 	private float over, overO;
 	private float sunk, sunkO;
@@ -130,7 +145,7 @@ public final class SkiState {
 	/** The speed of late and of longer, of a skier seen from outside, and for how many ticks more they count as keeping it up. */
 	private double pace, trend;
 	private int kept;
-	private boolean wasAirborne;
+	private boolean wasAirborne, wasDrifting;
 	private final double[] pastX = new double[HISTORY], pastZ = new double[HISTORY];
 
 	public static SkiState of(Player player) {
@@ -164,25 +179,35 @@ public final class SkiState {
 		running = ran;
 		ran = false;
 		if (physics) {
-			// Skis point where the physics has them, not where the player happens to be moving.
-			player.yBodyRot = heading;
-			while (player.yBodyRot - player.yBodyRotO < -180) {
-				player.yBodyRotO -= 360;
-			}
-			while (player.yBodyRot - player.yBodyRotO >= 180) {
-				player.yBodyRotO += 360;
-			}
+			face(player);
 		} else {
 			speed = Math.sqrt(dx * dx + dz * dz);
-			turn = moved ? 0 : Mth.wrapDegrees(player.yBodyRot - heading);
-			heading = player.yBodyRot;
+			airborne = !player.onGround();
+			slide = 0;
+			if (skiing && !moved && player.level().isClientSide) {
+				// Nobody says which way their skis point. They turn after the eyes, as the physics has them do, and
+				// what the skier is then seen to go across them is a slide.
+				turn = SkiPhysics.turn(player.getYRot() - heading, airborne);
+				heading += turn;
+				face(player);
+				float yaw = heading * Mth.DEG_TO_RAD;
+				double across = -dx * Mth.cos(yaw) - dz * Mth.sin(yaw);
+				if (!airborne) {
+					slide = Math.copySign(Math.max(0, Math.abs(across) - UNSURE * speed), across);
+				}
+			} else {
+				turn = moved ? 0 : Mth.wrapDegrees(player.yBodyRot - heading);
+				heading = player.yBodyRot;
+			}
+			skid = Math.abs(slide);
+			drifting = skid > (drifting ? CAUGHT : LET_GO);
+			// Edges that hold push as hard as the turn takes, and edges that slide push against the slide.
+			held = speed * turn * Mth.DEG_TO_RAD - Mth.clamp(slide, -PUSHED, PUSHED);
 			flip = told;
 			spin = 0;
 			gather = 0;
-			airborne = !player.onGround();
 			braking = false;
 			tucking = player.isCrouching();
-			skid = 0;
 			height = y;
 			climb = dy;
 			pace = moved ? speed : pace + (speed - pace) * 0.2;
@@ -212,6 +237,9 @@ public final class SkiState {
 				}
 			}
 		}
+
+		loosed = drifting && !wasDrifting;
+		wasDrifting = drifting;
 
 		if (!able(player)) {
 			skiing = false;
@@ -253,6 +281,17 @@ public final class SkiState {
 		seen = true;
 	}
 
+	/** Turns the body the way the skis point, which is not always the way the player happens to be moving. */
+	private void face(Player player) {
+		player.yBodyRot = heading;
+		while (player.yBodyRot - player.yBodyRotO < -180) {
+			player.yBodyRotO -= 360;
+		}
+		while (player.yBodyRot - player.yBodyRotO >= 180) {
+			player.yBodyRotO += 360;
+		}
+	}
+
 	/** Moves the poles a tick on. */
 	private void pole() {
 		strokeO = stroke;
@@ -292,6 +331,7 @@ public final class SkiState {
 		pitchO = pitch;
 		tuckO = tuck;
 		brakeO = brake;
+		slidO = slid;
 		airO = air;
 		rushO = rush;
 		compressO = compress;
@@ -303,7 +343,7 @@ public final class SkiState {
 
 		amount = Mth.approach(amount, skiing ? 1 : 0, 0.15F);
 		if (amount <= 0 && amountO <= 0) {
-			roll = pitch = tuck = brake = air = rush = compress = compressSpeed = sunk = stored = 0;
+			roll = pitch = tuck = brake = slid = air = rush = compress = compressSpeed = sunk = stored = 0;
 			shown = shownO = y;
 			return;
 		}
@@ -313,11 +353,12 @@ public final class SkiState {
 		float yaw = heading * Mth.DEG_TO_RAD;
 		double headX = -Mth.sin(yaw), headZ = Mth.cos(yaw);
 
-		// Lean into the turn as far as the turn pulls: tan(lean) = speed * turning rate / gravity.
+		// Lean against the edges as hard as they push: tan(lean) = what they take off the speed in a tick / gravity.
+		// In a turn that is into it, by the speed and how fast the turn is; in a slide it is away from where the
+		// slide goes, whether the skis turn or not; and held across a hill, the skier stands upright.
 		float rollTarget = 0;
 		if (skiing) {
-			rollTarget = airborne ? Mth.clamp(turn * 1.5F, -15, 15)
-					: Mth.clamp((float) Math.atan(speed * turn * Mth.DEG_TO_RAD / 0.09) * Mth.RAD_TO_DEG, -40, 40);
+			rollTarget = airborne ? Mth.clamp(turn * 1.5F, -15, 15) : Mth.clamp((float) Math.atan(held / 0.09) * Mth.RAD_TO_DEG, -40, 40);
 		}
 		roll += (rollTarget - roll) * 0.25F;
 
@@ -333,7 +374,10 @@ public final class SkiState {
 		pitch += (Mth.clamp(pitchTarget, -50, 50) - pitch) * 0.3F;
 
 		tuck = Mth.approach(tuck, skiing && tucking ? 1 : 0, 0.12F);
-		brake = Mth.approach(brake, skiing && braking && !airborne ? 1 : 0, 0.2F);
+		// Skis that slide sideways are side by side, however hard they brake: it is one or the other.
+		float slides = skiing && !airborne ? (float) Mth.clamp((Math.abs(slide) - SLIDES) / SLIDING, 0, 1) : 0;
+		slid += (slides - slid) * 0.3F;
+		brake = Mth.approach(brake, skiing && braking && !airborne ? 1 - slides : 0, 0.2F);
 		air = Mth.approach(air, skiing && airborne ? 1 : 0, 0.2F);
 		sunk += ((skiing && !airborne && SkiTerrain.surface(player) == SkiTerrain.Surface.POWDER ? POWDER : 0) - sunk) * 0.3F;
 		rush += ((float) speed - rush) * 0.3F;
@@ -404,6 +448,11 @@ public final class SkiState {
 	/** How far the skis are turned in to a snowplough, from 0 to 1. */
 	public float brake(float partialTick) {
 		return Mth.lerp(partialTick, brakeO, brake);
+	}
+
+	/** How far the skier is thrown into a slide, with their skis going sideways, from 0 to 1. */
+	public float slide(float partialTick) {
+		return Mth.lerp(partialTick, slidO, slid);
 	}
 
 	public float air(float partialTick) {

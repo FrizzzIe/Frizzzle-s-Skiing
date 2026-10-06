@@ -378,12 +378,14 @@ public final class SkiProbe {
 			}
 			wasFlying = state.airborne;
 			if (tick % every == 0 || impact > 0) {
-				Ski.LOGGER.info("[probe] {} {} {} {} {} {} {} {} {} {} {}{}{}{}{}{}", String.format("%4d", tick), String.format("%6.2f", player.getX() - X), String.format("%6.2f", player.getZ() - Z),
+				Ski.LOGGER.info("[probe] {} {} {} {} {} {} {} {} {} {} {}{}{}{}{}{}{}{}", String.format("%4d", tick), String.format("%6.2f", player.getX() - X), String.format("%6.2f", player.getZ() - Z),
 						String.format("%7.2f", player.getY() - Y), String.format("%7.2f", state.height - Y), String.format("%7.2f", state.ground - Y),
 						String.format("%7.3f", state.speed), String.format("%7.3f", state.climb), String.format("%6.2f", slope), String.format("%7.1f", state.heading),
 						state.airborne ? "air" : state.contact ? "snow" : "light", state.skiing ? "" : " (walking)", state.braking ? " braking" : "",
 						impact > 0 ? String.format(" impact %.2f", impact) : "", state.store >= 0.005 ? String.format(" kept %.2f", state.store) : "",
-						state.skid >= 0.005 ? String.format(state.drifting ? " slides %.2f" : " slips %.2f", state.skid) : "");
+						state.skid >= 0.005 ? String.format(state.drifting ? " slides %.2f" : " slips %.2f", state.skid) : "",
+						Math.abs(state.slide) >= 0.005 ? String.format(" sideways %+.2f", state.slide) : "",
+						Math.abs(state.held) >= 0.005 ? String.format(" leans %+.0f", Math.toDegrees(Math.atan(state.held / 0.09))) : "");
 			}
 			if (player.getY() < Y - DEPTH - 20) {
 				Ski.LOGGER.info("[probe] fell off the piste");

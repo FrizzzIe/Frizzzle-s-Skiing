@@ -17,6 +17,10 @@ public final class SkiSounds {
 	private static final SoundEvent[] GLIDE = {sound("glide.snow"), sound("glide.ice"), sound("glide.grass")};
 	/** What the edges add when they are made to cut into it. */
 	private static final SoundEvent[] EDGE = {sound("edge.snow"), sound("edge.ice"), sound("edge.grass")};
+	/** What they add when the edges have let go, and the skis go sideways over it. */
+	private static final SoundEvent[] SKID = {sound("skid.snow"), sound("skid.ice"), sound("skid.grass")};
+	/** The edges letting go. */
+	private static final SoundEvent[] LOOSE = {sound("loose.snow"), sound("loose.ice"), sound("loose.grass")};
 	/** A pole put in it. */
 	private static final SoundEvent[] POLE = {sound("pole.snow"), sound("pole.ice"), sound("pole.grass")};
 
@@ -46,6 +50,14 @@ public final class SkiSounds {
 
 	static SoundEvent edge(int ground) {
 		return EDGE[ground];
+	}
+
+	static SoundEvent skid(int ground) {
+		return SKID[ground];
+	}
+
+	static SoundEvent loose(int ground) {
+		return LOOSE[ground];
 	}
 
 	static SoundEvent pole(int ground) {

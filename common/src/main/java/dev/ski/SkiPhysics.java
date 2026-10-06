@@ -132,6 +132,12 @@ public final class SkiPhysics {
 	/** How much of the way to where the player looks the skis turn in a tick, on the ground and in the air. */
 	private static final float FOLLOW = 0.35F, FOLLOW_AIR = 0.5F;
 
+	/** How far a skier turns their skis in a tick that point {@code off} degrees from where they look: towards it if positive. */
+	static float turn(float off, boolean airborne) {
+		float limit = airborne ? TURN_AIR : TURN;
+		return Mth.clamp(Mth.wrapDegrees(off) * (airborne ? FOLLOW_AIR : FOLLOW), -limit, limit);
+	}
+
 	/**
 	 * Turning over in the air: the degrees per tick that thrown weight adds each tick, and the most that it
 	 * gets to. Let go, the skier keeps this share of the turning each tick, and so stays as they are.
@@ -248,8 +254,7 @@ public final class SkiPhysics {
 		double speed = Math.sqrt(vx * vx + vz * vz);
 		float was = state.heading * Mth.DEG_TO_RAD;
 		double carried = Math.abs(vx * Mth.cos(was) + vz * Mth.sin(was));
-		float limit = state.airborne ? TURN_AIR : TURN;
-		float turn = Mth.clamp(Mth.wrapDegrees(player.getYRot() - state.heading) * (state.airborne ? FOLLOW_AIR : FOLLOW), -limit, limit);
+		float turn = turn(player.getYRot() - state.heading, state.airborne);
 		state.heading += turn;
 		state.turn = turn;
 		float yaw = state.heading * Mth.DEG_TO_RAD;
@@ -274,7 +279,7 @@ public final class SkiPhysics {
 		boolean poled = state.poling;
 		state.poling = false;
 		state.braking = false;
-		state.skid = 0;
+		state.skid = state.held = state.slide = 0;
 		state.tucking = player.isShiftKeyDown();
 		if (state.airborne) {
 			vx *= 1 - AIR_DRAG;
@@ -315,7 +320,10 @@ public final class SkiPhysics {
 			double holds = state.drifting && !back ? DRIFT * grip : grip;
 			state.drifting &= slipping > holds;
 			double took = Math.min(slipping, holds), carved = 0;
+			// What the hill put across the skis the skier stands to as they stand on a hill, and leans against the rest.
+			state.held = across - turned - Math.copySign(took, across);
 			across -= Math.copySign(took, across);
+			state.slide = across;
 			if (!back) {
 				// What the turn of this tick put across the skis, and the edges took off again, went to turn the skier.
 				double fresh = Math.min(took, Math.abs(turned)) * Math.max(0, Math.abs(turned) - carried);

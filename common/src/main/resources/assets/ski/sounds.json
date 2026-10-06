@@ -23,6 +23,30 @@
     "subtitle": "subtitles.ski.edge",
     "sounds": ["ski:edge/grass"]
   },
+  "skid.snow": {
+    "subtitle": "subtitles.ski.skid",
+    "sounds": ["ski:skid/snow"]
+  },
+  "skid.ice": {
+    "subtitle": "subtitles.ski.skid",
+    "sounds": ["ski:skid/ice"]
+  },
+  "skid.grass": {
+    "subtitle": "subtitles.ski.skid",
+    "sounds": ["ski:skid/grass"]
+  },
+  "loose.snow": {
+    "subtitle": "subtitles.ski.loose",
+    "sounds": ["ski:loose/snow1", "ski:loose/snow2"]
+  },
+  "loose.ice": {
+    "subtitle": "subtitles.ski.loose",
+    "sounds": ["ski:loose/ice1", "ski:loose/ice2"]
+  },
+  "loose.grass": {
+    "subtitle": "subtitles.ski.loose",
+    "sounds": ["ski:loose/grass1", "ski:loose/grass2"]
+  },
   "pole.snow": {
     "subtitle": "subtitles.ski.pole",
     "sounds": ["ski:pole/snow1", "ski:pole/snow2", "ski:pole/snow3"]

@@ -61,12 +61,13 @@ public record SkiPose(float amount, float knee, float body, float neckY, float h
 	public static SkiPose of(Player player, float partialTick) {
 		SkiState state = SkiState.of(player);
 		float amount = state.amount(partialTick);
-		float tuck = state.tuck(partialTick), air = state.air(partialTick), brake = state.brake(partialTick);
+		float tuck = state.tuck(partialTick), air = state.air(partialTick), brake = state.brake(partialTick), slide = state.slide(partialTick);
 		// A stroke of the poles is made with the whole body, which comes down on them and is straightened in the swing forward.
 		float drive = amount * state.drive(partialTick), stroke = state.stroke(partialTick);
 		float push = stroke >= 1 && stroke < 2 ? stroke - 1 : -1, swing = stroke >= 2 ? (stroke - 2) / 2 : (stroke + 1) / 2;
 		float crunch = drive * (push >= 0 ? smooth(push) : 1 - smooth(Math.min(1, swing * 2)));
-		float knee = amount * Mth.clamp(0.5F + 0.4F * tuck - 0.1F * air + state.compress(partialTick) * 2 + 0.06F * crunch, 0.2F, 1.1F);
+		// Sliding sideways, a skier sits down to it, with the feet apart and the arms out to stay over them.
+		float knee = amount * Mth.clamp(0.5F + 0.4F * tuck - 0.1F * air + state.compress(partialTick) * 2 + 0.06F * crunch + 0.2F * slide, 0.2F, 1.1F);
 		float body = knee * 1.1F + 0.3F * crunch;
 		// The legs are as long as ever, so the hips come down as the feet go forward.
 		float hipY = 2 * LEG - LEG * Mth.cos(knee) - HALF_FOOT * Mth.sin(knee);
@@ -74,7 +75,7 @@ public record SkiPose(float amount, float knee, float body, float neckY, float h
 		float neckY = hipY - LEG * Mth.cos(body);
 		float skiPitch = (state.pitch(partialTick) * amount - lean(player, partialTick)) * Mth.DEG_TO_RAD;
 		float armX = Mth.lerp(air, Mth.lerp(tuck, -0.75F, -1.5F), -0.9F);
-		float armZ = Mth.lerp(air, Mth.lerp(tuck, 0.3F, -0.15F), 0.9F) + 0.15F * brake;
+		float armZ = Mth.lerp(air, Mth.lerp(tuck, 0.3F, -0.15F), 0.9F) + 0.15F * brake + 0.45F * slide;
 
 		// The poles are a matter of where the ground is, so they are worked out as seen from the skis, which lie on
 		// it: how high above it the shoulders are, and how far behind the feet.
@@ -84,7 +85,7 @@ public record SkiPose(float amount, float knee, float body, float neckY, float h
 		// Held with the tips trailing behind, and tucked under the arms in a tuck.
 		float poleArmX = armX, poleArmZ = armZ;
 		float poleX = Math.max(Mth.lerp(air, Mth.lerp(tuck, 1.15F, 1.3F), 0.9F), tip(high - HAND * Mth.cos(armX - skiPitch) - CLEAR + 40 * air));
-		float poleZ = Mth.lerp(air, Mth.lerp(tuck, 0.12F, 0), 0.45F) + 0.1F * brake;
+		float poleZ = Mth.lerp(air, Mth.lerp(tuck, 0.12F, 0), 0.45F) + 0.1F * brake + 0.2F * slide;
 		if (drive > 0) {
 			// In by the feet with the hands out in front, and from there the tips stay where they are while the
 			// skier slides past them: the arms come down and back as far as that takes, then let go and swing on.
@@ -102,7 +103,7 @@ public record SkiPose(float amount, float knee, float body, float neckY, float h
 			poleX = Mth.lerp(drive, poleX, tip(high - HAND * Mth.cos(arm) - clear));
 			poleZ = Mth.lerp(drive, poleZ, 0.04F);
 		}
-		return new SkiPose(amount, knee, body, neckY, hipY, hipZ, amount * (0.05F + 0.15F * brake), 0.22F * brake, skiPitch, armX, armZ, poleArmX, poleArmZ,
+		return new SkiPose(amount, knee, body, neckY, hipY, hipZ, amount * (0.05F + 0.15F * brake + 0.08F * slide), 0.22F * brake, skiPitch, armX, armZ, poleArmX, poleArmZ,
 				poleX + skiPitch, poleZ);
 	}
 
