@@ -34,6 +34,8 @@ public final class SkiState {
 	private static final int POLE_TICKS = 6;
 	/** How much of the reaching forward and of the swinging forward is done in a tick. */
 	private static final float REACHING = 1 / 4F, SWINGING = 1 / 6F;
+	/** How far the legs are bent for a jump, in blocks. */
+	private static final float GATHERED = 0.18F;
 
 	/** Set by the client to add particles and sounds, called at the end of the tick of a player seen skiing. */
 	@Nullable
@@ -92,6 +94,11 @@ public final class SkiState {
 	double from, low;
 	/** How much of the tick to come the poles are in the ground and pushed on, from 0 to 1. */
 	double planted;
+	/** How far down the skier has gone for a jump, from 0 to 1, with the key for it held. */
+	double gather;
+	/** For how many ticks the skier has been in the air, and whether it was a jump that took them there. */
+	int aloft;
+	boolean sprung;
 
 	// What is drawn, with the values of the tick before to interpolate from.
 
@@ -162,6 +169,7 @@ public final class SkiState {
 			turn = moved ? 0 : Mth.wrapDegrees(player.yBodyRot - heading);
 			heading = player.yBodyRot;
 			flip = spin = 0;
+			gather = 0;
 			airborne = !player.onGround();
 			braking = false;
 			tucking = player.isCrouching();
@@ -323,13 +331,14 @@ public final class SkiState {
 			phase += speed * 2.2;
 		}
 
-		// The legs are a spring: they give on landing and where the ground turns upward, then push back.
+		// The legs are a spring: they give on landing and where the ground turns upward, then push back. Bent
+		// for a jump, they are held down against it, and it is the spring that straightens them.
 		float push = impact * 0.6F;
 		if (!airborne && !wasAirborne && !moved) {
 			push += (float) Mth.clamp(climb - lastClimb, -0.3, 0.3) * 0.6F;
 		}
 		compressSpeed += push;
-		compressSpeed -= compress * 0.22F + compressSpeed * 0.3F;
+		compressSpeed -= (compress - (float) gather * GATHERED) * 0.22F + compressSpeed * 0.3F;
 		compress = Mth.clamp(compress + compressSpeed, -0.12F, 0.4F);
 
 		// Follow the smooth height, keeping the motion going between its corrections.

@@ -27,11 +27,12 @@ public final class SkiPhysics {
 	private static final double SLIDE = 0.05;
 
 	/**
-	 * Drag on snow, as the share of speed lost per tick at a speed of one, standing and in a tuck. It is what
-	 * sets how fast a long slope gets, and how much of that is left after a run-out. Friction, and how other
-	 * ground compares, is in {@link SkiTerrain.Surface}.
+	 * Drag on snow, as the share of speed lost per tick at a speed of one, standing and in a tuck. That share
+	 * grows as the square of the speed, which is more than air does: so it is a wall to the speed that a long
+	 * slope gets to, and next to nothing to what is left of it on the run-out, where skis are to go on and on.
+	 * Friction, and how other ground compares, is in {@link SkiTerrain.Surface}.
 	 */
-	private static final double DRAG = 0.011, DRAG_TUCK = 0.006;
+	private static final double DRAG = 0.007, DRAG_TUCK = 0.0035;
 	/** In the air there is the drag and nothing else. */
 	private static final double AIR_DRAG = 0.004;
 	/**
@@ -107,8 +108,17 @@ public final class SkiPhysics {
 	private static final double SNAP = 1.3;
 	/** The entity is moved no further than this at a time, so as not to miss the steps. */
 	private static final double STRIDE = 0.45;
-	/** An upward speed given from outside is a jump or a blow if it is more than this. */
+	/** An upward speed given from outside is a blow if it is more than this. */
 	private static final double KICK = 0.2;
+	/**
+	 * A jump is made off legs that were bent for it: down for as long as the key is held, which takes
+	 * {@link #GATHER} ticks to get all the way, and up when it is let go, at a speed between these two by how
+	 * far down that was. It is added to what the ground gives, and so is worth the most at the lip of a kicker.
+	 */
+	private static final double JUMP = 0.35, JUMP_MOST = 0.5;
+	private static final int GATHER = 8;
+	/** For this many ticks after the ground has dropped away a jump can still be made off it. */
+	private static final int LATE = 4;
 
 	private SkiPhysics() {
 	}
@@ -117,16 +127,20 @@ public final class SkiPhysics {
 	 * Moves a player for a tick, if they are skiing and theirs is the client that moves them.
 	 *
 	 * @param input   what the player asks for: x to the left, z forward
-	 * @param jumping whether the jump key is held
+	 * @param jumping whether the jump key is held: a jump is made on letting go of it
 	 * @return whether the player was moved, and so is not to walk
 	 */
 	public static boolean travel(Player player, Vec3 input, boolean jumping) {
-		SkiState state = SkiState.of(player);
-		if (!state.skiing || !player.isLocalPlayer() || !SkiState.able(player)) {
+		if (!moves(player)) {
 			return false;
 		}
-		move(player, state, input, jumping);
+		move(player, SkiState.of(player), input, jumping);
 		return true;
+	}
+
+	/** Whether a player is moved by this and not by walking: they are skiing, and theirs is the client that moves them. */
+	public static boolean moves(Player player) {
+		return SkiState.of(player).skiing && player.isLocalPlayer() && SkiState.able(player);
 	}
 
 	static void move(Player player, SkiState state, Vec3 input, boolean jumping) {
@@ -146,30 +160,44 @@ public final class SkiPhysics {
 			state.from = state.low = state.height;
 			state.surface = SkiTerrain.Surface.SNOW;
 			state.flip = state.spin = 0;
+			state.gather = 0;
+			state.aloft = 0;
+			state.sprung = state.airborne;
 		}
 		state.ran = true;
 		if (player.onGround()) {
 			state.surface = SkiTerrain.surface(player);
 		}
 
-		// Whatever the game did to the vertical speed since the last tick came from outside: a jump, a blow.
+		// Whatever the game did to the vertical speed since the last tick came from outside: a blow, a bounce.
 		double kick = velocity.y - state.sentClimb;
-		boolean jumped = jumping && player.onGround() && kick > KICK;
-		if (jumped && player.isSprinting()) {
-			// No running jumps on skis.
-			float yaw = player.getYRot() * Mth.DEG_TO_RAD;
-			vx += Mth.sin(yaw) * 0.2;
-			vz -= Mth.cos(yaw) * 0.2;
-		}
 		if (state.airborne) {
-			// The entity may be standing on a block while the skier is still in the air above smoother ground.
-			if (!jumped) {
-				state.climb += kick;
-			}
-		} else if (kick > KICK) {
 			state.climb += kick;
-			state.contact = false;
-			state.airborne = true;
+			state.aloft++;
+		} else {
+			if (kick > KICK) {
+				state.climb += kick;
+				state.contact = false;
+				state.airborne = true;
+			}
+			state.aloft = 0;
+			state.sprung = false;
+		}
+
+		// The jump. Having only just left the ground is not too late for it, but there is one to a flight.
+		boolean springy = !state.airborne || state.aloft <= LATE && !state.sprung;
+		if (jumping && springy) {
+			if (!state.airborne) {
+				state.gather = Math.min(1, state.gather + 1.0 / GATHER);
+			}
+		} else {
+			if (state.gather > 0 && springy) {
+				state.climb += Mth.lerp(state.gather, JUMP, JUMP_MOST);
+				state.contact = false;
+				state.airborne = true;
+				state.sprung = true;
+			}
+			state.gather = 0;
 		}
 
 		// The skis turn towards where the player looks, the slower the faster they go.
@@ -272,7 +300,7 @@ public final class SkiPhysics {
 			speed = Math.sqrt(vx * vx + vz * vz);
 			if (speed > 0) {
 				double slowed = Math.max(0, speed - surface.friction);
-				slowed -= (state.tucking ? DRAG_TUCK : DRAG) * surface.drag * slowed * slowed;
+				slowed -= (state.tucking ? DRAG_TUCK : DRAG) * surface.drag * slowed * slowed * slowed;
 				double fall = (pullX * vx + pullZ * vz) / speed, lost = speed - slowed;
 				if (fall > 0 && lost > fall) {
 					slowed = speed - fall - (lost - fall) * (1 - EASE * Math.min(1, fall / GENTLE));

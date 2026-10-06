@@ -48,16 +48,16 @@ public final class SkiTerrain {
 
 	/** What skis are on, as far as how they slide goes. */
 	public enum Surface {
-		SNOW(0.001, 1, 1, 0.2, 0),
+		SNOW(0.0006, 1, 1, 0.2, 0),
 		/** Deep and loose: the skis run in it more than on it, which costs a little. */
-		POWDER(0.0012, 1.1, 1, 0.19, 0),
+		POWDER(0.0008, 1.1, 1, 0.19, 0),
 		/**
 		 * Next to no friction and nothing to plough through, but little for an edge or a pole to bite on either.
 		 * What a pole does get out of it is not lost again before the next push, though.
 		 */
 		ICE(0.0003, 0.7, 0.35, 0.15, 0.015),
 		/** Slides, on enough of a slope. */
-		GRASS(0.004, 1.4, 1, 0.17, 0),
+		GRASS(0.003, 1.4, 1, 0.17, 0),
 		/** Anything else, which skis grind to a halt on. */
 		NONE(0.03, 1, 1, 0.2, 0);
 

@@ -2,6 +2,7 @@ package dev.ski;
 
 import java.nio.charset.StandardCharsets;
 import java.util.UUID;
+import java.util.function.DoublePredicate;
 import java.util.function.IntFunction;
 import java.util.function.IntToDoubleFunction;
 import java.util.function.IntUnaryOperator;
@@ -43,6 +44,8 @@ public final class SkiProbe {
 	private static Block surface = Blocks.SNOW_BLOCK;
 	/** Which way the skier throws their weight, by how many ticks they have been in the air. */
 	private static IntUnaryOperator weight = aloft -> 0;
+	/** Where along the piste the skier holds the key to jump down, whatever else they are told. */
+	private static DoublePredicate gathering = z -> false;
 	/** What the skier has in their hands, where a pole would be. */
 	private static ItemStack mainHand = ItemStack.EMPTY, offHand = ItemStack.EMPTY;
 	private static final UUID SKIER = UUID.nameUUIDFromBytes("ski probe".getBytes(StandardCharsets.UTF_8));
@@ -50,7 +53,7 @@ public final class SkiProbe {
 	private SkiProbe() {
 	}
 
-	/** What the skier is told to do at a tick. */
+	/** What the skier is told to do at a tick: a jump is the key for it held down. */
 	private record Input(float forward, float left, boolean jump, boolean tuck, float yaw) {
 		static final Input NONE = new Input(0, 0, false, false, 0);
 		static final Input PUSH = new Input(1, 0, false, false, 0);
@@ -85,9 +88,11 @@ public final class SkiProbe {
 					tick -> new Input(tick < 25 ? 1 : 0, 0, false, tick >= 25, 0));
 			run(level, "kicker", z -> z < 8 ? 0 : z < 58 ? -((z - 8) / 2) * 2 : z < 68 ? -50 : z < 74 ? -50 + (z - 68) : z < 84 ? -400 : z < 150 ? -56 - ((z - 84) / 2) * 2 : -122,
 					150, 1, tick -> tick < 25 ? Input.PUSH : Input.NONE);
-			run(level, "jump on the flat at tick 50", z -> 0, 90, 1, tick -> new Input(tick < 50 ? 1 : 0, 0, tick == 50, false, 0));
-			run(level, "jump at speed on 1 in 2 at tick 60", z -> z < 8 ? 0 : -((z - 8) / 2) * 2, 100, 1,
-					tick -> new Input(tick < 25 ? 1 : 0, 0, tick == 60, false, 0));
+			run(level, "hop on the flat: the key down for a tick at 50", z -> 0, 90, 1, tick -> new Input(tick < 50 ? 1 : 0, 0, tick == 50, false, 0));
+			run(level, "jump on the flat: the key held from tick 40 and let go at 50", z -> 0, 90, 1,
+					tick -> new Input(tick < 50 ? 1 : 0, 0, tick >= 40 && tick < 50, false, 0));
+			run(level, "jump at speed on 1 in 2, let go at tick 60", z -> z < 8 ? 0 : -((z - 8) / 2) * 2, 100, 1,
+					tick -> new Input(tick < 25 ? 1 : 0, 0, tick >= 50 && tick < 60, false, 0));
 			run(level, "down 1 in 2 and up again", z -> z < 8 ? 0 : z < 48 ? -((z - 8) / 2) * 2 : z < 60 ? -40 : -40 + ((z - 60) / 2) * 2, 260, 5,
 					tick -> tick < 25 ? Input.PUSH : Input.NONE);
 			run(level, "down 1 in 1 for 60 and up 1 in 2", z -> z < 8 ? 0 : z < 68 ? -(z - 8) * 2 : z < 80 ? -120 : -120 + ((z - 80) / 2) * 2, 260, 5,
@@ -120,6 +125,24 @@ public final class SkiProbe {
 			run(level, "mountain of 60 at 1 in 1, kicker of 3 at 1 in 2", longKicker, 160, 20, tick -> tick < 25 ? Input.PUSH : Input.NONE);
 			run(level, "mountain of 60 at 1 in 1, kicker of 3 at 1 in 2, pushing on all the way", longKicker, 160, 20, tick -> Input.PUSH);
 			run(level, "mountain of 60 at 1 in 2, kicker of 3 at 1 in 2, pushing on all the way", gentleMountain, 220, 20, tick -> Input.PUSH);
+			// What a jump off a kicker is worth, by where the key is let go. The lip of this one is at 86, and its foot at 80.
+			gathering = z -> z >= 70 && z < 85.5;
+			run(level, "kicker of 3 at 1 in 2, jumped off the lip", longKicker, 200, 20, tick -> tick < 25 ? Input.PUSH : Input.NONE);
+			gathering = z -> z >= 70 && z < 80;
+			run(level, "kicker of 3 at 1 in 2, jumped at the foot of it", longKicker, 200, 20, tick -> tick < 25 ? Input.PUSH : Input.NONE);
+			gathering = z -> z >= 70 && z < 88.5;
+			run(level, "kicker of 3 at 1 in 2, jumped a moment late", longKicker, 200, 20, tick -> tick < 25 ? Input.PUSH : Input.NONE);
+			gathering = z -> z >= 70 && z < 100;
+			run(level, "kicker of 3 at 1 in 2, the key held for too long", longKicker, 200, 20, tick -> tick < 25 ? Input.PUSH : Input.NONE);
+			// A small one come to slowly, with its lip at 44: the jump is most of the flight.
+			IntUnaryOperator smallKicker = z -> z < 8 ? 0 : z < 28 ? -((z - 8) / 2) * 2 : z < 40 ? -20 : z < 44 ? -19 + (z - 40) : -26;
+			gathering = z -> false;
+			run(level, "hill of 10, kicker of 2 at 1 in 2", smallKicker, 140, 20, tick -> tick < 25 ? Input.PUSH : Input.NONE);
+			gathering = z -> z >= 43 && z < 43.6;
+			run(level, "hill of 10, kicker of 2 at 1 in 2, hopped off the lip", smallKicker, 140, 20, tick -> tick < 25 ? Input.PUSH : Input.NONE);
+			gathering = z -> z >= 34 && z < 43.6;
+			run(level, "hill of 10, kicker of 2 at 1 in 2, jumped off the lip", smallKicker, 140, 20, tick -> tick < 25 ? Input.PUSH : Input.NONE);
+			gathering = z -> false;
 			run(level, "1 in 2 for 20, then flat for 190", z -> z < 8 ? 0 : z < 48 ? -((z - 8) / 2) * 2 : -40, 400, 20, tick -> tick < 25 ? Input.PUSH : Input.NONE);
 			run(level, "1 in 1 for 30, then 1 in 8", z -> z < 8 ? 0 : z < 38 ? -(z - 8) * 2 : z < 218 ? -60 - (z - 38) / 4 : -105, 180, 10, tick -> tick < 25 ? Input.PUSH : Input.NONE);
 			// Turns on the flat, where nothing but the edges has a say in what speed is left after them.
@@ -228,13 +251,11 @@ public final class SkiProbe {
 			Input input = inputs.apply(tick);
 			player.setYRot(input.yaw());
 			player.setShiftKeyDown(input.tuck());
-			if (input.jump() && player.onGround()) {
-				player.jumpFromGround();
-			}
+			boolean jump = input.jump() || gathering.test(player.getZ() - Z);
 			aloft = state.airborne ? aloft + 1 : 0;
 			state.weight = weight.applyAsInt(aloft);
 			if (state.skiing) {
-				SkiPhysics.move(player, state, new Vec3(input.left(), 0, input.forward()), input.jump());
+				SkiPhysics.move(player, state, new Vec3(input.left(), 0, input.forward()), jump);
 			}
 			float impact = state.impact;
 			boolean turning = state.flip != 0;

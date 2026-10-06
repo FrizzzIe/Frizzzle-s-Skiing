@@ -45,6 +45,14 @@ public abstract class PlayerMixin extends LivingEntity implements SkiPlayer {
 		}
 	}
 
+	/** A jump on skis is the skis' to make, and is not made by the key going down. */
+	@Inject(method = "jumpFromGround", at = @At("HEAD"), cancellable = true)
+	private void ski$noHop(CallbackInfo ci) {
+		if (SkiPhysics.moves((Player) (Object) this)) {
+			ci.cancel();
+		}
+	}
+
 	@ModifyVariable(method = "causeFallDamage", at = @At("HEAD"), argsOnly = true, ordinal = 0)
 	private float ski$landOnSlope(float distance) {
 		return ski$state.fallDistance((Player) (Object) this, distance);
