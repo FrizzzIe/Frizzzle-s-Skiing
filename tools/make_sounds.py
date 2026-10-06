@@ -57,10 +57,14 @@ def bursts(rng, seconds, rate, attack, decay):
 	return out / np.mean(out)
 
 
-def level(sound, power, ceiling=0.8):
-	"""Brought to a loudness, with the peaks that would not fit rounded off, and room left for what packing adds to them."""
-	sound = sound * power / np.sqrt(np.mean(sound * sound))
-	return ceiling * np.tanh(sound / ceiling)
+def level(sound, power):
+	"""Brought to a loudness: that of the game's own sounds, which are quiet ones."""
+	return sound * power / np.sqrt(np.mean(sound * sound))
+
+
+def swell(rng, seconds, depth):
+	"""A loudness that comes and goes slowly, as it does over ground that is never quite even."""
+	return (1 + depth * noise(rng, seconds, band(0.5, 4))).clip(0.4)
 
 
 def strike(n, attack, decay, delay=0.0):
@@ -76,8 +80,8 @@ def thump(n, start, end, decay):
 	return np.sin(2 * np.pi * np.cumsum(pitch) / RATE) * np.exp(-t / decay)
 
 
-def shot(sound, peak_at=0.85):
-	"""A sound that is played once: as loud as it will go, and ended at nothing."""
+def shot(sound, peak_at=0.5):
+	"""A sound that is played once: brought to a loudness by its peak, and ended at nothing."""
 	n = sound.size
 	fade = round(0.01 * RATE)
 	sound = sound.copy()
@@ -86,70 +90,72 @@ def shot(sound, peak_at=0.85):
 
 
 # What skis sound like running straight, and what the edges add when they are made to cut. Four seconds of each.
+#
+# All of it is kept dull and even. The game's own sounds have next to nothing above a few kHz, and next to them
+# anything brighter is shrill; and a loudness that jumps about within a sound crackles, where it was meant to
+# be the grain of snow.
 
 def glide_snow(rng, s=4.0):
-	"""A soft hiss, a little grainy."""
-	hiss = noise(rng, s, band(1800, 7000, 1.5, 2.5)) + 0.35 * noise(rng, s, band(600, 2500))
-	return level(hiss * grain(rng, s, 20, 120, 0.35) * (1 + 0.2 * noise(rng, s, band(1.5, 9))).clip(0.3), 0.15)
+	"""A soft hush."""
+	hush = noise(rng, s, band(700, 2600, 1, 2.5)) + 0.4 * noise(rng, s, band(200, 800))
+	return level(hush * swell(rng, s, 0.15), 0.06)
 
 
 def edge_snow(rng, s=4.0):
-	"""Brighter and coarser, with snow ground up under it."""
-	hiss = noise(rng, s, band(1500, 9000, 1, 2.5)) + 0.6 * noise(rng, s, band(200, 1200))
-	return level(hiss * grain(rng, s, 15, 90, 0.8) * (1 + 0.2 * noise(rng, s, band(1, 6))).clip(0.3), 0.19)
+	"""Fuller and a little coarser, with snow ground up under it."""
+	hush = noise(rng, s, band(600, 3400, 1, 2.5)) + 0.6 * noise(rng, s, band(120, 600))
+	return level(hush * grain(rng, s, 6, 25, 0.22) * swell(rng, s, 0.15), 0.075)
 
 
 def glide_ice(rng, s=4.0):
-	"""Thin and high, over the hollow rumble of the ice."""
-	hiss = noise(rng, s, band(3500, 10000, 2, 3)) + 0.25 * noise(rng, s, peak(950, 6)) + 0.3 * noise(rng, s, band(60, 220))
-	return level(hiss * grain(rng, s, 8, 60, 0.25), 0.12)
+	"""Thinner than snow, over the hollow rumble of the ice."""
+	hiss = noise(rng, s, band(1400, 3600, 2, 3)) + 0.7 * noise(rng, s, band(60, 220))
+	return level(hiss * swell(rng, s, 0.1), 0.045)
 
 
 def edge_ice(rng, s=4.0):
-	"""Steel dragged across ice: it rings, and it chatters."""
-	ring = lambda f: peak(2900, 5)(f) + 0.8 * peak(4700, 6)(f) + 0.6 * peak(7300, 5)(f) + 0.25 * band(2000, 12000)(f)
-	return level(noise(rng, s, ring) * grain(rng, s, 40, 220, 1.1) * (1 + 0.2 * noise(rng, s, band(1, 6))).clip(0.3), 0.19)
+	"""Steel dragged across ice, with the least of a ring to it and a slow chatter."""
+	scrape = lambda f: band(1000, 3200, 2, 3)(f) * (1 + 0.8 * peak(2000, 2)(f))
+	return level(noise(rng, s, scrape) * grain(rng, s, 8, 35, 0.28) * swell(rng, s, 0.15), 0.06)
 
 
 def glide_grass(rng, s=4.0):
-	"""Blades brushed aside, each a small swish."""
-	blades = noise(rng, s, band(700, 4500, 1.5, 2)) * (0.25 + bursts(rng, s, 60, 0.002, 0.018))
-	return level(blades + 0.15 * noise(rng, s, band(300, 1200)), 0.15)
+	"""Blades brushed aside, so many at once that they run together."""
+	blades = noise(rng, s, band(400, 2000, 1, 2.5)) * (0.5 + bursts(rng, s, 250, 0.008, 0.035))
+	return level(blades + 0.3 * noise(rng, s, band(150, 600)), 0.06)
 
 
 def edge_grass(rng, s=4.0):
-	"""Dragged through it and tearing at it, down to the earth."""
-	tearing = bursts(rng, s, 35, 0.004, 0.04)
-	blades = noise(rng, s, band(350, 3500, 1.5, 1.5)) * (0.2 + tearing)
-	return level(blades + 0.5 * noise(rng, s, band(80, 300)) * (0.3 + tearing), 0.19)
+	"""Dragged through it, down to the earth."""
+	tearing = 0.5 + bursts(rng, s, 150, 0.01, 0.05)
+	blades = noise(rng, s, band(250, 1500, 1, 2.5)) * tearing
+	return level(blades + 0.6 * noise(rng, s, band(70, 250)) * tearing, 0.075)
 
 
 # A pole put in the ground. Each a little different from the last, by the numbers drawn for it.
 
-def pole_snow(rng, s=0.22):
-	"""A crunch."""
+def pole_snow(rng, s=0.25):
+	"""A dull crunch."""
 	n = round(s * RATE)
-	crunch = noise(rng, s, band(1200, 7000)) * strike(n, 0.001, 0.035) * grain(rng, s, 60, 400, 0.9)
-	packed = 0.5 * noise(rng, s, band(500, 2500)) * strike(n, 0.004, 0.06, 0.008)
-	return shot(crunch + packed + 0.6 * thump(n, 140 * rng.uniform(0.9, 1.1), 80, 0.025))
+	crunch = noise(rng, s, band(300, 2000, 1, 2.5)) * strike(n, 0.003, 0.04) * grain(rng, s, 30, 120, 0.3)
+	return shot(crunch + 0.6 * thump(n, 160 * rng.uniform(0.9, 1.1), 90, 0.03))
 
 
-def pole_ice(rng, s=0.18):
-	"""The tick of a steel tip, which rings, and the chips that it knocks loose."""
+def pole_ice(rng, s=0.15):
+	"""The tock of a steel tip, with no more of a ring than ice has."""
 	n = round(s * RATE)
 	t = np.arange(n) / RATE
-	tick = noise(rng, s, band(3000, 14000)) * np.exp(-t / 0.0015)
-	ring = sum(loud * np.sin(2 * np.pi * pitch * rng.uniform(0.94, 1.06) * t + rng.uniform(0, 6.28)) * np.exp(-t / decay)
-			for pitch, decay, loud in ((3400, 0.018, 1.0), (5650, 0.012, 0.6), (8200, 0.008, 0.4)))
-	chips = 0.3 * noise(rng, s, band(4000, 10000)) * strike(n, 0.002, 0.02, 0.004) * grain(rng, s, 80, 500, 0.9)
-	return shot(2 * tick + ring * strike(n, 0.0003, 1) + chips)
+	tick = noise(rng, s, band(1000, 3500, 2, 3)) * strike(n, 0.0005, 0.006)
+	ring = sum(loud * np.sin(2 * np.pi * pitch * rng.uniform(0.94, 1.06) * t) * np.exp(-t / decay)
+			for pitch, decay, loud in ((1700, 0.012, 0.5), (2600, 0.008, 0.25)))
+	return shot(tick + ring * strike(n, 0.0005, 1) + 0.4 * thump(n, 200, 120, 0.012))
 
 
 def pole_grass(rng, s=0.25):
 	"""A soft blow into the earth, through the grass."""
 	n = round(s * RATE)
-	rustle = 0.6 * noise(rng, s, band(500, 3500)) * strike(n, 0.004, 0.05) * grain(rng, s, 40, 300, 0.8)
-	return shot(thump(n, 120 * rng.uniform(0.9, 1.1), 60, 0.04) + rustle)
+	rustle = 0.7 * noise(rng, s, band(250, 1500, 1, 2.5)) * strike(n, 0.005, 0.045)
+	return shot(thump(n, 150 * rng.uniform(0.9, 1.1), 80, 0.04) + rustle)
 
 
 SOUNDS = {

@@ -120,7 +120,7 @@ public final class SkiClient {
 			float force = Math.min(1, 0.3F + slow * 0.45F + uphill * 0.4F) * poles / 2;
 			int ground = SkiSounds.ground(surface);
 			level.playLocalSound(x, y, z, ground < 0 ? under.getSoundType().getHitSound() : SkiSounds.pole(ground), SoundSource.PLAYERS,
-					0.15F + force * 0.6F, (powder ? 0.8F : 1) * (1.3F - force * 0.45F + random.nextFloat() * 0.1F), false);
+					0.12F + force * 0.45F, (powder ? 0.85F : 1) * (1.1F - force * 0.25F + random.nextFloat() * 0.08F), false);
 		}
 		if (state.airborne || state.speed < 0.05) {
 			return;

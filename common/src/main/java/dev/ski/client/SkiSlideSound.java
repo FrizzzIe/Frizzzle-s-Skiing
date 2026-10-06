@@ -22,8 +22,11 @@ public class SkiSlideSound extends AbstractTickableSoundInstance {
 	private static final float STILL = 0.1F, FAST = 0.9F;
 	/** The working of the edges, as {@link SkiClient#edging} has it, that is as loud as it gets. */
 	private static final float HARD = 2.5F;
-	/** How much of the way to what it should be the loudness goes in a tick. */
-	private static final float FOLLOW = 0.4F;
+	/**
+	 * How much of the way to what it should be the loudness goes in a tick. No more than this: the working of the
+	 * edges is as unsteady as the hand that steers them, and a sound that followed it would crackle.
+	 */
+	private static final float FOLLOW = 0.15F;
 	/** How many ticks of silence end it: the skier has gone on to other ground. */
 	private static final int SILENCE = 100;
 
@@ -85,15 +88,15 @@ public class SkiSlideSound extends AbstractTickableSoundInstance {
 			heard = state.amount(1) * (1 - state.air(1)) * Mth.clamp(speed / STILL, 0, 1);
 		}
 		if (edge) {
-			heard *= (float) Math.pow(Mth.clamp(SkiClient.edging(state) / HARD, 0, 1), 0.7) * 0.9F;
-			pitch = 0.85F + run * 0.3F;
+			heard *= (float) Mth.clamp(SkiClient.edging(state) / HARD, 0, 1) * 0.7F;
+			pitch = 0.95F + run * 0.1F;
 		} else {
-			heard *= 0.15F + run * 0.5F;
-			pitch = 0.8F + run * 0.45F;
+			heard *= 0.15F + run * 0.4F;
+			pitch = 0.9F + run * 0.2F;
 		}
 		if (surface == SkiTerrain.Surface.POWDER) {
 			// The skis run in it, out of sight and half out of hearing.
-			pitch *= 0.8F;
+			pitch *= 0.85F;
 		}
 		loud += (heard - loud) * FOLLOW;
 		volume = loud < 0.002F ? 0 : loud;
