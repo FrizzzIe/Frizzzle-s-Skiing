@@ -23,10 +23,11 @@ public class SkiSlideSound extends AbstractTickableSoundInstance {
 	/** The working of the edges, as {@link SkiClient#edging} has it, that is as loud as it gets. */
 	private static final float HARD = 2.5F;
 	/**
-	 * How much of the way to what it should be the loudness goes in a tick. No more than this: the working of the
-	 * edges is as unsteady as the hand that steers them, and a sound that followed it would crackle.
+	 * How much of the way to what it should be the loudness goes in a tick, which it does twice over: once to
+	 * even out what it follows, and once more so as to set off without a start. The working of the edges is as
+	 * unsteady as the hand that steers them, and a sound that kept up with it would be grainy.
 	 */
-	private static final float FOLLOW = 0.15F;
+	private static final float FOLLOW = 0.2F;
 	/** How many ticks of silence end it: the skier has gone on to other ground. */
 	private static final int SILENCE = 100;
 
@@ -36,7 +37,7 @@ public class SkiSlideSound extends AbstractTickableSoundInstance {
 	private final Player player;
 	private final int ground;
 	private final boolean edge;
-	private float loud;
+	private float evened, loud;
 	private int silent;
 
 	private SkiSlideSound(Player player, int ground, boolean edge) {
@@ -98,7 +99,8 @@ public class SkiSlideSound extends AbstractTickableSoundInstance {
 			// The skis run in it, out of sight and half out of hearing.
 			pitch *= 0.85F;
 		}
-		loud += (heard - loud) * FOLLOW;
+		evened += (heard - evened) * FOLLOW;
+		loud += (evened - loud) * FOLLOW;
 		volume = loud < 0.002F ? 0 : loud;
 		silent = volume > 0 ? 0 : silent + 1;
 	}
