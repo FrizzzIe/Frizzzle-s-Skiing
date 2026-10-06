@@ -50,4 +50,8 @@ dependencies {
 
 test {
 	useJUnitPlatform()
+	if (project.hasProperty('skiRouteBenchmark')) {
+		systemProperty 'ski.route.benchmark', 'true'
+		testLogging.showStandardStreams = true
+	}
 }

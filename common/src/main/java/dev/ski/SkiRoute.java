@@ -134,9 +134,13 @@ public final class SkiRoute {
 	/** For each of the moves that there are from a cell: the steps that it is made in, which way it goes, and how far. */
 	private static final byte[][] STEPS = new byte[MOVES][];
 	private static final double[] MOVE_X = new double[MOVES], MOVE_Z = new double[MOVES], MOVE_LENGTH = new double[MOVES];
+	private static final int[] MOVE_CELL_X = new int[MOVES], MOVE_CELL_Z = new int[MOVES];
+	/** Identical initial steps of different moves share their cost and energy, but not their direction. */
+	private static final int[][] PREFIXES = new int[MOVES][];
+	private static final int PREFIX_COUNT;
 
 	static {
-		int[] movesX = new int[MOVES], movesZ = new int[MOVES];
+		int[] movesX = MOVE_CELL_X, movesZ = MOVE_CELL_Z;
 		for (int move = 0; move < 8; move++) {
 			movesX[move] = STEP_X[move];
 			movesZ[move] = STEP_Z[move];
@@ -165,6 +169,21 @@ public final class SkiRoute {
 				atZ = toZ;
 			}
 		}
+		int prefixes = 0;
+		for (int move = 0; move < MOVES; move++) {
+			PREFIXES[move] = new int[STEPS[move].length];
+			for (int step = 0; step < STEPS[move].length; step++) {
+				int shared = -1;
+				for (int before = 0; before < move; before++) {
+					if (STEPS[before].length > step && Arrays.equals(STEPS[move], 0, step + 1, STEPS[before], 0, step + 1)) {
+						shared = PREFIXES[before][step];
+						break;
+					}
+				}
+				PREFIXES[move][step] = shared < 0 ? prefixes++ : shared;
+			}
+		}
+		PREFIX_COUNT = prefixes;
 	}
 
 	/**
@@ -453,6 +472,26 @@ public final class SkiRoute {
 		float[] gradX = country.gradX, gradZ = country.gradZ;
 		double gentle = wish.gentle;
 		int there = wish.there && country.inside(wish.x, wish.z, 0) ? country.at(wish.x, wish.z) : -1;
+		int startX = start % side, startZ = start / side;
+		// Terrain penalties do not depend on how a cell was reached. Keep them in double precision and
+		// retain the original expression order so equal-cost routes still break ties the same way.
+		double[] terrain = new double[side * side];
+		boolean[] stoodOn = new boolean[side * side];
+		float lowest = height[start];
+		for (int cell = 0; cell < terrain.length; cell++) {
+			if (!open(kind[cell])) {
+				continue;
+			}
+			lowest = Math.min(lowest, height[cell]);
+			// In a coarse plan, trust the ground under the skier for a few cells around them. The local
+			// search will check that part block by block when the plan is joined.
+			boolean stood = stoodOn[cell] = scale > 1 && Math.abs(cell % side - startX) <= STOOD && Math.abs(cell / side - startZ) <= STOOD;
+			terrain[cell] = LENGTH + (stood ? 0 : ROUGH * Math.max(0, country.rough[cell] - EVEN) + STEEP * Math.max(0, country.steep[cell] - STEEPEST)
+					+ SLOPED * Math.max(0, country.steep[cell] - gentle)) + NEAR[country.near[cell]] + (kind[cell] == WOODED ? AMONG : 0);
+		}
+		double[] prefixCost = new double[PREFIX_COUNT], prefixEnergy = new double[PREFIX_COUNT];
+		int[] prefixVisit = new int[PREFIX_COUNT];
+		int visit = 0;
 
 		// Each cell twice: come to with the slope to the one hand, which is all there is of one that is not steep,
 		// and to the other.
@@ -476,6 +515,12 @@ public final class SkiRoute {
 			if (Float.intBitsToFloat((int) (next >>> 32)) > cost[come]) {
 				continue;
 			}
+			// With no destination or plan to join, even the lowest ground cannot improve the answer once
+			// its height benefit is spent. All remaining costs are at least this large. Match worth's float
+			// arithmetic here, including its rounding, before comparing with best.
+			if (!wish.there && plan == null && height[start] - lowest - cost[come] <= best) {
+				break;
+			}
 			if (cell == there) {
 				end = come;
 				arrived = true;
@@ -490,43 +535,62 @@ public final class SkiRoute {
 			// Where the ground is not steep there is nothing to be had from going across it at a slant.
 			boolean across = country.steep[cell] > gentle * ACROSS;
 			int moves = across ? MOVES : 8;
+			visit++;
 			moving: for (int move = 0; move < moves; move++) {
+				int endX = cellX + MOVE_CELL_X[move], endZ = cellZ + MOVE_CELL_Z[move];
+				// Every intermediate step lies between the ends in both coordinates.
+				if (endX < 0 || endZ < 0 || endX >= side || endZ >= side) {
+					continue;
+				}
+				int destination = endX + endZ * side;
+				if (!open(kind[destination])) {
+					continue;
+				}
+				float ceiling = country.steep[destination] <= gentle * ACROSS ? cost[2 * destination]
+						: Math.max(cost[2 * destination], cost[2 * destination + 1]);
+				// Every added penalty is nonnegative; neither hand can improve from here.
+				if (cost[come] >= ceiling) {
+					continue;
+				}
 				int at = cell, atX = cellX, atZ = cellZ;
 				double costs = cost[come], left = energy[come], down = 0, beside = 0;
-				boolean stood = false;
-				for (byte step : STEPS[move]) {
+				boolean stood = stoodOn[destination];
+				for (int part = 0; part < STEPS[move].length; part++) {
+					byte step = STEPS[move][part];
 					int stepX = STEP_X[step], stepZ = STEP_Z[step], toX = atX + stepX, toZ = atZ + stepZ;
-					if (toX < 0 || toZ < 0 || toX >= side || toZ >= side) {
-						continue moving;
-					}
 					int to = toX + toZ * side;
-					// A cell of several blocks is as so many steps, each of which may be as high as a step may.
-					double rise = height[to] - height[at];
-					if (!open(kind[to]) || rise > STEP_MOST * scale || rise < (scale > 1 ? -FALL_AWAY * scale : -FALL_MOST - 0.01)) {
+					int prefix = PREFIXES[move][part];
+					if (prefixVisit[prefix] != visit) {
+						prefixVisit[prefix] = visit;
+						prefixCost[prefix] = Double.POSITIVE_INFINITY;
+						// A cell of several blocks is as so many steps, each of which may be as high as a step may.
+						double rise = height[to] - height[at];
+						if (!open(kind[to]) || rise > STEP_MOST * scale || rise < (scale > 1 ? -FALL_AWAY * scale : -FALL_MOST - 0.01)) {
+							continue moving;
+						}
+						// No squeezing between two things that stand corner to corner.
+						if (stepX != 0 && stepZ != 0 && (!open(kind[at + stepX]) || !open(kind[at + stepZ * side]))) {
+							continue moving;
+						}
+						double along = (stepX != 0 && stepZ != 0 ? Mth.SQRT_OF_TWO : 1) * scale;
+						SkiTerrain.Surface surface = SURFACES[country.surface[to]];
+						costs += along * terrain[to] + FALL * Math.max(0, -rise - scale);
+						double glided = glide(left, surface, along, rise);
+						if (!surface.skiable()) {
+							costs += WALKED * along + CLIMBED * Math.max(0, rise);
+							glided = 0;
+						} else if (glided < surface.push * surface.push / 2) {
+							costs += (rise > STEP * scale ? WALKED : POLED) * along + CLIMBED * Math.max(0, rise);
+							glided = rise > STEP * scale ? 0 : surface.push * surface.push / 2;
+						}
+						prefixCost[prefix] = costs;
+						prefixEnergy[prefix] = glided;
+					}
+					costs = prefixCost[prefix];
+					left = prefixEnergy[prefix];
+					if ((float) costs >= ceiling) {
 						continue moving;
 					}
-					// No squeezing between two things that stand corner to corner.
-					if (stepX != 0 && stepZ != 0 && (!open(kind[at + stepX]) || !open(kind[at + stepZ * side]))) {
-						continue moving;
-					}
-					double along = (stepX != 0 && stepZ != 0 ? Mth.SQRT_OF_TWO : 1) * scale;
-					SkiTerrain.Surface surface = SURFACES[country.surface[to]];
-					// In cells of several blocks, what the ground is like where the skier stands is what it is like for
-					// some way off to every side, which may be over the edge of what they stand on: and they are there
-					// already, and the way from there is looked for block by block when it comes to it.
-					stood = scale > 1 && Math.abs(toX - start % side) <= STOOD && Math.abs(toZ - start / side) <= STOOD;
-					costs += along * (LENGTH + (stood ? 0 : ROUGH * Math.max(0, country.rough[to] - EVEN) + STEEP * Math.max(0, country.steep[to] - STEEPEST)
-							+ SLOPED * Math.max(0, country.steep[to] - gentle))
-							+ NEAR[country.near[to]] + (kind[to] == WOODED ? AMONG : 0)) + FALL * Math.max(0, -rise - scale);
-					double glided = glide(left, surface, along, rise);
-					if (!surface.skiable()) {
-						costs += WALKED * along + CLIMBED * Math.max(0, rise);
-						glided = 0;
-					} else if (glided < surface.push * surface.push / 2) {
-						costs += (rise > STEP * scale ? WALKED : POLED) * along + CLIMBED * Math.max(0, rise);
-						glided = rise > STEP * scale ? 0 : surface.push * surface.push / 2;
-					}
-					left = glided;
 					down -= gradX[to] * MOVE_X[move] + gradZ[to] * MOVE_Z[move];
 					beside += gradX[to] * MOVE_Z[move] - gradZ[to] * MOVE_X[move];
 					at = to;
