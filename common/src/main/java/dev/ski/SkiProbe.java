@@ -138,7 +138,10 @@ public final class SkiProbe {
 					tick -> tick < 25 ? Input.PUSH : tick < 60 ? Input.NONE : Input.BRAKE);
 			run(level, "braking on 1 in 8 of half blocks from tick 60", z -> z < 8 ? 0 : -(z - 8) / 4, 160, 5,
 					tick -> tick < 25 ? Input.PUSH : tick < 60 ? Input.NONE : Input.BRAKE);
-			run(level, 40, "braking on 1 in 2 from tick 60, and turned across it at 100", z -> z < 8 ? 0 : -((z - 8) / 2) * 2, 200, 5,
+			run(level, "braking all the way down 1 in 2", z -> z < 8 ? 0 : -((z - 8) / 2) * 2, 260, 10, tick -> tick < 25 ? Input.PUSH : Input.BRAKE);
+			run(level, "1 in 2 for 20, then flat, braking from tick 90", z -> z < 8 ? 0 : z < 48 ? -((z - 8) / 2) * 2 : -40, 220, 5,
+					tick -> tick < 25 ? Input.PUSH : tick < 90 ? Input.NONE : Input.BRAKE);
+			run(level, 40, "braking on 1 in 2 from tick 60, and turned across it at 100",z -> z < 8 ? 0 : -((z - 8) / 2) * 2, 200, 5,
 					tick -> new Input(tick < 25 ? 1 : tick < 60 ? 0 : tick < 130 ? -1 : 0, 0, false, false, tick < 100 ? 0 : -90));
 			run(level, "into a wall", z -> z < 14 ? 0 : 6, 70, 2, tick -> Input.PUSH);
 			run(level, "off a cliff of 6 at speed", z -> z < 8 ? 0 : z < 48 ? -((z - 8) / 2) * 2 : z < 56 ? -40 : z < 100 ? -52 - ((z - 56) / 2) * 2 : -96, 150, 1,

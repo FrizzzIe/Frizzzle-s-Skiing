@@ -103,14 +103,15 @@ public final class SkiPhysics {
 	private static final double PUSH_SPEED = 0.2;
 	/** Below this speed a push also holds against the slope, so that hills can be climbed. */
 	private static final double CLIMB_SPEED = 0.1;
-	/** Braking: speed lost per tick, and the share of the speed lost on top of that. */
-	private static final double BRAKE = 0.008, BRAKE_SHARE = 0.025;
 	/**
-	 * A snowplough holds on a slope that pulls no harder than this. On a steeper one the skis slide on down
-	 * however hard they are pushed out, the faster the steeper it is: at {@link #CREEP} times what the slope
-	 * pulls beyond it. To stand still there, the skis are to be put across the slope.
+	 * A snowplough, which is the first way to slow down that a skier learns and the least of them: the speed
+	 * that it takes off in a tick on level snow, and the share of the speed that it takes on top of that. It
+	 * holds back only so hard, whatever the hill does. So on a slope that pulls no harder than it holds the
+	 * skier comes to a stand, and on a steeper one they go on gathering speed in it, only more slowly than they
+	 * would, up to a speed that is the greater the steeper it is. To stop there, the skis are to be put
+	 * across the way they go.
 	 */
-	private static final double PLOUGH = 0.008, CREEP = 10;
+	private static final double BRAKE = 0.009, BRAKE_SHARE = 0.008;
 	private static final double SIDESTEP = 0.06;
 	/** The speed from which the skier tucks when pushing on. */
 	private static final double TUCK_SPEED = 0.25;
@@ -307,7 +308,8 @@ public final class SkiPhysics {
 
 			// The edges: skis go the way they point, for as much as the snow holds them to it, and it holds the
 			// less the steeper it is, as there is the less of the skier's weight on it.
-			double slipping = Math.abs(across), grip = GRIP * surface.grip / Math.sqrt(1 + state.gradX * state.gradX + state.gradZ * state.gradZ);
+			double weight = 1 / Math.sqrt(1 + state.gradX * state.gradX + state.gradZ * state.gradZ);
+			double slipping = Math.abs(across), grip = GRIP * surface.grip * weight;
 			state.skid = slipping;
 			state.drifting |= slipping > LOOSE * grip;
 			double holds = state.drifting && !back ? DRIFT * grip : grip;
@@ -337,11 +339,10 @@ public final class SkiPhysics {
 					state.tucking |= along > TUCK_SPEED;
 				}
 			} else if (back) {
-				// A snowplough, which also holds on a gentle slope: as much as there is for it to bite on.
-				double fast = Math.abs(along), down = Math.max(0, pull * Math.signum(along)), bite = Math.min(1, surface.grip);
-				double creep = CREEP * Math.max(0, down - PLOUGH * bite);
+				// A snowplough: it holds back as hard as there is for it to bite on, and has the hill to hold back with that.
+				double fast = Math.abs(along), bite = Math.min(1, surface.grip) * weight;
 				state.braking = fast > 0.05;
-				along -= Math.copySign(Math.min(Math.max(0, fast - creep), (BRAKE + BRAKE_SHARE * fast + down) * bite), along);
+				along -= Math.copySign(Math.min(fast, (BRAKE + BRAKE_SHARE * fast) * bite), along);
 			}
 			if (Math.abs(input.x) > 1.0E-3 && Math.abs(along) < PUSH_SPEED && Math.abs(across) < SIDESTEP) {
 				across = -Math.signum(input.x) * SIDESTEP;
