@@ -55,6 +55,8 @@ public class SkiNeoForgeClient {
 		event.register(SkiClient.STOW);
 		event.register(SkiClient.LEAN_FORWARD);
 		event.register(SkiClient.LEAN_BACK);
+		event.register(SkiClient.LEAN_LEFT);
+		event.register(SkiClient.LEAN_RIGHT);
 		event.register(SkiGuide.ROUTE);
 		event.register(SkiMap.MAP);
 	}

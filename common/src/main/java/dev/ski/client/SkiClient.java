@@ -14,6 +14,7 @@ import dev.ski.SkiTerrain;
 import dev.ski.SkisItem;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.particles.BlockParticleOption;
 import net.minecraft.core.particles.ParticleOptions;
 import net.minecraft.core.particles.ParticleTypes;
@@ -28,7 +29,7 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
 
-/** What skiing throws up and sounds like, and the keys that a skier has. */
+/** What skiing throws up and sounds like, the keys that a skier has, and what they are told of what they have landed. */
 public final class SkiClient {
 	static final String KEYS = "key.categories.ski";
 	/** Steps out of the skis, to walk with them carried, and back into them. */
@@ -36,14 +37,17 @@ public final class SkiClient {
 	/** Throw the weight forward and back, which in the air turns the skier over: the buttons on the side of a mouse. */
 	public static final KeyMapping LEAN_FORWARD = new KeyMapping("key.ski.lean_forward", InputConstants.Type.MOUSE, GLFW.GLFW_MOUSE_BUTTON_5, KEYS);
 	public static final KeyMapping LEAN_BACK = new KeyMapping("key.ski.lean_back", InputConstants.Type.MOUSE, GLFW.GLFW_MOUSE_BUTTON_4, KEYS);
+	/** Throw it to a side, which in the air turns them over sideways. */
+	public static final KeyMapping LEAN_LEFT = new KeyMapping("key.ski.lean_left", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_Z, KEYS);
+	public static final KeyMapping LEAN_RIGHT = new KeyMapping("key.ski.lean_right", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_V, KEYS);
 	/** Set by the loader: tells the server that the player wants out of their skis, or back into them. */
 	@Nullable
 	public static Runnable stow;
 	/** Set by the loader: tells the server how far over the player has turned, for all who see them to be told. */
 	@Nullable
 	public static Consumer<SkiFlipPayload> tell;
-	/** How far over the server was last told that the player is, in degrees, and what is as good as upright. */
-	private static float told;
+	/** How far over the server was last told that the player is, forwards and sideways, in degrees, and what is as good as upright. */
+	private static float told, toldWheel;
 	private static final float UPRIGHT = 0.1F;
 
 	/** The speed from which a pole is put in only lightly, and the slope, in degrees, up which it is put in as hard as can be. */
@@ -63,7 +67,6 @@ public final class SkiClient {
 
 	/** Called each tick for the player of this client, before they are moved. */
 	public static void keys(Player player) {
-		SkiState.of(player).weight = (LEAN_FORWARD.isDown() ? 1 : 0) - (LEAN_BACK.isDown() ? 1 : 0);
 		while (STOW.consumeClick()) {
 			if (stow != null && SkisItem.carriedBy(player)) {
 				stow.run();
@@ -71,6 +74,55 @@ public final class SkiClient {
 		}
 		SkiGuide.tick(player);
 		SkiMap.tick(player);
+	}
+
+	/**
+	 * Called each tick for the player of this client, when the keys that the game moves them by have been read:
+	 * which way they throw their weight, by the keys for that, and whatever their sticks have to say.
+	 */
+	public static void sticks(LocalPlayer player) {
+		SkiState state = SkiState.of(player);
+		state.weight = (LEAN_FORWARD.isDown() ? 1 : 0) - (LEAN_BACK.isDown() ? 1 : 0);
+		state.side = (LEAN_RIGHT.isDown() ? 1 : 0) - (LEAN_LEFT.isDown() ? 1 : 0);
+		state.plough = 1;
+		state.eased = false;
+		SkiRadio.tick(player, state, player.input);
+	}
+
+	/**
+	 * What a skier is told that they landed, by the name that it goes by where it has one.
+	 *
+	 * @param flips  the turns head over heels, forwards if positive
+	 * @param rolls  the turns over sideways, to the right if positive
+	 * @param spun   how far round the skis were turned, in degrees
+	 * @param corked whether that was done leaning well over: forwards if 1, any other way if -1
+	 * @return null if it was nothing to speak of
+	 */
+	@Nullable
+	static Component trick(int flips, int rolls, int spun, int corked) {
+		int round = Math.abs(spun);
+		if (flips != 0 && rolls == 0 && round > 0) {
+			// Over and round at once.
+			Component named = Component.translatable(flips > 0 ? "message.ski.misty" : "message.ski.rodeo", round);
+			return Math.abs(flips) > 1 ? Component.translatable("message.ski.times", named, Math.abs(flips)) : named;
+		}
+		if (flips == 0 && rolls == 0 && corked != 0 && round >= 360) {
+			// Round, and not upright for it, but never right over.
+			return Component.translatable(corked > 0 ? "message.ski.bio" : "message.ski.cork", round);
+		}
+		Component told = null;
+		if (flips != 0) {
+			told = Component.translatable(flips > 0 ? "message.ski.front_flip" : "message.ski.back_flip", Math.abs(flips));
+		}
+		if (rolls != 0) {
+			Component rolled = Component.translatable(rolls > 0 ? "message.ski.right_flip" : "message.ski.left_flip", Math.abs(rolls));
+			told = told == null ? rolled : Component.translatable("message.ski.and", told, rolled);
+		}
+		if (round > 0) {
+			Component turned = Component.translatable("message.ski.spin", round);
+			told = told == null ? turned : Component.translatable("message.ski.and", told, turned);
+		}
+		return told;
 	}
 
 	/**
@@ -85,10 +137,11 @@ public final class SkiClient {
 	private static void tick(Player player, SkiState state) {
 		if (player.isLocalPlayer() && tell != null) {
 			// What is left of a turn after landing fades for far longer than it can be seen to.
-			float flip = Math.abs(state.flip) < UPRIGHT ? 0 : state.flip;
-			if (flip != told) {
-				tell.accept(new SkiFlipPayload(player.getId(), flip));
+			float flip = Math.abs(state.flip) < UPRIGHT ? 0 : state.flip, wheel = Math.abs(state.wheel) < UPRIGHT ? 0 : state.wheel;
+			if (flip != told || wheel != toldWheel) {
+				tell.accept(new SkiFlipPayload(player.getId(), flip, wheel));
 				told = flip;
+				toldWheel = wheel;
 			}
 		}
 		if (player.isLocalPlayer() && SkiSounds.over(wind)) {
@@ -121,9 +174,11 @@ public final class SkiClient {
 		if (state.crashed) {
 			level.playLocalSound(x, y, z, SoundEvents.PLAYER_BIG_FALL, SoundSource.PLAYERS, 0.8F, 0.8F + random.nextFloat() * 0.2F, false);
 		}
-		if (player.isLocalPlayer() && (state.crashed || state.landed != 0)) {
-			player.displayClientMessage(state.crashed ? Component.translatable("message.ski.crashed")
-					: Component.translatable(state.landed > 0 ? "message.ski.front_flip" : "message.ski.back_flip", Math.abs(state.landed)), true);
+		if (player.isLocalPlayer()) {
+			Component did = state.crashed ? Component.translatable("message.ski.crashed") : trick(state.landed, state.rolled, state.spun, state.corked);
+			if (did != null) {
+				player.displayClientMessage(did, true);
+			}
 		}
 		int poles = (SkiState.pole(player, InteractionHand.MAIN_HAND) ? 1 : 0) + (SkiState.pole(player, InteractionHand.OFF_HAND) ? 1 : 0);
 		if (state.struck && poles > 0) {

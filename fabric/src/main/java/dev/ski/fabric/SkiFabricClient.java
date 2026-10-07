@@ -28,6 +28,8 @@ public class SkiFabricClient implements ClientModInitializer {
 		KeyBindingHelper.registerKeyBinding(SkiClient.STOW);
 		KeyBindingHelper.registerKeyBinding(SkiClient.LEAN_FORWARD);
 		KeyBindingHelper.registerKeyBinding(SkiClient.LEAN_BACK);
+		KeyBindingHelper.registerKeyBinding(SkiClient.LEAN_LEFT);
+		KeyBindingHelper.registerKeyBinding(SkiClient.LEAN_RIGHT);
 		KeyBindingHelper.registerKeyBinding(SkiGuide.ROUTE);
 		KeyBindingHelper.registerKeyBinding(SkiMap.MAP);
 		SkiClient.stow = () -> {

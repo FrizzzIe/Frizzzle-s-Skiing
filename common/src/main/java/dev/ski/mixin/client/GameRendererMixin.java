@@ -8,18 +8,24 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 import dev.ski.client.SkiCamera;
+import dev.ski.client.SkiRadio;
 import net.minecraft.client.Camera;
 import net.minecraft.client.renderer.GameRenderer;
 
 /**
  * Hands the camera to the skis after everyone else has had their say on it, and before the first thing is
- * made of it: the matrix that the world is drawn with.
+ * made of it: the matrix that the world is drawn with. And has the sticks of a skier read before any of that.
  */
 @Mixin(GameRenderer.class)
 public abstract class GameRendererMixin {
 	@Shadow
 	@Final
 	private Camera mainCamera;
+
+	@Inject(method = "render", at = @At("HEAD"))
+	private void ski$readSticks(CallbackInfo ci) {
+		SkiRadio.frame();
+	}
 
 	@Inject(method = "renderLevel", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/Camera;rotation()Lorg/joml/Quaternionf;"))
 	private void ski$moveCamera(CallbackInfo ci) {

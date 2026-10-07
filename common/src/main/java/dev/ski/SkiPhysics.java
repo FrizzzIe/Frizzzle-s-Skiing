@@ -143,9 +143,36 @@ public final class SkiPhysics {
 	 * gets to. Let go, the skier keeps this share of the turning each tick, and so stays as they are.
 	 */
 	private static final float SPIN = 2, SPIN_MOST = 18, SPIN_KEPT = 0.6F;
+	/** A skier who is tucked up turns over this much faster than one who is not: there is less of them to turn. */
+	private static final float SPIN_TUCK = 1.4F;
 	/** Up to this far from upright the skis take a landing, and what is left of the speed when they do not. */
 	private static final float UPRIGHT = 55;
 	private static final double TUMBLE = 0.3;
+	/** Having leant this far over in a flight that turned the skis right round, and come upright again, is a trick with a name to it. */
+	private static final float CORKED = 45;
+	/** Skis that came down this far short of another half turn round are taken to have made it. */
+	private static final float SHORT = 45;
+
+	/**
+	 * The turning over that a skier has a tick on, who had {@code now} of it and asks for {@code asked}. More of
+	 * it comes {@link #SPIN} at a time, and what there is too much of goes as it does when none is asked for.
+	 */
+	static float spin(float now, float asked) {
+		if (now * asked >= 0 && Math.abs(now) > Math.abs(asked)) {
+			return asked + (now - asked) * SPIN_KEPT;
+		}
+		return Mth.approach(now, asked, SPIN);
+	}
+
+	/** How far round skis are taken to have been turned in the air that were turned {@code round}, in degrees: so many half turns. */
+	static int spun(float round) {
+		return 180 * (int) ((Math.abs(round) + SHORT) / 180) * (round < 0 ? -1 : 1);
+	}
+
+	/** How far from upright a skier is who has turned over so far forwards and so far sideways, in degrees. */
+	static float askew(float flip, float wheel) {
+		return (float) Math.acos(Mth.clamp(Math.cos(flip * Mth.DEG_TO_RAD) * Math.cos(wheel * Mth.DEG_TO_RAD), -1, 1)) * Mth.RAD_TO_DEG;
+	}
 
 	/** How far the legs reach: that far off the ground the skis still hold. */
 	private static final double LEGS = 0.25;
@@ -207,6 +234,9 @@ public final class SkiPhysics {
 			state.from = state.low = state.height;
 			state.surface = SkiTerrain.Surface.SNOW;
 			state.flip = state.spin = 0;
+			state.wheel = state.wheeling = 0;
+			state.launched = state.heading;
+			state.askew = 0;
 			state.gather = 0;
 			state.aloft = 0;
 			state.sprung = state.airborne;
@@ -240,7 +270,7 @@ public final class SkiPhysics {
 				state.gather = Math.min(1, state.gather + 1.0 / GATHER);
 			}
 		} else {
-			if (state.gather > 0 && springy) {
+			if (state.gather > 0 && springy && !state.eased) {
 				state.climb += Mth.lerp(state.gather, JUMP, JUMP_MOST);
 				state.contact = false;
 				state.airborne = true;
@@ -261,17 +291,26 @@ public final class SkiPhysics {
 		double headX = -Mth.sin(yaw), headZ = Mth.cos(yaw);
 		double rightX = -headZ, rightZ = headX;
 
-		// Weight thrown forward or back in the air turns the skier over.
+		// Weight thrown forward or back in the air turns the skier over, and thrown to a side, over sideways: as
+		// fast as it is thrown hard.
 		if (state.airborne) {
-			if (state.weight != 0) {
-				state.spin = Mth.clamp(state.spin + state.weight * SPIN, -SPIN_MOST, SPIN_MOST);
-			} else {
-				state.spin *= SPIN_KEPT;
-			}
+			float most = SPIN_MOST * (player.isShiftKeyDown() ? SPIN_TUCK : 1);
+			state.spin = spin(state.spin, Mth.clamp(state.weight, -1, 1) * most);
+			state.wheeling = spin(state.wheeling, Mth.clamp(state.side, -1, 1) * most);
 			state.flip += state.spin;
+			state.wheel += state.wheeling;
+			float leant = askew(state.flip, state.wheel);
+			if (leant > Math.abs(state.askew)) {
+				// Which way they went over is told from how they began to: upside down is neither way.
+				boolean forwards = leant > 90 ? state.askew > 0 : Mth.sin(state.flip * Mth.DEG_TO_RAD) > Math.abs(Mth.sin(state.wheel * Mth.DEG_TO_RAD));
+				state.askew = forwards ? leant : -leant;
+			}
 		} else {
-			state.spin = 0;
+			state.spin = state.wheeling = 0;
 			state.flip *= 0.6F;
+			state.wheel *= 0.6F;
+			state.launched = state.heading;
+			state.askew = 0;
 		}
 
 		boolean forward = input.z > 1.0E-3, back = input.z < -1.0E-3;
@@ -350,7 +389,7 @@ public final class SkiPhysics {
 				// A snowplough: it holds back as hard as there is for it to bite on, and has the hill to hold back with that.
 				double fast = Math.abs(along), bite = Math.min(1, surface.grip) * weight;
 				state.braking = fast > 0.05;
-				along -= Math.copySign(Math.min(fast, (BRAKE + BRAKE_SHARE * fast) * bite), along);
+				along -= Math.copySign(Math.min(fast, (BRAKE + BRAKE_SHARE * fast) * bite * Mth.clamp(state.plough, 0, 1)), along);
 			}
 			if (Math.abs(input.x) > 1.0E-3 && Math.abs(along) < PUSH_SPEED && Math.abs(across) < SIDESTEP) {
 				across = -Math.signum(input.x) * SIDESTEP;
@@ -508,18 +547,31 @@ public final class SkiPhysics {
 				}
 			}
 			if (state.airborne) {
-				float off = Mth.wrapDegrees(state.flip);
-				if (Math.abs(off) > UPRIGHT) {
+				float off = Mth.wrapDegrees(state.flip), sideways = Mth.wrapDegrees(state.wheel);
+				int flips = Math.round((state.flip - off) / 360), wheels = Math.round((state.wheel - sideways) / 360);
+				if (Math.abs(off) > 90 && Math.abs(sideways) > 90) {
+					// Counted as the half turns that they were, and not as the whole ones that they were not.
+					flips = (int) (state.flip / 360);
+					wheels = (int) (state.wheel / 360);
+					float[] put = state.about(player, off, sideways);
+					off = put[0];
+					sideways = put[1];
+				}
+				if (askew(off, sideways) > UPRIGHT) {
 					// Down on anything but the skis: a fall, and the skier picks themselves up out of it.
 					state.crashed = true;
 					state.impact = Math.max(state.impact, 0.8F);
 					vx *= TUMBLE;
 					vz *= TUMBLE;
 				} else {
-					state.landed = Math.round((state.flip - off) / 360);
+					state.landed = flips;
+					state.rolled = wheels;
+					state.spun = spun(state.heading - state.launched);
+					state.corked = Math.abs(state.askew) < CORKED ? 0 : state.askew > 0 ? 1 : -1;
 				}
 				state.flip = off;
-				state.spin = 0;
+				state.wheel = sideways;
+				state.spin = state.wheeling = 0;
 			}
 			state.contact = true;
 			state.airborne = false;

@@ -9,6 +9,7 @@ import org.spongepowered.asm.mixin.Unique;
 
 import dev.ski.SkiState;
 import dev.ski.client.SkiCamera;
+import dev.ski.client.SkiConfig;
 import dev.ski.client.SkiPose;
 import net.minecraft.client.Camera;
 import net.minecraft.util.Mth;
@@ -93,10 +94,12 @@ public abstract class CameraMixin implements SkiCamera {
 		// Leaning right turns the view clockwise; landing nods the head.
 		rotation.rotateZ(-(roll * ROLL + shake * 0.25F) * Mth.DEG_TO_RAD);
 		rotation.rotateX(-compress * 0.15F);
-		float flip = state.flip(partialTick);
-		if (flip != 0) {
-			// Turning over: the head goes round the middle of the body, and looks where that points it.
-			Quaternionf over = new Quaternionf().rotationAxis(flip * Mth.DEG_TO_RAD, (float) headZ, 0, (float) -headX);
+		float flip = state.flip(partialTick), wheel = state.wheel(partialTick);
+		if ((flip != 0 || wheel != 0) && !SkiConfig.level) {
+			// Turning over: the head goes round the middle of the body, and looks where that points it. Forwards,
+			// and then sideways about the way that leaves the body facing.
+			Quaternionf over = new Quaternionf().rotationAxis(flip * Mth.DEG_TO_RAD, (float) headZ, 0, (float) -headX)
+					.rotateAxis(wheel * Mth.DEG_TO_RAD, (float) headX, 0, (float) headZ);
 			Vector3f arm = new Vector3f((float) (position.x - Mth.lerp(partialTick, player.xo, player.getX())),
 					(float) (position.y - Mth.lerp(partialTick, player.yo, player.getY()) - lift - SkiPose.MIDDLE),
 					(float) (position.z - Mth.lerp(partialTick, player.zo, player.getZ())));

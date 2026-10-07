@@ -45,6 +45,12 @@ public class SkiConfigScreen extends Screen {
 		addRenderableWidget(CycleButton.onOffBuilder(SkiConfig.minimap).create(width / 2 - WIDTH / 2, y, HALF, 20, Component.translatable("option.ski.minimap"),
 				(button, shown) -> SkiConfig.minimap = shown));
 		addRenderableWidget(new Snow(width / 2 + WIDTH / 2 - HALF, y));
+		addRenderableWidget(CycleButton.booleanBuilder(Component.translatable("option.ski.view.level"), Component.translatable("option.ski.view.over")).withInitialValue(SkiConfig.level)
+				.create(width / 2 - WIDTH / 2, y + 24, HALF, 20, Component.translatable("option.ski.view"), (button, level) -> SkiConfig.level = level));
+		addRenderableWidget(Button.builder(Component.translatable("option.ski.radio.open"), button -> {
+			SkiConfig.save();
+			minecraft.setScreen(new SkiRadioScreen(this));
+		}).bounds(width / 2 + WIDTH / 2 - HALF, y + 24, HALF, 20).build());
 		addRenderableWidget(Button.builder(CommonComponents.GUI_DONE, button -> onClose()).bounds(width / 2 - 100, height - 30, 200, 20).build());
 	}
 

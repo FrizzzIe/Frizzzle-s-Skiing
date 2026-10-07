@@ -14,7 +14,7 @@ import net.minecraft.world.entity.player.Player;
  *
  * <p>Next to nothing here is sent over the network. The player's own client runs the physics; for everyone
  * else, and on the server, the state is worked out from how the player is seen to move. All but how far over
- * they have turned in the air, which their client has to tell: see {@link SkiFlipPayload}.
+ * they have turned in the air, forwards and sideways, which their client has to tell: see {@link SkiFlipPayload}.
  */
 public final class SkiState {
 	/**
@@ -80,14 +80,29 @@ public final class SkiState {
 	public float impact;
 	/** The impact of the last tick, left for the client hook. */
 	public float hit;
-	/** Which way the skier throws their weight: 1 forward, -1 back. Set by the client that moves them, from its keys. */
-	public int weight;
+	/**
+	 * Which way the skier throws their weight, and how hard: forward up to 1 and back down to -1, and to the
+	 * right up to 1 and to the left down to -1. Set by the client that moves them, from its keys, which are all
+	 * or nothing, or from the sticks of a radio, which are not.
+	 */
+	public float weight, side;
+	/** Whether the skier lets their legs up slowly, having bent them for a jump, and so does not make it. Set as {@link #weight} is. */
+	public boolean eased;
+	/** How far the skis are turned in when the skier brakes, and so how hard they do, from 0 to 1. Set as {@link #weight} is. */
+	public float plough = 1;
 	/** How far over forwards the skier has turned since leaving the ground, in degrees, and by how much a tick. */
 	public float flip, spin;
-	/** How far over the client that moves the skier says that they have turned: what {@link #flip} is, seen from outside. */
-	public float told;
-	/** The turns head over heels that were landed this tick, forwards if positive, and whether it was not the skis that landed. */
-	public int landed;
+	/** How far over to the right they have turned, about the way that they face when turned over forwards, and by how much a tick. */
+	public float wheel, wheeling;
+	/** How far over the client that moves the skier says that they have turned: what {@link #flip} and {@link #wheel} are, seen from outside. */
+	public float told, toldWheel;
+	/**
+	 * What was landed this tick: the turns head over heels, forwards if positive; the turns over sideways, to
+	 * the right if positive; how far round the skis were turned, in degrees and to the nearest half turn, to the
+	 * right if positive; and whether that was done leaning well over, forwards if 1 and any other way if -1.
+	 */
+	public int landed, rolled, spun, corked;
+	/** Whether it was not the skis that landed. */
 	public boolean crashed;
 
 	// What the physics keeps.
@@ -120,6 +135,10 @@ public final class SkiState {
 	/** For how many ticks the skier has been in the air, and whether it was a jump that took them there. */
 	int aloft;
 	boolean sprung;
+	/** The way the skis pointed when they were last on the ground. */
+	float launched;
+	/** The furthest from upright that the skier has been in this flight, in degrees: more than none if that was mostly forwards, less if not. */
+	float askew;
 
 	// What is drawn, with the values of the tick before to interpolate from.
 
@@ -131,6 +150,7 @@ public final class SkiState {
 	private float slid, slidO;
 	private float air, airO;
 	private float over, overO;
+	private float aside, asideO;
 	private float sunk, sunkO;
 	private float rush, rushO;
 	private float compress, compressO, compressSpeed;
@@ -204,7 +224,8 @@ public final class SkiState {
 			// Edges that hold push as hard as the turn takes, and edges that slide push against the slide.
 			held = speed * turn * Mth.DEG_TO_RAD - Mth.clamp(slide, -PUSHED, PUSHED);
 			flip = told;
-			spin = 0;
+			wheel = toldWheel;
+			spin = wheeling = 0;
 			gather = 0;
 			braking = false;
 			tucking = player.isCrouching();
@@ -257,6 +278,8 @@ public final class SkiState {
 		// A turn that has been landed is counted off, which is nothing to draw.
 		overO = over + 360 * Math.round((flip - over) / 360);
 		over = flip;
+		asideO = aside + 360 * Math.round((wheel - aside) / 360);
+		aside = wheel;
 
 		if (player.level().isClientSide) {
 			draw(player, y, moved);
@@ -265,7 +288,7 @@ public final class SkiState {
 			}
 		}
 		impact = 0;
-		landed = 0;
+		landed = rolled = spun = corked = 0;
 		crashed = false;
 
 		System.arraycopy(pastX, 0, pastX, 1, HISTORY - 1);
@@ -279,6 +302,26 @@ public final class SkiState {
 		lastClimb = climb;
 		wasAirborne = airborne;
 		seen = true;
+	}
+
+	/**
+	 * Half over forwards and half over sideways is the right way up and facing the other way. A skier who comes
+	 * down so is said to face that way from here on, and to have turned over by what is left, which is the same
+	 * thing put another way: so what is drawn of them is put that way too, and nothing is seen of it. Where they
+	 * faced when they left the ground is left as it was, for that half turn round to be one that they made.
+	 *
+	 * @return how far over forwards and how far over sideways they are, put that way
+	 */
+	float[] about(Player player, float off, float sideways) {
+		heading += 180;
+		over = Mth.wrapDegrees(180 - over);
+		aside = Mth.wrapDegrees(aside - 180);
+		player.setYRot(player.getYRot() + 180);
+		player.yRotO += 180;
+		player.yBodyRotO += 180;
+		player.yHeadRot += 180;
+		player.yHeadRotO += 180;
+		return new float[] {Mth.wrapDegrees(180 - off), Mth.wrapDegrees(sideways - 180)};
 	}
 
 	/** Turns the body the way the skis point, which is not always the way the player happens to be moving. */
@@ -377,7 +420,7 @@ public final class SkiState {
 		// Skis that slide sideways are side by side, however hard they brake: it is one or the other.
 		float slides = skiing && !airborne ? (float) Mth.clamp((Math.abs(slide) - SLIDES) / SLIDING, 0, 1) : 0;
 		slid += (slides - slid) * 0.3F;
-		brake = Mth.approach(brake, skiing && braking && !airborne ? 1 - slides : 0, 0.2F);
+		brake = Mth.approach(brake, skiing && braking && !airborne ? (1 - slides) * Mth.clamp(running ? plough : 1, 0, 1) : 0, 0.2F);
 		air = Mth.approach(air, skiing && airborne ? 1 : 0, 0.2F);
 		sunk += ((skiing && !airborne && SkiTerrain.surface(player) == SkiTerrain.Surface.POWDER ? POWDER : 0) - sunk) * 0.3F;
 		rush += ((float) speed - rush) * 0.3F;
@@ -481,6 +524,11 @@ public final class SkiState {
 	/** How far the skier is turned over forwards, in degrees. */
 	public float flip(float partialTick) {
 		return Mth.lerp(partialTick, overO, over);
+	}
+
+	/** How far the skier is turned over to the right, in degrees: about the way that they face, turned over forwards as they are. */
+	public float wheel(float partialTick) {
+		return Mth.lerp(partialTick, asideO, aside);
 	}
 
 	/** How much the skier has kept of what hills gave and snow took, from none to all there can be: see {@link SkiPhysics#SAVED}. */

@@ -62,6 +62,8 @@ public final class SkiProbe {
 	private static int stone = Integer.MAX_VALUE;
 	/** Which way the skier throws their weight, by how many ticks they have been in the air. */
 	private static IntUnaryOperator weight = aloft -> 0;
+	/** And to which side, to the right if positive. */
+	private static IntUnaryOperator side = aloft -> 0;
 	/** Where along the piste the skier holds the key to jump down, whatever else they are told. */
 	private static DoublePredicate gathering = z -> false;
 	/** What the skier has in their hands, where a pole would be. */
@@ -234,6 +236,19 @@ public final class SkiProbe {
 			run(level, "weight forward all the way down", steepKicker, 185, 200, tick -> tick < 25 ? Input.PUSH : Input.NONE);
 			run(level, "weight forward in a hop on the flat", z -> 0, 90, 200, tick -> new Input(tick < 50 ? 1 : 0, 0, tick == 50, false, 0));
 			weight = aloft -> 0;
+			side = aloft -> aloft > 0 && aloft <= 22 ? 1 : 0;
+			run(level, "side flip: weight to the right for the first 22 ticks of the flight", steepKicker, 185, 200, tick -> tick < 25 ? Input.PUSH : Input.NONE);
+			side = aloft -> aloft > 0 && aloft <= 8 ? -1 : 0;
+			run(level, "left half way over sideways: weight to the left for 8 ticks", steepKicker, 185, 200, tick -> tick < 25 ? Input.PUSH : Input.NONE);
+			weight = aloft -> aloft > 0 && aloft <= 13 ? 1 : 0;
+			side = aloft -> aloft > 13 && aloft <= 26 ? 1 : 0;
+			run(level, "half over forwards and then half over sideways, which is the right way up and the other way round", steepKicker, 185, 200,
+					tick -> tick < 25 ? Input.PUSH : Input.NONE);
+			weight = aloft -> aloft > 0 && aloft <= 22 ? -1 : 0;
+			side = aloft -> aloft > 0 && aloft <= 22 ? 1 : 0;
+			run(level, "over backwards and sideways at once", steepKicker, 185, 200, tick -> tick < 25 ? Input.PUSH : Input.NONE);
+			weight = aloft -> 0;
+			side = aloft -> 0;
 			surface = Blocks.PACKED_ICE;
 			run(level, "ice, flat: push 60, coast 100, brake", z -> 0, 220, 10, tick -> tick < 60 ? Input.PUSH : tick < 160 ? Input.NONE : Input.BRAKE);
 			run(level, "ice, 1 in 2 for 20, then flat for 190", z -> z < 8 ? 0 : z < 48 ? -((z - 8) / 2) * 2 : -40, 400, 20, tick -> tick < 25 ? Input.PUSH : Input.NONE);
@@ -343,14 +358,17 @@ public final class SkiProbe {
 			boolean jump = input.jump() || gathering.test(player.getZ() - Z);
 			aloft = state.airborne ? aloft + 1 : 0;
 			state.weight = weight.applyAsInt(aloft);
+			state.side = side.applyAsInt(aloft);
 			if (state.skiing) {
 				SkiPhysics.move(player, state, new Vec3(input.left(), 0, input.forward()), jump);
 			}
 			float impact = state.impact;
 			boolean turning = state.flip != 0;
-			if (state.crashed || state.landed != 0 || Math.abs(state.spin) > 0.5F && tick % 4 == 0) {
-				Ski.LOGGER.info("[probe] turn over: tick {}, {} ticks aloft, at {} going {} a tick{}", tick, aloft, String.format("%.0f", state.flip), String.format("%.1f", state.spin),
-						state.crashed ? ", crashed" : state.landed != 0 ? ", landed " + state.landed : "");
+			boolean down = state.crashed || state.landed != 0 || state.rolled != 0 || state.spun != 0;
+			if (down || (Math.abs(state.spin) > 0.5F || Math.abs(state.wheeling) > 0.5F) && tick % 4 == 0) {
+				Ski.LOGGER.info("[probe] turn over: tick {}, {} ticks aloft, at {} going {} a tick, sideways at {} going {}{}", tick, aloft, String.format("%.0f", state.flip),
+						String.format("%.1f", state.spin), String.format("%.0f", state.wheel), String.format("%.1f", state.wheeling),
+						state.crashed ? ", crashed" : down ? ", landed " + state.landed + " over, " + state.rolled + " sideways, " + state.spun + " round, corked " + state.corked : "");
 			}
 			state.tick(player);
 			if (state.struck) {

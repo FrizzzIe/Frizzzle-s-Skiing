@@ -15,21 +15,25 @@ import net.minecraft.world.level.Level;
  *
  * @param skier the id of the player, which is whoever sent it when a client did
  * @param flip  as {@link SkiState#flip}
+ * @param wheel as {@link SkiState#wheel}
  */
-public record SkiFlipPayload(int skier, float flip) implements CustomPacketPayload {
+public record SkiFlipPayload(int skier, float flip, float wheel) implements CustomPacketPayload {
 	public static final Type<SkiFlipPayload> TYPE = new Type<>(Ski.id("flip"));
 	public static final StreamCodec<ByteBuf, SkiFlipPayload> CODEC = StreamCodec.composite(
-			ByteBufCodecs.VAR_INT, SkiFlipPayload::skier, ByteBufCodecs.FLOAT, SkiFlipPayload::flip, SkiFlipPayload::new);
+			ByteBufCodecs.VAR_INT, SkiFlipPayload::skier, ByteBufCodecs.FLOAT, SkiFlipPayload::flip, ByteBufCodecs.FLOAT, SkiFlipPayload::wheel, SkiFlipPayload::new);
 
 	/** What a server passes on of this, having had it from a player: nobody turns over who is not on skis. */
 	public SkiFlipPayload from(Player player) {
-		return new SkiFlipPayload(player.getId(), SkisItem.wornBy(player) && Float.isFinite(flip) ? flip : 0);
+		boolean worn = SkisItem.wornBy(player);
+		return new SkiFlipPayload(player.getId(), worn && Float.isFinite(flip) ? flip : 0, worn && Float.isFinite(wheel) ? wheel : 0);
 	}
 
 	/** Had by a client, in whose world the skier is then seen so. */
 	public void seen(Level level) {
 		if (level.getEntity(skier) instanceof Player player && !player.isLocalPlayer()) {
-			SkiState.of(player).told = flip;
+			SkiState state = SkiState.of(player);
+			state.told = flip;
+			state.toldWheel = wheel;
 		}
 	}
 

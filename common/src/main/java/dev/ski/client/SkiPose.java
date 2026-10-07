@@ -150,10 +150,12 @@ public record SkiPose(float amount, float knee, float body, float neckY, float h
 	/** @param middle where the middle of the player is, from where they are being drawn */
 	public static void lean(PoseStack pose, Player player, float partialTick, Vector3f middle) {
 		SkiState state = SkiState.of(player);
-		float flip = state.flip(partialTick);
-		if (flip != 0) {
+		float flip = state.flip(partialTick), wheel = state.wheel(partialTick);
+		if (flip != 0 || wheel != 0) {
+			// Over forwards, and then over sideways about the way that leaves them facing.
 			pose.translate(middle.x, middle.y, middle.z);
 			pose.mulPose(Axis.XP.rotationDegrees(-flip));
+			pose.mulPose(Axis.ZP.rotationDegrees(-wheel));
 			pose.translate(-middle.x, -middle.y, -middle.z);
 		}
 		pose.mulPose(Axis.ZP.rotationDegrees(-roll(player, partialTick)));
@@ -172,7 +174,7 @@ public record SkiPose(float amount, float knee, float body, float neckY, float h
 	public static Vector3f middle(PoseStack pose, Player player, float partialTick, float yBodyRot) {
 		Vector3f middle = new Vector3f(0, MIDDLE, 0);
 		SkiState state = SkiState.of(player);
-		if (state.flip(partialTick) == 0 || !ownView(player)) {
+		if (state.flip(partialTick) == 0 && state.wheel(partialTick) == 0 || !ownView(player)) {
 			return middle;
 		}
 		float facing = (180 - yBodyRot) * Mth.DEG_TO_RAD, scale = player.getScale();
