@@ -13,7 +13,9 @@ import dev.ski.client.SkiMap;
 import dev.ski.client.SkiModel;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
 import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderEvents;
 import net.fabricmc.loader.api.FabricLoader;
@@ -59,6 +61,8 @@ public class SkiFabricClient implements ClientModInitializer {
 			return true;
 		};
 		ClientPlayNetworking.registerGlobalReceiver(SkiMapPayload.TYPE, (payload, context) -> SkiMap.had(payload));
+		ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> SkiMap.disconnect());
+		ClientLifecycleEvents.CLIENT_STOPPING.register(client -> SkiMap.saveBeforeExit());
 		HudRenderCallback.EVENT.register((graphics, tickCounter) -> SkiMap.hud(graphics, tickCounter.getGameTimeDeltaPartialTick(false)));
 		WorldRenderEvents.AFTER_ENTITIES.register(context -> {
 			float partialTick = context.tickCounter().getGameTimeDeltaPartialTick(false);

@@ -54,4 +54,8 @@ test {
 		systemProperty 'ski.route.benchmark', 'true'
 		testLogging.showStandardStreams = true
 	}
+	if (project.hasProperty('skiMapBenchmark')) {
+		systemProperty 'ski.map.benchmark', 'true'
+		testLogging.showStandardStreams = true
+	}
 }

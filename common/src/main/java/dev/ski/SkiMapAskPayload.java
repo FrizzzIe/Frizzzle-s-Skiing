@@ -42,6 +42,19 @@ public record SkiMapAskPayload(int x, int z, int scale, int half) implements Cus
 		half = Mth.clamp(half, HALF_LEAST, HALF_MOST);
 	}
 
+	/** Align sample centres with the shared tile grid, including west/north of zero. */
+	public static SkiMapAskPayload aligned(int x, int z, int scale, int half) {
+		SkiMapAskPayload bounded = new SkiMapAskPayload(x, z, scale, half);
+		scale = bounded.scale;
+		return new SkiMapAskPayload(Math.floorDiv(x, scale) * scale + scale / 2,
+				Math.floorDiv(z, scale) * scale + scale / 2, scale, bounded.half);
+	}
+
+	public boolean matches(SkiMapPayload map) {
+		return map.fromX() == x - half * scale - scale / 2 && map.fromZ() == z - half * scale - scale / 2
+				&& map.scale() == scale && map.side() == 2 * half + 1;
+	}
+
 	/** Had by a server from a player, who is answered in a while with the map. */
 	public void answer(ServerPlayer player, Consumer<SkiMapPayload> reply) {
 		MinecraftServer server = player.server;
@@ -51,12 +64,13 @@ public record SkiMapAskPayload(int x, int z, int scale, int half) implements Cus
 		}
 		asked[0] = server.getTickCount();
 		asked[1] = 1;
-		SkiRoute.made(player.serverLevel(), new SkiRoute.Ground(x, z, half * scale, scale), task -> server.tell(new TickTask(server.getTickCount(), task))).thenApply(SkiMapPayload::of)
+		var level = player.serverLevel();
+		SkiMapSurvey.make(level, this, task -> server.tell(new TickTask(server.getTickCount(), task)))
 				.whenComplete((map, thrown) -> server.execute(() -> {
 					asked[1] = 0;
 					if (thrown != null) {
 						Ski.LOGGER.error("No map could be made", thrown);
-					} else if (!player.hasDisconnected()) {
+					} else if (!player.hasDisconnected() && player.serverLevel() == level) {
 						reply.accept(map);
 					}
 				}));

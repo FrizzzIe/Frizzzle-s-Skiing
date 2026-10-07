@@ -85,7 +85,7 @@ public class SkiMapScreen extends Screen {
 		}
 		SkiMap.Sheet sheet = SkiMap.WIDE;
 		if (!does(sheet.wanted(), scale) && (!does(sheet.had(), scale) || sheet.wanted() == null && !SkiMap.served() && sheet.age() > STALE)) {
-			sheet.want(new SkiMapAskPayload(Mth.floor(x), Mth.floor(z), scale, SkiMapAskPayload.HALF_MOST));
+			sheet.want(SkiMapAskPayload.aligned(Mth.floor(x), Mth.floor(z), scale, SkiMapAskPayload.HALF_MOST));
 		}
 	}
 

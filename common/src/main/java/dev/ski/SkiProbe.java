@@ -545,6 +545,7 @@ public final class SkiProbe {
 		SkiRoute.Ground wide = new SkiRoute.Ground(COUNTRY_X, COUNTRY_Z + 80, SkiMapAskPayload.HALF_MOST, 1);
 		wide.survey(level, Long.MAX_VALUE);
 		mapped("that, and what is around it", wide);
+		mapSurvey(level, wide);
 		country(level, "the same, with a belt of trees across it at 50 that has a gap from x 20 to 27", slope,
 				(x, z) -> x >= 20 && x <= 27 ? 0 : z == 50 && Math.floorMod(x, 3) == 0 ? 2 : z >= 49 && z <= 51 ? 1 : 0, Blocks.SNOW_BLOCK);
 		to(level, "on that, to 30 across the other way and 100 down it", COUNTRY_X + 0.5, Y, COUNTRY_Z + 2.5, COUNTRY_X - 29.5, COUNTRY_Z + 100.5, true);
@@ -1011,6 +1012,49 @@ public final class SkiProbe {
 		if (follow) {
 			followed(level, route);
 		}
+	}
+
+	/** Verify sliced sampling and that prediction preserves the actual observations. */
+	private static void mapSurvey(ServerLevel level, SkiRoute.Ground country) {
+		SkiMapAskPayload asked = new SkiMapAskPayload(country.fromX + country.side / 2 * country.scale + country.scale / 2,
+				country.fromZ + country.side / 2 * country.scale + country.scale / 2, country.scale, country.side / 2);
+		SkiMapSurvey survey = new SkiMapSurvey(asked);
+		long began = System.nanoTime(), longest = 0;
+		int slices = 0;
+		boolean done;
+		do {
+			long before = System.nanoTime();
+			done = survey.look(level, 1_500_000L);
+			longest = Math.max(longest, System.nanoTime() - before);
+			slices++;
+		} while (!done);
+		SkiMapPayload actual = survey.map(), expected = SkiMapPayload.of(country);
+		if (!java.util.Arrays.equals(actual.height(), expected.height()) || !java.util.Arrays.equals(actual.land(), expected.land())) {
+			throw new IllegalStateException("Sliced map sampling differs from the full survey");
+		}
+		Ski.LOGGER.info("[probe] sliced map: {} slices, {} ms total, {} ms longest; identical to full survey", slices,
+				String.format("%.2f", (System.nanoTime() - began) / 1e6), String.format("%.2f", longest / 1e6));
+		ArrayDeque<Runnable> later = new ArrayDeque<>();
+		CompletableFuture<SkiMapPayload> future = SkiMapSurvey.make(level, asked, later::add);
+		while (!future.isDone()) {
+			Runnable task = later.poll();
+			if (task != null) task.run();
+			else Thread.onSpinWait();
+		}
+		SkiMapPayload predicted = future.join();
+		int seen = 0, guessed = 0;
+		for (int cell = 0; cell < actual.land().length; cell++) {
+			if (actual.seen(cell)) {
+				if (!predicted.observed(cell) || actual.height()[cell] != predicted.height()[cell] || actual.land()[cell] != predicted.land()[cell]) {
+					throw new IllegalStateException("Prediction replaced observed map ground");
+				}
+				seen++;
+			} else if (predicted.seen(cell)) {
+				if (predicted.observed(cell)) throw new IllegalStateException("Prediction marked as observed");
+				guessed++;
+			}
+		}
+		Ski.LOGGER.info("[probe] asynchronous map: {} observed cells preserved, {} predicted cells marked separately", seen, guessed);
 	}
 
 	/** The map of a country as a player who asked for it is sent it, and has it. */

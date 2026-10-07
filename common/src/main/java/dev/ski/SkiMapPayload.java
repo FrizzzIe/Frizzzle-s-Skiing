@@ -4,7 +4,6 @@ import io.netty.handler.codec.DecoderException;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
-import net.minecraft.world.level.Level;
 
 /**
  * A map of some country, as a server makes it out for a player who sent a {@link SkiMapAskPayload}: how high
@@ -27,6 +26,13 @@ public record SkiMapPayload(int fromX, int fromZ, int scale, int side, short[] h
 	/** Sent in place of how much higher a cell is than the one before it, where that is more than there is room to say: how high it is comes after. */
 	private static final int CLIFF = Byte.MIN_VALUE;
 	private static final SkiTerrain.Surface[] SURFACES = SkiTerrain.Surface.values();
+
+	public SkiMapPayload {
+		if (scale < 1 || scale > SkiMapAskPayload.SCALE_MOST || Integer.bitCount(scale) != 1 || side < 1 || side > SIDE_MOST
+				|| height.length != side * side || land.length != side * side) {
+			throw new IllegalArgumentException("Invalid map dimensions");
+		}
+	}
 
 	private SkiMapPayload(int fromX, int fromZ, int scale, int side) {
 		this(fromX, fromZ, scale, side, new short[side * side], new byte[side * side]);
@@ -75,24 +81,19 @@ public record SkiMapPayload(int fromX, int fromZ, int scale, int side, short[] h
 
 	/** The map of a country that has been made out. */
 	static SkiMapPayload of(SkiRoute.Ground country) {
+		return of(country, null);
+	}
+
+	static SkiMapPayload of(SkiRoute.Ground country, boolean[] observed) {
 		SkiMapPayload map = new SkiMapPayload(country.fromX, country.fromZ, country.scale, country.side);
 		for (int cell = 0; cell < map.height.length; cell++) {
 			// What has not been seen is put down as no higher or lower than what is next to it, which is the least to send.
 			map.height[cell] = country.kind[cell] != SkiRoute.UNSEEN ? (short) Math.round(country.height[cell] * 2)
 					: cell % map.side != 0 ? map.height[cell - 1] : cell >= map.side ? map.height[cell - map.side] : 0;
-			map.land[cell] = (byte) (country.kind[cell] | country.surface[cell] << SURFACE);
+			// Adding one complete set of surfaces preserves surface() even for older clients.
+			map.land[cell] = (byte) (country.kind[cell] | (country.surface[cell] + (observed == null || observed[cell] ? SURFACES.length : 0)) << SURFACE);
 		}
 		return map;
-	}
-
-	/**
-	 * The map of the country around a place as far as the world is there to be seen, for a client that has no
-	 * server to ask who would make one.
-	 */
-	public static SkiMapPayload seen(Level level, SkiMapAskPayload asked) {
-		SkiRoute.Ground country = new SkiRoute.Ground(asked.x(), asked.z(), asked.half() * asked.scale(), asked.scale());
-		country.survey(level, System.nanoTime() + 1_000_000_000L);
-		return of(country);
 	}
 
 	/** How high the ground is in a cell, in blocks. */
@@ -103,6 +104,11 @@ public record SkiMapPayload(int fromX, int fromZ, int scale, int side, short[] h
 	/** Whether anything is known of a cell. */
 	public boolean seen(int cell) {
 		return (land[cell] & KIND) != SkiRoute.UNSEEN;
+	}
+
+	/** Whether this cell was sampled from real blocks, rather than predicted from world generation. */
+	public boolean observed(int cell) {
+		return seen(cell) && ((land[cell] & 0xFF) >> SURFACE) >= SURFACES.length;
 	}
 
 	/** Whether it is water. */

@@ -1,6 +1,12 @@
 package dev.ski.client;
 
+import java.nio.file.Path;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 
 import org.jetbrains.annotations.Nullable;
 
@@ -9,6 +15,7 @@ import org.lwjgl.glfw.GLFW;
 import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.math.Axis;
 
 import dev.ski.Ski;
@@ -16,15 +23,17 @@ import dev.ski.SkiMapAskPayload;
 import dev.ski.SkiMapPayload;
 import dev.ski.SkiRoute;
 import dev.ski.SkiState;
-import dev.ski.SkiTerrain;
+import dev.ski.SkiMapSurvey;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.renderer.texture.DynamicTexture;
+import net.minecraft.client.renderer.RenderType;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.storage.LevelResource;
 
 /**
  * The map that a skier has of the country: a small one of what is around them in the corner of the screen,
@@ -54,13 +63,7 @@ public final class SkiMap {
 	/** How many ticks there are at the least from asking for a map to asking for another, and after how many one that has not come is given up. */
 	private static final int AGAIN = 10, GIVEN_UP = 100;
 
-	/** What has not been seen, water, and what is mixed into the colour of ground that has trees on it, and how much of it. */
-	private static final int UNSEEN = 0x20252B, WATER = 0x3F6FA8, TREES = 0x244D31;
-	private static final float WOODED = 0.6F;
-	/** How light flat ground is, how much lighter for each block that it rises to the south and the east for a block along, and the least and the most that it gets. */
-	private static final float LIT = 0.86F, LIGHTER = 0.4F, DARKEST = 0.5F, LIGHTEST = 1.12F;
-	/** How much of its light ground keeps along a line of one height. */
-	private static final float LINE = 0.8F;
+	private static final int UNSEEN = 0x20252B;
 	/** The colours of the frame of the small map, of what is behind the map, and of what goes around the things marked on it. */
 	static final int FRAME = 0xC0101418, BEHIND = 0xFF000000 | UNSEEN, AROUND = 0xB0000000;
 	private static final int FLAG = 0xFFE02828, POLE = 0xFF202020, SELF = 0xFFFFFFFF;
@@ -86,6 +89,41 @@ public final class SkiMap {
 	/** The world that the maps are of. */
 	@Nullable
 	private static Level level;
+	/** File I/O, atlas merging and shading never run on the render thread. */
+	private static final ExecutorService WORKER = Executors.newSingleThreadExecutor(task -> {
+		Thread thread = new Thread(task, "Ski map atlas");
+		thread.setDaemon(true);
+		return thread;
+	});
+	private static Session session;
+	private static CompletableFuture<?> saving = CompletableFuture.completedFuture(null);
+	private static SkiMapSurvey survey;
+	private static SkiMapAskPayload surveyed;
+	private static int sinceSurvey = 40;
+
+	private static final class Session {
+		final CompletableFuture<SkiMapCache> cache;
+		CompletableFuture<?> storing = CompletableFuture.completedFuture(null);
+		volatile long revision;
+
+		Session(Path directory) {
+			cache = CompletableFuture.supplyAsync(() -> new SkiMapCache(directory), WORKER);
+		}
+
+		void store(Supplier<SkiMapPayload> map) {
+			storing = storing.thenCombineAsync(cache, (ignored, atlas) -> {
+				atlas.merge(map.get());
+				revision = atlas.revision();
+				atlas.flush();
+				return null;
+			}, WORKER).exceptionally(failure -> {
+				Ski.LOGGER.warn("A Ski map could not be cached", failure);
+				return null;
+			});
+		}
+	}
+
+	private record Prepared(SkiMapAskPayload asked, SkiMapCache.Snapshot snapshot, NativeImage image) {}
 
 	private SkiMap() {
 	}
@@ -99,6 +137,10 @@ public final class SkiMap {
 		@Nullable
 		private SkiMapAskPayload wanted, had;
 		private int age;
+		private DynamicTexture texture;
+		private CompletableFuture<Prepared> painting;
+		private long revision = -1;
+		private boolean complete;
 
 		private Sheet(String name) {
 			id = Ski.id("map/" + name);
@@ -122,26 +164,58 @@ public final class SkiMap {
 
 		/** Another is to be had in place of it, as soon as may be, or none if nothing is said. */
 		void want(@Nullable SkiMapAskPayload asked) {
-			wanted = asked;
+			wanted = complete && asked != null && asked.equals(had) ? null : asked;
+			if (wanted == null && asked != null) age = 0;
 		}
 
-		private void have(SkiMapPayload map, SkiMapAskPayload asked) {
-			this.map = map;
-			had = asked;
-			age = 0;
-			if (asked.equals(wanted)) {
-				wanted = null;
+		private void update(Session session, boolean visible) {
+			SkiMapAskPayload target = wanted != null ? wanted : had;
+			if (painting != null && painting.isDone()) {
+				Prepared ready = null;
+				try {
+					ready = painting.join();
+				} catch (RuntimeException failure) {
+					Ski.LOGGER.warn("A Ski map could not be drawn", failure);
+				}
+				painting = null;
+				if (ready != null) {
+					if (!visible || !ready.asked.equals(target)) {
+						ready.image.close();
+					} else {
+						map = ready.snapshot.map();
+						had = ready.asked;
+						revision = ready.snapshot.revision();
+						complete = ready.snapshot.complete();
+						if (ready.snapshot.complete() && had.equals(wanted)) wanted = null;
+						if (texture == null || texture.getPixels().getWidth() != map.side()) {
+							texture = new DynamicTexture(ready.image);
+							texture.setFilter(true, false);
+							Minecraft.getInstance().getTextureManager().register(id, texture);
+						} else {
+							texture.setPixels(ready.image);
+							texture.upload();
+						}
+					}
+				}
 			}
-			DynamicTexture texture = new DynamicTexture(drawn(map));
-			texture.setFilter(true, false);
-			// In place of the last, which is done with.
-			Minecraft.getInstance().getTextureManager().register(id, texture);
+			if (visible && target != null && painting == null && (!target.equals(had) || revision != session.revision)) {
+				// At most one job per sheet. A drag changes only target; outdated results are discarded above.
+				painting = session.cache.thenApplyAsync(atlas -> {
+					SkiMapCache.Snapshot snapshot = atlas.compose(target);
+					return new Prepared(target, snapshot, drawn(snapshot.map()));
+				}, WORKER);
+			}
 		}
 
 		private void clear() {
-			if (map != null) {
+			if (texture != null) {
 				Minecraft.getInstance().getTextureManager().release(id);
 			}
+			texture = null;
+			if (painting != null) painting.thenAccept(ready -> ready.image.close());
+			painting = null;
+			revision = -1;
+			complete = false;
 			map = null;
 			wanted = null;
 			had = null;
@@ -160,31 +234,37 @@ public final class SkiMap {
 	/** Called each tick for the player of this client. */
 	static void tick(Player player) {
 		Minecraft minecraft = Minecraft.getInstance();
+		if (level != player.level()) {
+			disconnect();
+			level = player.level();
+			var server = minecraft.getSingleplayerServer();
+			String world = server != null ? "local:" + server.getWorldPath(LevelResource.ROOT).toAbsolutePath().normalize() + ":" + server.getWorldData().worldGenOptions().seed()
+					: minecraft.getCurrentServer() != null ? "server:" + minecraft.getCurrentServer().ip
+							: "connection:" + minecraft.getConnection().getConnection().getRemoteAddress();
+			session = new Session(SkiMapCache.directory(minecraft.gameDirectory.toPath().resolve("ski/maps"), world, level.dimension().location().toString()));
+		}
 		while (MAP.consumeClick()) {
 			if (minecraft.screen == null) {
 				minecraft.setScreen(new SkiMapScreen());
 			}
 		}
-		if (level != player.level()) {
-			// The maps were of the world that was left.
-			level = player.level();
-			NEAR.clear();
-			WIDE.clear();
-			waiting = null;
-		}
+		collect(player);
 		NEAR.age++;
 		WIDE.age++;
 		if (wanted(player) && NEAR.wanted == null && (NEAR.had == null || NEAR.age > (served ? STALE : STALE_SEEN)
 				|| Math.max(Math.abs(player.getBlockX() - NEAR.had.x()), Math.abs(player.getBlockZ() - NEAR.had.z())) > MOVED)) {
-			NEAR.want(new SkiMapAskPayload(player.getBlockX(), player.getBlockZ(), NEAR_SCALE, NEAR_HALF));
+			NEAR.want(SkiMapAskPayload.aligned(player.getBlockX(), player.getBlockZ(), NEAR_SCALE, NEAR_HALF));
 		}
+		NEAR.update(session, wanted(player));
+		WIDE.update(session, minecraft.screen instanceof SkiMapScreen);
 		sinceAsked++;
 		if (waiting != null && ++waited > GIVEN_UP) {
 			waiting = null;
+			pending = null;
 		}
 		// One at a time, and the one that is being looked at first.
 		Sheet sheet = WIDE.wanted != null ? WIDE : NEAR.wanted != null ? NEAR : null;
-		if (waiting != null || sinceAsked < AGAIN || sheet == null) {
+		if (waiting != null || sinceAsked < AGAIN || sheet == null || !sheet.wanted.equals(sheet.had) || sheet.painting != null) {
 			return;
 		}
 		sinceAsked = 0;
@@ -195,7 +275,55 @@ public final class SkiMap {
 			pending = asked;
 			waited = 0;
 		} else {
-			sheet.have(SkiMapPayload.seen(player.level(), asked), asked);
+			// The local recorder is already filling the atlas in small slices. Do not scan a whole map here.
+			sheet.wanted = null;
+			sheet.age = 0;
+		}
+	}
+
+	private static void collect(Player player) {
+		if (!SkiConfig.minimap && !(Minecraft.getInstance().screen instanceof SkiMapScreen)) return;
+		sinceSurvey++;
+		if (survey == null && session.storing.isDone() && (surveyed == null || sinceSurvey >= 40
+				|| Math.max(Math.abs(player.getBlockX() - surveyed.x()), Math.abs(player.getBlockZ() - surveyed.z())) >= 32)) {
+			surveyed = SkiMapAskPayload.aligned(player.getBlockX(), player.getBlockZ(), 1, 160);
+			survey = new SkiMapSurvey(surveyed);
+		}
+		if (survey != null && survey.look(player.level(), 1_500_000L)) {
+			SkiMapSurvey finished = survey;
+			survey = null;
+			sinceSurvey = 0;
+			session.store(finished::map);
+		}
+	}
+
+	/** Called on disconnect and before changing dimensions. Queued disk writes keep their original scope. */
+	public static void disconnect() {
+		NEAR.clear();
+		WIDE.clear();
+		if (session != null) saving = session.storing.thenCombineAsync(session.cache, (ignored, atlas) -> {
+			atlas.flush();
+			return null;
+		}, WORKER);
+		session = null;
+		level = null;
+		survey = null;
+		surveyed = null;
+		waiting = null;
+		pending = null;
+		sinceAsked = AGAIN;
+		sinceSurvey = 40;
+	}
+
+	/** Only game shutdown waits for disk I/O; ordinary disconnects and dimension changes remain asynchronous. */
+	public static void saveBeforeExit() {
+		disconnect();
+		try {
+			saving.get(3, TimeUnit.SECONDS);
+		} catch (InterruptedException interrupted) {
+			Thread.currentThread().interrupt();
+		} catch (Exception failure) {
+			Ski.LOGGER.warn("The last Ski map write did not finish before shutdown", failure);
 		}
 	}
 
@@ -207,11 +335,14 @@ public final class SkiMap {
 	/** Had from the server: the map that it was asked for. */
 	public static void had(SkiMapPayload map) {
 		Sheet sheet = waiting;
-		if (sheet == null || pending == null || map.scale() != pending.scale() || map.side() != 2 * pending.half() + 1) {
+		if (session == null || sheet == null || pending == null || !pending.matches(map)) {
 			return;
 		}
 		waiting = null;
-		sheet.have(map, pending);
+		if (pending.equals(sheet.wanted)) sheet.wanted = null;
+		pending = null;
+		sheet.age = 0;
+		session.store(() -> map);
 	}
 
 	/** Whether the player is one to have a map of what is around them kept up. */
@@ -219,51 +350,11 @@ public final class SkiMap {
 		return SkiConfig.minimap && (SkiState.able(player) || SkiGuide.going());
 	}
 
-	/** The colour of ground with something on it, as red, green and blue. */
-	private static int colour(SkiTerrain.Surface surface) {
-		return switch (surface) {
-			case SNOW -> 0xEEF2F6;
-			case POWDER -> 0xDCE7F4;
-			case ICE -> 0x9CCBEA;
-			case GRASS -> 0x6FA354;
-			case NONE -> 0x8A8378;
-		};
-	}
-
-	/**
-	 * The picture of a map, a dot of it to a cell: in the colour of what is there, lit from the north and the
-	 * west so that the lie of the land shows, and with lines along it at heights so far apart.
-	 */
 	private static NativeImage drawn(SkiMapPayload map) {
-		int side = map.side(), scale = map.scale(), every = scale <= 2 ? 8 : scale <= 8 ? 16 : 32;
-		NativeImage image = new NativeImage(side, side, false);
-		for (int z = 0; z < side; z++) {
-			for (int x = 0; x < side; x++) {
-				int cell = x + z * side;
-				if (!map.seen(cell)) {
-					image.setPixelRGBA(x, z, 0xFF000000 | (UNSEEN & 0xFF) << 16 | UNSEEN & 0xFF00 | UNSEEN >> 16);
-					continue;
-				}
-				int colour = map.wet(cell) ? WATER : colour(map.surface(cell));
-				float red = colour >> 16, green = colour >> 8 & 0xFF, blue = colour & 0xFF, light = 1;
-				if (map.trees(cell)) {
-					red = Mth.lerp(WOODED, red, TREES >> 16);
-					green = Mth.lerp(WOODED, green, TREES >> 8 & 0xFF);
-					blue = Mth.lerp(WOODED, blue, TREES & 0xFF);
-				}
-				if (!map.wet(cell)) {
-					int west = x > 0 && map.seen(cell - 1) ? cell - 1 : cell, east = x < side - 1 && map.seen(cell + 1) ? cell + 1 : cell;
-					int north = z > 0 && map.seen(cell - side) ? cell - side : cell, south = z < side - 1 && map.seen(cell + side) ? cell + side : cell;
-					float risesEast = east == west ? 0 : (map.height(east) - map.height(west)) / ((east - west) * scale);
-					float risesSouth = south == north ? 0 : (map.height(south) - map.height(north)) / ((south - north) / side * scale);
-					light = Mth.clamp(LIT + LIGHTER * (risesEast + risesSouth), DARKEST, LIGHTEST);
-					int high = Mth.floor(map.height(cell) / every);
-					if (high != Mth.floor(map.height(east) / every) || high != Mth.floor(map.height(south) / every)) {
-						light *= LINE;
-					}
-				}
-				image.setPixelRGBA(x, z, 0xFF000000 | Math.min(255, (int) (blue * light)) << 16 | Math.min(255, (int) (green * light)) << 8 | Math.min(255, (int) (red * light)));
-			}
+		int[] pixels = SkiMapRaster.draw(map);
+		NativeImage image = new NativeImage(map.side(), map.side(), false);
+		for (int z = 0; z < map.side(); z++) {
+			for (int x = 0; x < map.side(); x++) image.setPixelRGBA(x, z, pixels[x + z * map.side()]);
 		}
 		return image;
 	}
@@ -294,8 +385,18 @@ public final class SkiMap {
 		pose.translate(fromX, fromY, 0);
 		pose.mulPose(Axis.ZP.rotation((float) Mth.atan2(toY - fromY, toX - fromX)));
 		pose.scale((float) Math.hypot(toX - fromX, toY - fromY), wide, 1);
-		graphics.fill(0, -1, 1, 1, colour);
+		quad(graphics, 0, -1, 1, 1, colour);
 		pose.popPose();
+	}
+
+	/** GuiGraphics.fill flushes every quad outside a managed draw. Keep a whole overlay in one batch. */
+	private static void quad(GuiGraphics graphics, float left, float top, float right, float bottom, int colour) {
+		var matrix = graphics.pose().last().pose();
+		VertexConsumer vertices = graphics.bufferSource().getBuffer(RenderType.gui());
+		vertices.addVertex(matrix, right, bottom, 0).setColor(colour);
+		vertices.addVertex(matrix, right, top, 0).setColor(colour);
+		vertices.addVertex(matrix, left, top, 0).setColor(colour);
+		vertices.addVertex(matrix, left, bottom, 0).setColor(colour);
 	}
 
 	private static int solid(float[] colour) {
@@ -326,6 +427,7 @@ public final class SkiMap {
 				}
 			}
 		}
+		graphics.flush();
 		if (SkiGuide.bound()) {
 			double flagX = middleX + (SkiGuide.thereX() - x) * zoom, flagY = middleY + (SkiGuide.thereZ() - z) * zoom;
 			if (edged) {
@@ -350,11 +452,12 @@ public final class SkiMap {
 			pose.pushPose();
 			pose.scale(pass == 0 ? 0.9F : 0.6F, pass == 0 ? 0.9F : 0.6F, 1);
 			for (int row = 0; row < 10; row++) {
-				graphics.fill(-row / 2 - 1, row - 6, row / 2 + 1, row - 5, pass == 0 ? AROUND | 0xFF000000 : SELF);
+				quad(graphics, -row / 2 - 1, row - 6, row / 2 + 1, row - 5, pass == 0 ? AROUND | 0xFF000000 : SELF);
 			}
 			pose.popPose();
 		}
 		pose.popPose();
+		graphics.flush();
 	}
 
 	/** Draws the small map in the corner of the screen, for a player who is one to have it, and what a skier has kept. */

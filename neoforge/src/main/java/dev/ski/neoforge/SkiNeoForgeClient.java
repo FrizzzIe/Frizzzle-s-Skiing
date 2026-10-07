@@ -15,11 +15,13 @@ import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.fml.loading.FMLPaths;
 import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
+import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.RenderGuiEvent;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import net.neoforged.neoforge.client.gui.IConfigScreenFactory;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.data.event.GatherDataEvent;
+import net.neoforged.neoforge.event.GameShuttingDownEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
 
 @Mod(value = Ski.MOD_ID, dist = Dist.CLIENT)
@@ -43,6 +45,8 @@ public class SkiNeoForgeClient {
 		modBus.addListener(SkiNeoForgeClient::registerKeys);
 		NeoForge.EVENT_BUS.addListener(SkiNeoForgeClient::renderSkis);
 		NeoForge.EVENT_BUS.addListener((RenderGuiEvent.Post event) -> SkiMap.hud(event.getGuiGraphics(), event.getPartialTick().getGameTimeDeltaPartialTick(false)));
+		NeoForge.EVENT_BUS.addListener((ClientPlayerNetworkEvent.LoggingOut event) -> SkiMap.disconnect());
+		NeoForge.EVENT_BUS.addListener((GameShuttingDownEvent event) -> SkiMap.saveBeforeExit());
 		// A data run has the classes of the client and no window: the place to try the mixins for it.
 		modBus.addListener((GatherDataEvent event) -> SkiProbe.audit());
 	}
