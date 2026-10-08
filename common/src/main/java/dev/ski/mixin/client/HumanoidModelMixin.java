@@ -1,5 +1,6 @@
 package dev.ski.mixin.client;
 
+import org.joml.Vector3f;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -47,9 +48,18 @@ public abstract class HumanoidModelMixin<T extends LivingEntity> extends Ageable
 	public HumanoidModel.ArmPose rightArmPose;
 	@Shadow
 	public HumanoidModel.ArmPose leftArmPose;
+	/** Whether the body and head were last put where nothing but this puts them, and so are there still. */
+	@Unique
+	private boolean ski$leant;
 
 	@Inject(method = "setupAnim(Lnet/minecraft/world/entity/LivingEntity;FFFFF)V", at = @At("TAIL"))
 	private void ski$stand(T entity, float limbSwing, float limbSwingAmount, float ageInTicks, float netHeadYaw, float headPitch, CallbackInfo ci) {
+		if (ski$leant) {
+			// The game sets most of a model anew for whoever is drawn with it next, but not these.
+			body.x = body.zRot = head.x = head.zRot = 0;
+			hat.copyFrom(head);
+			ski$leant = false;
+		}
 		// The hand of the first-person view is drawn at no time at all.
 		if (!(entity instanceof Player player) || ageInTicks == 0) {
 			return;
@@ -61,16 +71,22 @@ public abstract class HumanoidModelMixin<T extends LivingEntity> extends Ageable
 			return;
 		}
 
-		body.xRot = Mth.lerp(amount, body.xRot, stance.body());
+		// The body bends from the hips, forward and to the side, and is turned on them: the neck goes where that takes it.
+		body.xRot = Mth.lerp(amount, body.xRot, stance.bodyX());
+		body.yRot += stance.bodyY();
+		body.zRot = stance.bodyZ();
+		body.x = head.x = stance.neckX();
 		body.y = Mth.lerp(amount, body.y, stance.neckY());
 		head.y = Mth.lerp(amount, head.y, stance.neckY());
 		// The eyes stay on where the skier is going, whichever way the body under them leans and points.
-		head.xRot = Mth.clamp(head.xRot - SkiPose.lean(player, partialTick) * Mth.DEG_TO_RAD, -1.5F, 1.5F);
-		head.yRot = Mth.lerp(amount, head.yRot, Mth.clamp(head.yRot, -1.3F, 1.3F));
+		head.xRot = Mth.clamp(head.xRot - SkiPose.lean(player, partialTick) * Mth.DEG_TO_RAD + stance.headX(), -1.5F, 1.5F);
+		head.yRot = Mth.lerp(amount, head.yRot, Mth.clamp(head.yRot + stance.headY(), -1.3F, 1.3F));
+		head.zRot = stance.headZ();
 		hat.copyFrom(head);
+		ski$leant = true;
 
-		ski$leg(rightLeg, stance, 1);
-		ski$leg(leftLeg, stance, -1);
+		ski$leg(rightLeg, stance, 1, stance.hipRight(), stance.kneeRight());
+		ski$leg(leftLeg, stance, -1, stance.hipLeft(), stance.kneeLeft());
 		boolean busy = attackTime > 0 || player.isUsingItem();
 		boolean right = player.getMainArm() == HumanoidArm.RIGHT;
 		ski$arm(rightArm, stance, 1, busy || rightArmPose != HumanoidModel.ArmPose.EMPTY && rightArmPose != HumanoidModel.ArmPose.ITEM,
@@ -80,28 +96,31 @@ public abstract class HumanoidModelMixin<T extends LivingEntity> extends Ageable
 	}
 
 	@Unique
-	private static void ski$leg(ModelPart leg, SkiPose stance, int side) {
+	private static void ski$leg(ModelPart leg, SkiPose stance, int side, float hip, float knee) {
 		float amount = stance.amount();
-		leg.y = Mth.lerp(amount, leg.y, stance.hipY());
+		leg.y = Mth.lerp(amount, leg.y, hip);
 		leg.z = Mth.lerp(amount, leg.z, stance.hipZ());
-		leg.xRot = Mth.lerp(amount, leg.xRot, -stance.knee());
+		leg.xRot = Mth.lerp(amount, leg.xRot, -knee);
 		leg.yRot = Mth.lerp(amount, leg.yRot, 0);
 		leg.zRot = Mth.lerp(amount, leg.zRot, side * stance.spread());
 	}
 
 	/**
 	 * Arms go with the shoulders, and are held as on poles unless they are busy with something. One with a
-	 * pole in its hand works it; one with something else in it only does as if.
+	 * pole in its hand works it; one with something else in it only does as if. They hang from the body as it
+	 * is bent and turned, so that the one on the inside of a turn is the higher.
 	 */
 	@Unique
 	private static void ski$arm(ModelPart arm, SkiPose stance, int side, boolean busy, boolean pole) {
 		float amount = stance.amount();
-		arm.y = Mth.lerp(amount, arm.y, stance.neckY() + 2 * Mth.cos(stance.body()));
-		arm.z = Mth.lerp(amount, arm.z, 2 * Mth.sin(stance.body()));
+		Vector3f shoulder = stance.shoulder(side);
+		arm.x = Mth.lerp(amount, arm.x, shoulder.x);
+		arm.y = Mth.lerp(amount, arm.y, shoulder.y);
+		arm.z = Mth.lerp(amount, arm.z, shoulder.z);
 		if (!busy) {
-			arm.xRot = Mth.lerp(amount, arm.xRot, pole ? stance.poleArmX() : stance.armX());
-			arm.yRot = Mth.lerp(amount, arm.yRot, 0);
-			arm.zRot = Mth.lerp(amount, arm.zRot, side * (pole ? stance.poleArmZ() : stance.armZ()));
+			arm.xRot = Mth.lerp(amount, arm.xRot, (pole ? stance.poleArmX() : stance.armX()) + side * stance.armSwing());
+			arm.yRot = Mth.lerp(amount, arm.yRot, stance.bodyY());
+			arm.zRot = Mth.lerp(amount, arm.zRot, side * (pole ? stance.poleArmZ() : stance.armZ()) + stance.bodyZ());
 		}
 	}
 }

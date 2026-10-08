@@ -1,12 +1,13 @@
 package dev.ski.client;
 
 import java.nio.file.Path;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Predicate;
-import java.util.function.Supplier;
 
 import org.jetbrains.annotations.Nullable;
 
@@ -25,6 +26,7 @@ import dev.ski.SkiRoute;
 import dev.ski.SkiState;
 import dev.ski.SkiMapSurvey;
 import net.minecraft.client.KeyMapping;
+import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.renderer.texture.DynamicTexture;
@@ -105,25 +107,44 @@ public final class SkiMap {
 		final CompletableFuture<SkiMapCache> cache;
 		CompletableFuture<?> storing = CompletableFuture.completedFuture(null);
 		volatile long revision;
+		volatile boolean active = true;
+		private int sinceFlush;
 
 		Session(Path directory) {
 			cache = CompletableFuture.supplyAsync(() -> new SkiMapCache(directory), WORKER);
 		}
 
-		void store(Supplier<SkiMapPayload> map) {
+		void store(List<SkiMapPayload> maps) {
 			storing = storing.thenCombineAsync(cache, (ignored, atlas) -> {
-				atlas.merge(map.get());
+				for (SkiMapPayload map : maps) atlas.merge(map);
 				revision = atlas.revision();
-				atlas.flush();
 				return null;
 			}, WORKER).exceptionally(failure -> {
 				Ski.LOGGER.warn("A Ski map could not be cached", failure);
 				return null;
 			});
 		}
+
+		void tickSave() {
+			if (++sinceFlush >= 40 && storing.isDone()) {
+				sinceFlush = 0;
+				flush();
+			}
+		}
+
+		CompletableFuture<?> flush() {
+			storing = storing.thenCombineAsync(cache, (ignored, atlas) -> {
+				atlas.flush();
+				return null;
+			}, WORKER).exceptionally(failure -> {
+				Ski.LOGGER.warn("A Ski map could not be saved", failure);
+				return null;
+			});
+			return storing;
+		}
 	}
 
-	private record Prepared(SkiMapAskPayload asked, SkiMapCache.Snapshot snapshot, NativeImage image) {}
+	private record Prepared(SkiMapAskPayload asked, int detail, SkiMapCache.Snapshot snapshot, NativeImage image) {}
 
 	private SkiMap() {
 	}
@@ -141,6 +162,11 @@ public final class SkiMap {
 		private CompletableFuture<Prepared> painting;
 		private long revision = -1;
 		private boolean complete;
+		private int detail = 1;
+		private SkiMapAskPayload lodArea;
+		private int sinceLod = 100;
+		private CompletableFuture<?> importing;
+		private AtomicBoolean importCancelled;
 
 		private Sheet(String name) {
 			id = Ski.id("map/" + name);
@@ -168,8 +194,10 @@ public final class SkiMap {
 			if (wanted == null && asked != null) age = 0;
 		}
 
-		private void update(Session session, boolean visible) {
+		private void update(Session session, boolean visible, double zoom) {
+			sinceLod++;
 			SkiMapAskPayload target = wanted != null ? wanted : had;
+			int wantedDetail = target == null ? 1 : SkiMapDetail.choose(target.scale(), zoom, Minecraft.getInstance().getWindow().getGuiScale());
 			if (painting != null && painting.isDone()) {
 				Prepared ready = null;
 				try {
@@ -179,35 +207,60 @@ public final class SkiMap {
 				}
 				painting = null;
 				if (ready != null) {
-					if (!visible || !ready.asked.equals(target)) {
+					if (!visible || !ready.asked.equals(target) || ready.detail != wantedDetail) {
 						ready.image.close();
 					} else {
 						map = ready.snapshot.map();
 						had = ready.asked;
 						revision = ready.snapshot.revision();
 						complete = ready.snapshot.complete();
+						detail = ready.detail;
 						if (ready.snapshot.complete() && had.equals(wanted)) wanted = null;
 						if (texture == null || texture.getPixels().getWidth() != map.side()) {
 							texture = new DynamicTexture(ready.image);
-							texture.setFilter(true, false);
 							Minecraft.getInstance().getTextureManager().register(id, texture);
 						} else {
 							texture.setPixels(ready.image);
 							texture.upload();
 						}
+						// DynamicTexture.upload resets filtering, so apply this after both creation and reuse.
+						texture.setFilter(false, false);
 					}
 				}
 			}
-			if (visible && target != null && painting == null && (!target.equals(had) || revision != session.revision)) {
+			if (importCancelled != null && (!visible || !java.util.Objects.equals(target, lodArea))) importCancelled.set(true);
+			if (visible && target != null && (importing == null || importing.isDone()) && (!target.equals(lodArea) || sinceLod >= 100)) {
+				var source = SkiLodTerrain.open(level);
+				lodArea = target;
+				sinceLod = 0;
+				if (source != null) {
+					AtomicBoolean cancelled = importCancelled = new AtomicBoolean();
+					// Read LOD databases independently of atlas I/O and painting: cached terrain appears immediately.
+					importing = session.cache.thenApplyAsync(atlas -> atlas.recorded(target), WORKER)
+							.thenApplyAsync(existing -> {
+								try (source) { return SkiMapSurvey.cached(target, source, existing, () -> cancelled.get() || !session.active); }
+							}, Util.backgroundExecutor()).thenCombineAsync(session.cache, (map, atlas) -> {
+								if (session.active && !cancelled.get()) {
+									atlas.merge(map);
+									session.revision = atlas.revision();
+								}
+								return null;
+							}, WORKER).exceptionally(failure -> { Ski.LOGGER.warn("LOD map import failed", failure); return null; });
+				}
+			}
+			if (visible && target != null && painting == null && (!target.equals(had) || detail != wantedDetail || revision != session.revision)) {
 				// At most one job per sheet. A drag changes only target; outdated results are discarded above.
 				painting = session.cache.thenApplyAsync(atlas -> {
-					SkiMapCache.Snapshot snapshot = atlas.compose(target);
-					return new Prepared(target, snapshot, drawn(snapshot.map()));
+					SkiMapCache.Snapshot snapshot = atlas.compose(target, wantedDetail);
+					return new Prepared(target, wantedDetail, snapshot, drawn(snapshot.map()));
 				}, WORKER);
 			}
 		}
 
 		private void clear() {
+			if (importCancelled != null) importCancelled.set(true);
+			importing = null;
+			importCancelled = null;
 			if (texture != null) {
 				Minecraft.getInstance().getTextureManager().release(id);
 			}
@@ -216,6 +269,8 @@ public final class SkiMap {
 			painting = null;
 			revision = -1;
 			complete = false;
+			lodArea = null;
+			sinceLod = 100;
 			map = null;
 			wanted = null;
 			had = null;
@@ -255,8 +310,9 @@ public final class SkiMap {
 				|| Math.max(Math.abs(player.getBlockX() - NEAR.had.x()), Math.abs(player.getBlockZ() - NEAR.had.z())) > MOVED)) {
 			NEAR.want(SkiMapAskPayload.aligned(player.getBlockX(), player.getBlockZ(), NEAR_SCALE, NEAR_HALF));
 		}
-		NEAR.update(session, wanted(player));
-		WIDE.update(session, minecraft.screen instanceof SkiMapScreen);
+		NEAR.update(session, wanted(player), SMALL_ZOOM);
+		WIDE.update(session, minecraft.screen instanceof SkiMapScreen, minecraft.screen instanceof SkiMapScreen screen ? screen.zoom() : 1);
+		session.tickSave();
 		sinceAsked++;
 		if (waiting != null && ++waited > GIVEN_UP) {
 			waiting = null;
@@ -264,7 +320,7 @@ public final class SkiMap {
 		}
 		// One at a time, and the one that is being looked at first.
 		Sheet sheet = WIDE.wanted != null ? WIDE : NEAR.wanted != null ? NEAR : null;
-		if (waiting != null || sinceAsked < AGAIN || sheet == null || !sheet.wanted.equals(sheet.had) || sheet.painting != null) {
+		if (waiting != null || sinceAsked < AGAIN || sheet == null || !sheet.wanted.equals(sheet.had)) {
 			return;
 		}
 		sinceAsked = 0;
@@ -289,11 +345,14 @@ public final class SkiMap {
 			surveyed = SkiMapAskPayload.aligned(player.getBlockX(), player.getBlockZ(), 1, 160);
 			survey = new SkiMapSurvey(surveyed);
 		}
-		if (survey != null && survey.look(player.level(), 1_500_000L)) {
-			SkiMapSurvey finished = survey;
-			survey = null;
-			sinceSurvey = 0;
-			session.store(finished::map);
+		if (survey != null) {
+			boolean done = survey.look(player.level(), 1_500_000L);
+			List<SkiMapPayload> maps = survey.drain();
+			if (!maps.isEmpty()) session.store(maps);
+			if (done) {
+				survey = null;
+				sinceSurvey = 0;
+			}
 		}
 	}
 
@@ -301,10 +360,7 @@ public final class SkiMap {
 	public static void disconnect() {
 		NEAR.clear();
 		WIDE.clear();
-		if (session != null) saving = session.storing.thenCombineAsync(session.cache, (ignored, atlas) -> {
-			atlas.flush();
-			return null;
-		}, WORKER);
+		if (session != null) { session.active = false; saving = session.flush(); }
 		session = null;
 		level = null;
 		survey = null;
@@ -342,7 +398,7 @@ public final class SkiMap {
 		if (pending.equals(sheet.wanted)) sheet.wanted = null;
 		pending = null;
 		sheet.age = 0;
-		session.store(() -> map);
+		session.store(List.of(map));
 	}
 
 	/** Whether the player is one to have a map of what is around them kept up. */

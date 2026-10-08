@@ -3,6 +3,8 @@ package dev.ski;
 import java.util.Arrays;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BooleanSupplier;
 import java.util.stream.IntStream;
 
 import org.jetbrains.annotations.Nullable;
@@ -435,6 +437,63 @@ public final class SkiRoute {
 		}
 	}
 
+	/** A coarse client plan: live observations, saved LOD columns, then server terrain for remaining cells. */
+	public static final class RemoteSearch {
+		private final Ground country;
+		private final double x, y, z, speed;
+		private final Wish wish;
+		private final SkiTerrainSource source;
+		private final AtomicBoolean cancelled = new AtomicBoolean();
+		private CompletableFuture<?> sampled;
+		private CompletableFuture<SkiRoute> found;
+		private SkiMapPayload fallback;
+		private boolean[] saved;
+		private boolean missing;
+		private boolean closed;
+
+		public RemoteSearch(double x, double y, double z, double speed, int reach, Wish wish, SkiTerrainSource source) {
+			this.country = wish.there ? Ground.between(x, z, wish.x, wish.z) : Ground.far(x, z, reach);
+			this.x = x; this.y = y; this.z = z; this.speed = speed; this.wish = wish; this.source = source;
+		}
+
+		public SkiMapAskPayload area() {
+			return new SkiMapAskPayload(country.fromX + country.side / 2 * country.scale + country.scale / 2,
+					country.fromZ + country.side / 2 * country.scale + country.scale / 2, country.scale, country.side / 2);
+		}
+
+		public void fallback(SkiMapPayload map) { if (area().matches(map)) fallback = map; }
+
+		/** Waiting only affects the fallback; disk reading and live sampling proceed meanwhile. */
+		public boolean look(Level level, long nanos, boolean waiting) {
+			if (sampled == null) {
+				if (!country.survey(level, System.nanoTime() + Math.min(nanos, 1_500_000L))) return false;
+				sampled = CompletableFuture.runAsync(() -> {
+					try (source) {
+						saved = country.cached(source, cancelled::get);
+						for (byte kind : country.kind) if (kind == UNSEEN) { missing = true; break; }
+					}
+				}, Util.backgroundExecutor());
+			}
+			if (found == null && sampled.isDone() && (!waiting || !missing || fallback != null)) {
+				SkiMapPayload extra = fallback;
+				found = sampled.handleAsync((ignored, failure) -> {
+					if (cancelled.get()) return null;
+					if (failure != null) Ski.LOGGER.warn("Saved route terrain could not be read", failure);
+					if (extra != null) country.fallback(extra, saved);
+					return find(country, x, y, z, speed, null, wish);
+				}, Util.backgroundExecutor());
+			}
+			return found != null && found.isDone();
+		}
+
+		public SkiRoute route() { return found != null && found.isDone() && !found.isCompletedExceptionally() ? found.join() : null; }
+
+		public void cancel() {
+			cancelled.set(true);
+			if (sampled == null && !closed) { source.close(); closed = true; }
+		}
+	}
+
 	private static boolean open(byte kind) {
 		return kind == OPEN || kind == WOODED;
 	}
@@ -794,7 +853,7 @@ public final class SkiRoute {
 	 * Looks down a column of the world for the ground: through what snow lies on top, and through the trees, to
 	 * what they stand on. What it finds is put down for a cell, of which nothing is said if there is no ground.
 	 */
-	private static void scan(Level level, ChunkAccess chunk, BlockPos.MutableBlockPos pos, int blockX, int blockZ, float[] height, byte[] kind, byte[] surface, int cell) {
+	static void scan(Level level, ChunkAccess chunk, BlockPos.MutableBlockPos pos, int blockX, int blockZ, float[] height, byte[] kind, byte[] surface, int cell) {
 		BlockState air = Blocks.AIR.defaultBlockState(), above = air;
 		int roof = Integer.MAX_VALUE;
 		boolean trunk = false;
@@ -834,7 +893,7 @@ public final class SkiRoute {
 	 * that the octant mod makes, is as high as its four quarters come to between them, where skis are held up;
 	 * and one that has nothing in the middle of any quarter is as high as it reaches at all.
 	 */
-	private static double level(VoxelShape shape) {
+	static double level(VoxelShape shape) {
 		if (shape == Shapes.block()) {
 			return 1;
 		}
@@ -854,6 +913,7 @@ public final class SkiRoute {
 	static final class Ground {
 		/** How many cells there are to a side, the block that the first is from, and how many blocks there are to the side of a cell. */
 		final int side, fromX, fromZ, scale;
+		int sampled, reused;
 		/** How high the top of the ground is, where that has been seen. */
 		final float[] height;
 		/** What is to be said of each cell as a place to ski, and which {@link SkiTerrain.Surface} it has. */
@@ -866,6 +926,11 @@ public final class SkiRoute {
 		float[] gradX, gradZ;
 		/** How many of its chunks have been looked at. */
 		private int surveyed;
+
+		/** Completed chunks, for a map recorder to publish only the new observations. */
+		int surveyedChunks() {
+			return surveyed;
+		}
 
 		/** The country for so far around a place: nothing is known of it until it has been looked at. */
 		Ground(int centreX, int centreZ, int reach, int scale) {
@@ -928,21 +993,38 @@ public final class SkiRoute {
 		 * @return whether all of it has been
 		 */
 		boolean survey(Level level, long until) {
+			return survey(level, until, null);
+		}
+
+		/** Maps can publish nearby chunks first; route sampling retains its original order. */
+		boolean survey(Level level, long until, @Nullable int[] order) {
+			return survey(level, until, order, true);
+		}
+
+		/** The uncached path is retained for development comparisons against actual world observations. */
+		boolean survey(Level level, long until, @Nullable int[] order, boolean reuse) {
 			BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
 			int across = (fromX + side * scale - 1 >> 4) - (fromX >> 4) + 1, down = (fromZ + side * scale - 1 >> 4) - (fromZ >> 4) + 1;
 			for (; surveyed < across * down; surveyed++) {
 				if (System.nanoTime() > until) {
 					return false;
 				}
-				int chunkX = (fromX >> 4) + surveyed % across, chunkZ = (fromZ >> 4) + surveyed / across;
-				ChunkAccess chunk = level.getChunkSource().getChunkNow(chunkX, chunkZ);
-				if (chunk == null) {
+				int chunk = order == null ? surveyed : order[surveyed];
+				int chunkX = (fromX >> 4) + chunk % across, chunkZ = (fromZ >> 4) + chunk / across;
+				ChunkAccess terrain = level.getChunkSource().getChunkNow(chunkX, chunkZ);
+				if (terrain == null) {
 					continue;
 				}
+				SkiObservations observed = reuse ? SkiObservations.prepare(level, terrain) : null;
 				for (int cellX = Math.max(0, Math.floorDiv((chunkX << 4) - fromX - scale / 2 + scale - 1, scale)); cellX < side && fromX + cellX * scale + scale / 2 <= (chunkX << 4) + 15; cellX++) {
 					for (int cellZ = Math.max(0, Math.floorDiv((chunkZ << 4) - fromZ - scale / 2 + scale - 1, scale)); cellZ < side && fromZ + cellZ * scale + scale / 2 <= (chunkZ << 4) + 15; cellZ++) {
 						int cell = cellX + cellZ * side;
-						scan(level, chunk, pos, fromX + cellX * scale + scale / 2, fromZ + cellZ * scale + scale / 2, height, kind, surface, cell);
+						int x = fromX + cellX * scale + scale / 2, z = fromZ + cellZ * scale + scale / 2;
+						if (observed == null) {
+							scan(level, terrain, pos, x, z, height, kind, surface, cell);
+							sampled++;
+						} else if (observed.read(level, terrain, pos, x, z, height, kind, surface, cell)) reused++;
+						else sampled++;
 						// One tree does not close a cell of several blocks.
 						if (scale > 1 && kind[cell] == TREE) {
 							kind[cell] = WOODED;
@@ -951,6 +1033,51 @@ public final class SkiRoute {
 				}
 			}
 			return true;
+		}
+
+		/** Guesses at what of it has not been seen. */
+		boolean[] cached(SkiTerrainSource source, BooleanSupplier cancelled) {
+			boolean[] cached = new boolean[kind.length];
+			long deadline = System.nanoTime() + 5_000_000_000L;
+			// Visit complete 32-block tiles so Voxy copies each vertical section only once per job.
+			int endX = (fromX + (side - 1) * scale + scale / 2) >> 5;
+			int endZ = (fromZ + (side - 1) * scale + scale / 2) >> 5;
+			for (int tz = (fromZ + scale / 2) >> 5; tz <= endZ; tz++) {
+				for (int tx = (fromX + scale / 2) >> 5; tx <= endX; tx++) {
+					int firstX = Math.max(0, Math.floorDiv((tx << 5) - fromX - scale / 2 + scale - 1, scale));
+					int firstZ = Math.max(0, Math.floorDiv((tz << 5) - fromZ - scale / 2 + scale - 1, scale));
+					for (int cz = firstZ; cz < side && fromZ + cz * scale + scale / 2 < (tz + 1) * 32; cz++) {
+						for (int cx = firstX; cx < side && fromX + cx * scale + scale / 2 < (tx + 1) * 32; cx++) {
+							if (cancelled.getAsBoolean() || System.nanoTime() > deadline) return cached;
+							int cell = cx + cz * side;
+							if (kind[cell] != UNSEEN) continue;
+							SkiTerrainSource.Sample sample = source.at(fromX + cx * scale + scale / 2, fromZ + cz * scale + scale / 2, scale);
+							if (sample == null || sample.scale() > scale) continue;
+							height[cell] = sample.height();
+							kind[cell] = (byte) sample.kind().ordinal();
+							if (scale > 1 && kind[cell] == TREE) kind[cell] = WOODED;
+							surface[cell] = (byte) sample.surface().ordinal();
+							cached[cell] = true;
+						}
+					}
+				}
+			}
+			return cached;
+		}
+
+		/** Only missing columns use the server snapshot; saved and live terrain keep their precision. */
+		void fallback(SkiMapPayload map) {
+			fallback(map, null);
+		}
+
+		void fallback(SkiMapPayload map, boolean[] cached) {
+			if (map.fromX() != fromX || map.fromZ() != fromZ || map.scale() != scale || map.side() != side) return;
+			for (int cell = 0; cell < kind.length; cell++) {
+				if (!map.seen(cell) || kind[cell] != UNSEEN && !(cached != null && cached[cell] && map.observed(cell))) continue;
+				height[cell] = map.height(cell);
+				kind[cell] = map.kind(cell);
+				surface[cell] = (byte) map.surface(cell).ordinal();
+			}
 		}
 
 		/** Guesses at what of it has not been seen. */

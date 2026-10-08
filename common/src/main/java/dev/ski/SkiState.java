@@ -3,6 +3,9 @@ package dev.ski;
 import java.util.function.BiConsumer;
 
 import org.jetbrains.annotations.Nullable;
+import org.joml.Quaternionf;
+import org.joml.Quaternionfc;
+import org.joml.Vector3f;
 
 import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionHand;
@@ -13,8 +16,8 @@ import net.minecraft.world.entity.player.Player;
  * the smoothed quantities that the view and the model are drawn from.
  *
  * <p>Next to nothing here is sent over the network. The player's own client runs the physics; for everyone
- * else, and on the server, the state is worked out from how the player is seen to move. All but how far over
- * they have turned in the air, forwards and sideways, which their client has to tell: see {@link SkiFlipPayload}.
+ * else, and on the server, the state is worked out from how the player is seen to move. The client's body
+ * attitude is sent separately: see {@link SkiAttitudePayload}.
  */
 public final class SkiState {
 	/**
@@ -86,16 +89,27 @@ public final class SkiState {
 	 * or nothing, or from the sticks of a radio, which are not.
 	 */
 	public float weight, side;
+	/** The radio's yaw stick, about the body's head-to-feet axis; mouse yaw remains a world-axis input. */
+	public float yaw;
+	/** Client-selected body rate limit, as a share of the original maximum including a tuck. */
+	public float airRateScale = 1;
+	/** Whether the radio supplies movement this tick, with tucking controlled by high throttle. */
+	public boolean radioControlled;
 	/** Whether the skier lets their legs up slowly, having bent them for a jump, and so does not make it. Set as {@link #weight} is. */
 	public boolean eased;
 	/** How far the skis are turned in when the skier brakes, and so how hard they do, from 0 to 1. Set as {@link #weight} is. */
 	public float plough = 1;
-	/** How far over forwards the skier has turned since leaving the ground, in degrees, and by how much a tick. */
+	/** Integrated body-axis pitch and roll in this flight, in degrees, and their rates in degrees per tick. */
 	public float flip, spin;
-	/** How far over to the right they have turned, about the way that they face when turned over forwards, and by how much a tick. */
 	public float wheel, wheeling;
-	/** How far over the client that moves the skier says that they have turned: what {@link #flip} and {@link #wheel} are, seen from outside. */
-	public float told, toldWheel;
+	/** Integrated body-axis yaw and its rate. These counters are independent of the quaternion's full turns. */
+	public float twist, yawing;
+	/** Radio yaw for the optional level view, which turns horizontally even during a body-axis trick. */
+	public float levelYaw;
+	/** Full body-to-world attitude, independent of the mouse's horizontal heading. */
+	public final Quaternionf attitude = new Quaternionf();
+	private final Quaternionf toldAttitude = new Quaternionf();
+	private boolean attitudeTold;
 	/**
 	 * What was landed this tick: the turns head over heels, forwards if positive; the turns over sideways, to
 	 * the right if positive; how far round the skis were turned, in degrees and to the nearest half turn, to the
@@ -135,8 +149,6 @@ public final class SkiState {
 	/** For how many ticks the skier has been in the air, and whether it was a jump that took them there. */
 	int aloft;
 	boolean sprung;
-	/** The way the skis pointed when they were last on the ground. */
-	float launched;
 	/** The furthest from upright that the skier has been in this flight, in degrees: more than none if that was mostly forwards, less if not. */
 	float askew;
 
@@ -149,8 +161,9 @@ public final class SkiState {
 	private float brake, brakeO;
 	private float slid, slidO;
 	private float air, airO;
-	private float over, overO;
-	private float aside, asideO;
+	private final Quaternionf shownAttitude = new Quaternionf(), shownAttitudeO = new Quaternionf();
+	private float shownHeading, shownHeadingO;
+	private float shownLevelYaw, shownLevelYawO;
 	private float sunk, sunkO;
 	private float rush, rushO;
 	private float compress, compressO, compressSpeed;
@@ -159,6 +172,10 @@ public final class SkiState {
 	private float stroke, strokeO;
 	private float drive, driveO;
 	private float stored, storedO;
+	/** What the body does over the legs, and what it is told of the skier to do it by. */
+	private final SkiBody body = new SkiBody();
+	private final SkiBody.Seen told = new SkiBody.Seen();
+	private final Vector3f turned = new Vector3f(), leant = new Vector3f();
 
 	private boolean seen;
 	private double lastX, lastY, lastZ, lastClimb, earlierClimb;
@@ -223,9 +240,13 @@ public final class SkiState {
 			drifting = skid > (drifting ? CAUGHT : LET_GO);
 			// Edges that hold push as hard as the turn takes, and edges that slide push against the slide.
 			held = speed * turn * Mth.DEG_TO_RAD - Mth.clamp(slide, -PUSHED, PUSHED);
-			flip = told;
-			wheel = toldWheel;
-			spin = wheeling = 0;
+			if (skiing && attitudeTold) {
+				attitude.set(toldAttitude);
+			} else {
+				attitude.set(SkiAttitude.upright(heading));
+				attitudeTold = false;
+			}
+			flip = wheel = twist = spin = wheeling = yawing = 0;
 			gather = 0;
 			braking = false;
 			tucking = player.isCrouching();
@@ -236,8 +257,10 @@ public final class SkiState {
 			// Between one stroke and the next there is some slowing, which is not giving up.
 			kept = pace > trend - 0.004 ? 8 : Math.max(0, kept - 1);
 			poling = false;
+			ground = Double.NaN;
 			if (skiing && player.level().isClientSide) {
 				SkiTerrain.Fit fit = SkiTerrain.fit(player.level(), x, y, z);
+				ground = fit.valid() ? fit.height() : Double.NaN;
 				if (fit.valid()) {
 					gradX += (fit.gradX() - gradX) * 0.5;
 					gradZ += (fit.gradZ() - gradZ) * 0.5;
@@ -264,6 +287,8 @@ public final class SkiState {
 
 		if (!able(player)) {
 			skiing = false;
+			attitudeTold = false;
+			attitude.set(SkiAttitude.upright(heading));
 		} else if (player.onGround()) {
 			if (SkiTerrain.surface(player).skiable()) {
 				skiing = true;
@@ -275,14 +300,10 @@ public final class SkiState {
 
 		pole();
 
-		// A turn that has been landed is counted off, which is nothing to draw.
-		overO = over + 360 * Math.round((flip - over) / 360);
-		over = flip;
-		asideO = aside + 360 * Math.round((wheel - aside) / 360);
-		aside = wheel;
+		rememberAttitude(moved);
 
 		if (player.level().isClientSide) {
-			draw(player, y, moved);
+			draw(player, y, moved, gradX * dx + gradZ * dz);
 			if (clientHook != null && (skiing || amount > 0)) {
 				clientHook.accept(player, this);
 			}
@@ -304,24 +325,35 @@ public final class SkiState {
 		seen = true;
 	}
 
-	/**
-	 * Half over forwards and half over sideways is the right way up and facing the other way. A skier who comes
-	 * down so is said to face that way from here on, and to have turned over by what is left, which is the same
-	 * thing put another way: so what is drawn of them is put that way too, and nothing is seen of it. Where they
-	 * faced when they left the ground is left as it was, for that half turn round to be one that they made.
-	 *
-	 * @return how far over forwards and how far over sideways they are, put that way
-	 */
-	float[] about(Player player, float off, float sideways) {
-		heading += 180;
-		over = Mth.wrapDegrees(180 - over);
-		aside = Mth.wrapDegrees(aside - 180);
-		player.setYRot(player.getYRot() + 180);
-		player.yRotO += 180;
-		player.yBodyRotO += 180;
-		player.yHeadRot += 180;
-		player.yHeadRotO += 180;
-		return new float[] {Mth.wrapDegrees(180 - off), Mth.wrapDegrees(sideways - 180)};
+	/** On landing the skis face where the body does. Rebase the mouse without changing the world attitude. */
+	void landFacing(Player player) {
+		float next = SkiAttitude.heading(attitude, heading), change = next - heading;
+		heading = next;
+		shownHeading += change;
+		shownHeadingO += change;
+		levelYaw -= change;
+		shownLevelYaw -= change;
+		shownLevelYawO -= change;
+		player.setYRot(player.getYRot() + change);
+		player.yRotO += change;
+		player.yBodyRotO += change;
+		player.yHeadRot += change;
+		player.yHeadRotO += change;
+	}
+
+	public void acceptAttitude(Quaternionfc rotation) {
+		toldAttitude.set(SkiAttitude.normalized(rotation.x(), rotation.y(), rotation.z(), rotation.w()));
+		attitudeTold = true;
+	}
+
+	/** Keep the previous world attitude across landings; wrapping counters must never change interpolation. */
+	void rememberAttitude(boolean reset) {
+		shownAttitudeO.set(reset ? attitude : shownAttitude);
+		shownAttitude.set(attitude);
+		shownHeadingO = reset ? heading : shownHeading;
+		shownHeading = heading;
+		shownLevelYawO = reset ? levelYaw : shownLevelYaw + 360 * Math.round((levelYaw - shownLevelYaw) / 360);
+		shownLevelYaw = levelYaw;
 	}
 
 	/** Turns the body the way the skis point, which is not always the way the player happens to be moving. */
@@ -367,8 +399,12 @@ public final class SkiState {
 		}
 	}
 
-	/** Moves what is drawn a tick on. */
-	private void draw(Player player, double y, boolean moved) {
+	/**
+	 * Moves what is drawn a tick on.
+	 *
+	 * @param rise how fast the ground went up under the skier in this tick, as they went over it
+	 */
+	private void draw(Player player, double y, boolean moved, double rise) {
 		amountO = amount;
 		rollO = roll;
 		pitchO = pitch;
@@ -388,6 +424,7 @@ public final class SkiState {
 		if (amount <= 0 && amountO <= 0) {
 			roll = pitch = tuck = brake = slid = air = rush = compress = compressSpeed = sunk = stored = 0;
 			shown = shownO = y;
+			body.rest();
 			return;
 		}
 		// Vanilla's walking bob has no business on skis.
@@ -439,6 +476,30 @@ public final class SkiState {
 		compressSpeed += push;
 		compressSpeed -= (compress - (float) gather * GATHERED) * 0.22F + compressSpeed * 0.3F;
 		compress = Mth.clamp(compress + compressSpeed, -0.12F, 0.4F);
+
+		// The rest of the body goes by what the legs do, and by how it is seen to turn over: see SkiBody.
+		if (moved) {
+			body.rest();
+		}
+		told.skiing = skiing;
+		told.airborne = airborne;
+		told.roll = roll;
+		told.edge = airborne ? 0 : rollTarget;
+		told.turn = turn;
+		told.speed = speed;
+		told.slide = slide;
+		told.climb = climb;
+		told.rise = rise;
+		told.clear = height - ground;
+		told.compress = compress;
+		SkiAttitude.turned(shownAttitudeO, shownAttitude, turned);
+		told.pitching = turned.x;
+		told.rolling = turned.y;
+		told.yawing = turned.z;
+		SkiAttitude.lean(shownAttitudeO, leant);
+		told.tiltRight = leant.x;
+		told.tiltAhead = leant.y;
+		body.tick(told);
 
 		// Follow the smooth height, keeping the motion going between its corrections.
 		shown = moved || amountO <= 0 ? height : height * 0.7 + (shown + climb) * 0.3;
@@ -521,14 +582,24 @@ public final class SkiState {
 		return Mth.lerp(partialTick, sunkO, sunk);
 	}
 
-	/** How far the skier is turned over forwards, in degrees. */
-	public float flip(float partialTick) {
-		return Mth.lerp(partialTick, overO, over);
+	/** Body-to-world attitude interpolated along the shortest quaternion arc. Returns a copy. */
+	public Quaternionf attitude(float partialTick) {
+		return new Quaternionf(shownAttitudeO).slerp(shownAttitude, Mth.clamp(partialTick, 0, 1)).normalize();
 	}
 
-	/** How far the skier is turned over to the right, in degrees: about the way that they face, turned over forwards as they are. */
-	public float wheel(float partialTick) {
-		return Mth.lerp(partialTick, asideO, aside);
+	public boolean turning(float partialTick) {
+		return Math.abs(SkiAttitude.viewRotation(attitude(partialTick), heading(partialTick)).w) < 0.999999F;
+	}
+
+	/** The horizontal mouse heading used as the baseline for the eyes, before the body's rotation. */
+	public float heading(float partialTick) {
+		return Mth.lerp(Mth.clamp(partialTick, 0, 1), shownHeadingO, shownHeading);
+	}
+
+	/** A level view preserves the previous horizontal yaw controls while omitting the body's pitch and roll. */
+	public Quaternionf viewRotation(float partialTick, boolean level) {
+		return level ? SkiAttitude.upright(Mth.lerp(Mth.clamp(partialTick, 0, 1), shownLevelYawO, shownLevelYaw))
+				: SkiAttitude.viewRotation(attitude(partialTick), heading(partialTick));
 	}
 
 	/** How much the skier has kept of what hills gave and snow took, from none to all there can be: see {@link SkiPhysics#SAVED}. */
@@ -544,6 +615,11 @@ public final class SkiState {
 	/** How far the legs are pressed together, in blocks. */
 	public float compress(float partialTick) {
 		return Mth.lerp(partialTick, compressO, compress);
+	}
+
+	/** What the rest of the body does over the legs. */
+	public SkiBody body() {
+		return body;
 	}
 
 	/** Distance covered on the snow, scaled for the chatter of the skis. */

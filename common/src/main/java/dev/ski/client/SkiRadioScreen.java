@@ -9,6 +9,7 @@ import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.AbstractSliderButton;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.CycleButton;
+import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
@@ -18,8 +19,8 @@ import net.minecraft.network.chat.Component;
  * from {@link SkiConfigScreen}.
  */
 public class SkiRadioScreen extends Screen {
-	private static final String[] STICKS = {"roll", "pitch", "yaw", "height"};
-	private static final int WIDTH = 310, HALF = 150, WHITE = 0xFFFFFF, GREY = 0xA0A0A0;
+	private static final String[] STICKS = {"roll", "pitch", "yaw", "throttle"};
+	private static final int WIDTH = 310, HALF = 150, THIRD = 100, WHITE = 0xFFFFFF, GREY = 0xA0A0A0;
 	/** How far apart the sticks are, one below the other, and where across each of them its buttons and its bar are, and how wide. */
 	private static final int ROW = 22, BIND = 120, BIND_WIDE = 70, BACKWARDS = 192, BACKWARDS_WIDE = 54, BAR = 250, BAR_WIDE = 60;
 	/** What the bars are drawn in: what there is no stick for, what it could be, and what it is. */
@@ -29,7 +30,7 @@ public class SkiRadioScreen extends Screen {
 	private final Screen parent;
 	private final Button[] bind = new Button[SkiRadio.STICKS];
 	private final List<CycleButton<Boolean>> backwards = new ArrayList<>();
-	private Button device, calibrate;
+	private Button device, calibrate, jump, clearJump;
 	/** How far down the screen the first of the buttons is. */
 	private int top;
 
@@ -41,7 +42,7 @@ public class SkiRadioScreen extends Screen {
 	@Override
 	protected void init() {
 		int left = width / 2 - WIDTH / 2, right = width / 2 + WIDTH / 2 - HALF;
-		top = Math.max(18, height / 2 - 105);
+		top = Math.max(18, height / 2 - 119);
 		addRenderableWidget(CycleButton.onOffBuilder(SkiConfig.radio).create(left, top, HALF, 20, Component.translatable("option.ski.radio"), (button, on) -> SkiConfig.radio = on));
 		backwards.clear();
 		device = addRenderableWidget(Button.builder(CommonComponents.EMPTY, button -> SkiRadio.next()).bounds(right, top, HALF, 20).build());
@@ -51,12 +52,18 @@ public class SkiRadioScreen extends Screen {
 			backwards.add(addRenderableWidget(CycleButton.onOffBuilder(SkiConfig.radioBackwards[i]).create(left + BACKWARDS, y, BACKWARDS_WIDE, 20,
 					Component.translatable("option.ski.radio.backwards"), (button, on) -> SkiConfig.radioBackwards[which] = on)));
 		}
-		int y = top + 30 + SkiRadio.STICKS * ROW;
+		int jumpY = top + 30 + SkiRadio.STICKS * ROW;
+		jump = addRenderableWidget(Button.builder(CommonComponents.EMPTY, button -> SkiRadio.bindJump()).bounds(left + BIND, jumpY, BACKWARDS + BACKWARDS_WIDE - BIND, 20).build());
+		jump.setTooltip(Tooltip.create(Component.translatable("option.ski.radio.jump.note")));
+		clearJump = addRenderableWidget(Button.builder(Component.translatable("option.ski.radio.jump.clear"), button -> SkiRadio.clearJump()).bounds(left + BAR, jumpY, BAR_WIDE, 20).build());
+		int y = jumpY + 24;
 		addRenderableWidget(new Dead(left, y));
-		addRenderableWidget(new Expo(right, y));
+		addRenderableWidget(new Expo(left + THIRD + 5, y));
+		addRenderableWidget(CycleButton.onOffBuilder(SkiConfig.radioGrace).create(left + WIDTH - THIRD, y, THIRD, 20, Component.translatable("option.ski.radio.grace"), (button, on) -> SkiConfig.radioGrace = on))
+				.setTooltip(Tooltip.create(Component.translatable("option.ski.radio.grace.note")));
 		addRenderableWidget(new Turn(left, y + 24));
 		calibrate = addRenderableWidget(Button.builder(CommonComponents.EMPTY, button -> SkiRadio.calibrate(!SkiRadio.calibrating())).bounds(right, y + 24, HALF, 20).build());
-		addRenderableWidget(Button.builder(CommonComponents.GUI_DONE, button -> onClose()).bounds(width / 2 - 100, y + 74, 200, 20).build());
+		addRenderableWidget(Button.builder(CommonComponents.GUI_DONE, button -> onClose()).bounds(width / 2 - 100, height - 24, 200, 20).build());
 	}
 
 	@Override
@@ -65,6 +72,12 @@ public class SkiRadioScreen extends Screen {
 		String name = SkiRadio.name();
 		device.setMessage(name.isEmpty() ? Component.translatable("option.ski.radio.none") : Component.literal(name));
 		calibrate.setMessage(Component.translatable(SkiRadio.calibrating() ? "option.ski.radio.calibrating" : "option.ski.radio.calibrate"));
+		jump.setMessage(SkiRadio.bindingJump() ? Component.translatable("option.ski.radio.jump.move")
+				: SkiConfig.radioJumpButton >= 0 ? Component.translatable("option.ski.radio.button", SkiConfig.radioJumpButton + 1)
+						: SkiConfig.radioJumpChannel >= 0 ? Component.translatable("option.ski.radio.channel", SkiConfig.radioJumpChannel + 1)
+								: Component.translatable("option.ski.radio.jump.pitch"));
+		jump.active = !name.isEmpty();
+		clearJump.active = SkiRadio.jumpBound() || SkiRadio.bindingJump();
 		for (int i = 0; i < SkiRadio.STICKS; i++) {
 			bind[i].setMessage(SkiRadio.binding() == i ? Component.translatable("option.ski.radio." + STICKS[i] + ".move")
 					: Component.translatable("option.ski.radio.channel", SkiConfig.radioChannel[i] + 1));
@@ -76,11 +89,16 @@ public class SkiRadioScreen extends Screen {
 		for (int i = 0; i < SkiRadio.STICKS; i++) {
 			int y = top + 26 + i * ROW;
 			graphics.drawString(font, Component.translatable("option.ski.radio." + STICKS[i]), left, y + 1, WHITE);
-			graphics.drawString(font, Component.translatable("option.ski.radio." + STICKS[i] + ".does"), left, y + 11, GREY);
+			String action = i == SkiRadio.PITCH && SkiRadio.jumpBound() ? "option.ski.radio.pitch.does.bound" : "option.ski.radio." + STICKS[i] + ".does";
+			graphics.drawString(font, Component.translatable(action), left, y + 11, GREY);
 			bar(graphics, left + BAR, y + 6, BAR_WIDE, 8, SkiRadio.stick(i), SkiRadio.name().isEmpty() ? NONE : TROUGH);
 		}
+		int jumpY = top + 30 + SkiRadio.STICKS * ROW;
+		graphics.drawString(font, Component.translatable("option.ski.radio.jump"), left, jumpY + 1, WHITE);
+		graphics.drawString(font, Component.translatable("option.ski.radio.jump.does"), left, jumpY + 11, GREY);
 		// All that the radio has to say, as it comes, for it to be seen that it says anything.
-		int y = top + 82 + SkiRadio.STICKS * ROW, wide = (WIDTH - (SkiRadio.CHANNELS - 1) * 4) / SkiRadio.CHANNELS;
+		int y = top + 106 + SkiRadio.STICKS * ROW, wide = (WIDTH - (SkiRadio.CHANNELS - 1) * 4) / SkiRadio.CHANNELS;
+		if (y + 15 > height - 30) return;
 		for (int i = 0; i < SkiRadio.CHANNELS; i++) {
 			int x = left + i * (wide + 4);
 			graphics.drawCenteredString(font, String.valueOf(i + 1), x + wide / 2, y, GREY);
@@ -106,7 +124,7 @@ public class SkiRadioScreen extends Screen {
 	/** Slides from a stick that is heard wherever it is to one that is not for some way round its middle. */
 	private static final class Dead extends AbstractSliderButton {
 		Dead(int x, int y) {
-			super(x, y, HALF, 20, CommonComponents.EMPTY, SkiConfig.radioDead / SkiConfig.DEAD_MOST);
+			super(x, y, THIRD, 20, CommonComponents.EMPTY, SkiConfig.radioDead / SkiConfig.DEAD_MOST);
 			updateMessage();
 		}
 
@@ -124,7 +142,7 @@ public class SkiRadioScreen extends Screen {
 	/** Slides from a stick that does as much as it is moved to one that does next to nothing near its middle. */
 	private static final class Expo extends AbstractSliderButton {
 		Expo(int x, int y) {
-			super(x, y, HALF, 20, CommonComponents.EMPTY, SkiConfig.radioExpo);
+			super(x, y, THIRD, 20, CommonComponents.EMPTY, SkiConfig.radioExpo);
 			updateMessage();
 		}
 
@@ -153,7 +171,7 @@ public class SkiRadioScreen extends Screen {
 
 		@Override
 		protected void applyValue() {
-			SkiConfig.radioTurn = (float) Math.round(SkiConfig.TURN_LEAST + value * (SkiConfig.TURN_MOST - SkiConfig.TURN_LEAST));
+			SkiConfig.radioTurn = Math.round((SkiConfig.TURN_LEAST + value * (SkiConfig.TURN_MOST - SkiConfig.TURN_LEAST)) * 20) / 20F;
 		}
 	}
 }

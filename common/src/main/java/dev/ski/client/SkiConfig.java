@@ -12,6 +12,7 @@ import java.util.StringJoiner;
 import org.jetbrains.annotations.Nullable;
 
 import dev.ski.Ski;
+import dev.ski.SkiPhysics;
 import dev.ski.SkiRoute;
 import net.minecraft.util.Mth;
 
@@ -31,19 +32,32 @@ public final class SkiConfig {
 	public static final int SNOW_MOST = 200;
 	/** How much snow skis are seen to throw up, in hundredths of what they do if nothing is said: none of it at 0. */
 	public static int snow = 100;
+	/** The most that {@link #body} can be set to. */
+	public static final int BODY_MOST = 200;
+	/**
+	 * How much a skier's body is seen to do of its own weight, in hundredths of what it does if nothing is said:
+	 * to give in a turn and bend at the hips, to take a landing a part at a time, to fold up in a flip. At 0 it
+	 * is held as stiff as it used to be. See {@link dev.ski.SkiBody}.
+	 */
+	public static int body = 100;
 	/** Whether the view from a skier's own eyes stays level when they turn over in the air, where it would go over with them. */
 	public static boolean level;
+	/** Maximum body-axis turn rate including a tuck, in degrees per second. */
+	public static final int AIR_RATE_LEAST = 60, AIR_RATE_MOST = 1440;
+	public static int airRate = Math.round(SkiPhysics.AIR_RATE);
 	/** Whether a radio is listened to, of the kind that model aircraft are flown with, or any other thing with sticks: see {@link SkiRadio}. */
 	public static boolean radio = true;
 	/** What the one that is listened to calls itself, or nothing for whichever is found first. */
 	public static String radioName = "";
 	/**
 	 * Which of its channels each of the sticks is on, and whether that one runs backwards, in the order of
-	 * {@link SkiRadio#ROLL}. Unless told otherwise they are where a radio puts them that has not been told
-	 * otherwise either: aileron, elevator, throttle, rudder.
+	 * {@link SkiRadio#ROLL}. Defaults match the user's transmitter: channel 2 is left throttle, channel 3
+	 * is right pitch. The array stores zero-based channels for roll, pitch, yaw and throttle.
 	 */
-	public static final int[] radioChannel = {0, 1, 3, 2};
+	public static final int[] radioChannel = {0, 2, 3, 1};
 	public static final boolean[] radioBackwards = new boolean[SkiRadio.STICKS];
+	/** Layout 2 separates left throttle from right pitch and moves jumping to pitch. */
+	static final int RADIO_LAYOUT = 2;
 	/** What each channel reads with its stick as far one way as it goes, and as far the other. */
 	public static final float[] radioLow = new float[SkiRadio.CHANNELS], radioHigh = new float[SkiRadio.CHANNELS];
 	/** The most that {@link #radioDead} can be set to. */
@@ -53,9 +67,14 @@ public final class SkiConfig {
 	/** How much less a stick does near its middle than its place there would have it do, from nothing less to as little as can be. */
 	public static float radioExpo = 0.3F;
 	/** The least and the most that {@link #radioTurn} can be set to. */
-	public static final float TURN_LEAST = 2, TURN_MOST = 10;
+	public static final float TURN_LEAST = 2, TURN_MOST = 25;
 	/** How fast a skier on the ground turns with the stick for it right over, in degrees a tick. */
 	public static float radioTurn = 6;
+	/** Whether the sticks go on doing what they do on the ground for a moment after it has dropped away: see {@link SkiRadio}. */
+	public static boolean radioGrace = true;
+	/** A USB button or a spare switch channel for jump; -1 leaves jumping on the pitch stick. */
+	public static int radioJumpButton = -1, radioJumpChannel = -1;
+	public static float radioJumpRest = -1, radioJumpActive = 1;
 
 	static {
 		calibrate();
@@ -86,16 +105,37 @@ public final class SkiConfig {
 			gentle = Mth.clamp(Float.parseFloat(kept.getProperty("route_gentle", String.valueOf(gentle)).trim()), GENTLE_LEAST, GENTLE_MOST);
 			minimap = Boolean.parseBoolean(kept.getProperty("minimap", String.valueOf(minimap)).trim());
 			snow = Mth.clamp(Integer.parseInt(kept.getProperty("snow", String.valueOf(snow)).trim()), 0, SNOW_MOST);
+			body = Mth.clamp(Integer.parseInt(kept.getProperty("body_motion", String.valueOf(body)).trim()), 0, BODY_MOST);
 			level = Boolean.parseBoolean(kept.getProperty("view_level", String.valueOf(level)).trim());
+			airRate = Mth.clamp(Integer.parseInt(kept.getProperty("air_rate", String.valueOf(airRate)).trim()), AIR_RATE_LEAST, AIR_RATE_MOST);
 			radio = Boolean.parseBoolean(kept.getProperty("radio", String.valueOf(radio)).trim());
 			radioName = kept.getProperty("radio_name", radioName).trim();
 			radioDead = Mth.clamp(Float.parseFloat(kept.getProperty("radio_dead", String.valueOf(radioDead)).trim()), 0, DEAD_MOST);
 			radioExpo = Mth.clamp(Float.parseFloat(kept.getProperty("radio_expo", String.valueOf(radioExpo)).trim()), 0, 1);
 			radioTurn = Mth.clamp(Float.parseFloat(kept.getProperty("radio_turn", String.valueOf(radioTurn)).trim()), TURN_LEAST, TURN_MOST);
+			radioGrace = Boolean.parseBoolean(kept.getProperty("radio_grace", String.valueOf(radioGrace)).trim());
 			String[] channels = several(kept, "radio_channels", SkiRadio.STICKS), backwards = several(kept, "radio_backwards", SkiRadio.STICKS);
 			for (int i = 0; i < SkiRadio.STICKS; i++) {
 				radioChannel[i] = channels == null ? radioChannel[i] : Mth.clamp(Integer.parseInt(channels[i]), 0, SkiRadio.CHANNELS - 1);
 				radioBackwards[i] = backwards == null ? radioBackwards[i] : Boolean.parseBoolean(backwards[i]);
+			}
+			radioJumpButton = Mth.clamp(Integer.parseInt(kept.getProperty("radio_jump_button", "-1").trim()), -1, SkiRadio.BUTTONS - 1);
+			radioJumpChannel = Mth.clamp(Integer.parseInt(kept.getProperty("radio_jump_channel", "-1").trim()), -1, SkiRadio.CHANNELS - 1);
+			radioJumpRest = Float.parseFloat(kept.getProperty("radio_jump_rest", "-1").trim());
+			radioJumpActive = Float.parseFloat(kept.getProperty("radio_jump_active", "1").trim());
+			if (radioJumpButton >= 0 || !Float.isFinite(radioJumpRest) || !Float.isFinite(radioJumpActive)
+					|| Math.abs(radioJumpActive - radioJumpRest) < SkiRadio.TRAVEL || !SkiRadio.spare(radioJumpChannel, radioChannel)) {
+				radioJumpChannel = -1;
+			}
+			// The old defaults had this transmitter's two vertical sticks exchanged. Keep reversals with their channels.
+			boolean migrated = Integer.parseInt(kept.getProperty("radio_layout", "1").trim()) < RADIO_LAYOUT
+					&& channels != null && radioChannel[SkiRadio.PITCH] == 1 && radioChannel[SkiRadio.THROTTLE] == 2;
+			if (migrated) {
+				radioChannel[SkiRadio.PITCH] = 2;
+				radioChannel[SkiRadio.THROTTLE] = 1;
+				boolean pitchBackwards = radioBackwards[SkiRadio.PITCH];
+				radioBackwards[SkiRadio.PITCH] = radioBackwards[SkiRadio.THROTTLE];
+				radioBackwards[SkiRadio.THROTTLE] = pitchBackwards;
 			}
 			String[] low = several(kept, "radio_low", SkiRadio.CHANNELS), high = several(kept, "radio_high", SkiRadio.CHANNELS);
 			for (int i = 0; low != null && high != null && i < SkiRadio.CHANNELS; i++) {
@@ -106,6 +146,7 @@ public final class SkiConfig {
 					radioHigh[i] = to;
 				}
 			}
+			if (migrated) save();
 		} catch (IOException | IllegalArgumentException e) {
 			Ski.LOGGER.warn("Nothing is to be made of {}, and it is done without", file, e);
 		}
@@ -134,12 +175,20 @@ public final class SkiConfig {
 		kept.setProperty("route_gentle", String.valueOf(gentle));
 		kept.setProperty("minimap", String.valueOf(minimap));
 		kept.setProperty("snow", String.valueOf(snow));
+		kept.setProperty("body_motion", String.valueOf(body));
 		kept.setProperty("view_level", String.valueOf(level));
+		kept.setProperty("air_rate", String.valueOf(airRate));
 		kept.setProperty("radio", String.valueOf(radio));
 		kept.setProperty("radio_name", radioName);
 		kept.setProperty("radio_dead", String.valueOf(radioDead));
 		kept.setProperty("radio_expo", String.valueOf(radioExpo));
 		kept.setProperty("radio_turn", String.valueOf(radioTurn));
+		kept.setProperty("radio_grace", String.valueOf(radioGrace));
+		kept.setProperty("radio_jump_button", String.valueOf(radioJumpButton));
+		kept.setProperty("radio_jump_channel", String.valueOf(radioJumpChannel));
+		kept.setProperty("radio_jump_rest", String.valueOf(radioJumpRest));
+		kept.setProperty("radio_jump_active", String.valueOf(radioJumpActive));
+		kept.setProperty("radio_layout", String.valueOf(RADIO_LAYOUT));
 		StringJoiner channels = new StringJoiner(","), backwards = new StringJoiner(","), low = new StringJoiner(","), high = new StringJoiner(",");
 		for (int i = 0; i < SkiRadio.STICKS; i++) {
 			channels.add(String.valueOf(radioChannel[i]));
@@ -157,6 +206,7 @@ public final class SkiConfig {
 			kept.store(writer, "Ski: route_reach is how far a way down may go, in blocks, from " + REACH_LEAST + " to " + REACH_MOST
 					+ "; route_gentle is how much a way may drop for each block along before a gentler one is liked better, from " + GENTLE_LEAST + " to " + GENTLE_MOST
 					+ "; minimap is whether there is a map in the corner of the screen; snow is how much of it skis throw up, in hundredths, from 0 to " + SNOW_MOST
+					+ "; body_motion is how much the body gives, bends and folds of its own weight, in hundredths, from 0 to " + BODY_MOST
 					+ "; view_level is whether the view stays level when the skier turns over in the air; radio is whether a radio or a joystick is listened to, and the rest"
 					+ " of what begins so is best set in the game, where it can be seen what the sticks do");
 		} catch (IOException e) {

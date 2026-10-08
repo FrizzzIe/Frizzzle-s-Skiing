@@ -131,8 +131,8 @@ public final class SkiModel {
 		int light = LevelRenderer.getLightColor(player.level(), BlockPos.containing(player.getEyePosition(partialTick)));
 		MultiBufferSource.BufferSource buffers = Minecraft.getInstance().renderBuffers().bufferSource();
 		VertexConsumer consumer = buffers.getBuffer(renderType());
-		render(pose, consumer, light, SkiPose.HIP_X, stance.hipY(), stance.hipZ(), -stance.knee(), 0, stance.spread(), -stance.toeIn(), stance.skiPitch());
-		render(pose, consumer, light, -SkiPose.HIP_X, stance.hipY(), stance.hipZ(), -stance.knee(), 0, -stance.spread(), stance.toeIn(), stance.skiPitch());
+		render(pose, consumer, light, SkiPose.HIP_X, stance.hipRight(), stance.hipZ(), -stance.kneeRight(), 0, stance.spread(), -stance.toeIn(), stance.skiPitch());
+		render(pose, consumer, light, -SkiPose.HIP_X, stance.hipLeft(), stance.hipZ(), -stance.kneeLeft(), 0, -stance.spread(), stance.toeIn(), stance.skiPitch());
 		buffers.endBatch(renderType());
 	}
 }

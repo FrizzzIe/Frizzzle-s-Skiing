@@ -41,6 +41,10 @@ public class SkiMapScreen extends Screen {
 		super(Component.translatable("screen.ski.map"));
 	}
 
+	double zoom() {
+		return ZOOMS[zoom];
+	}
+
 	@Override
 	protected void init() {
 		Player player = minecraft.player;

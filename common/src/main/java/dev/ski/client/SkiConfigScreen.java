@@ -7,6 +7,7 @@ import net.minecraft.client.gui.components.AbstractSliderButton;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.CycleButton;
 import net.minecraft.client.gui.components.MultiLineLabel;
+import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
@@ -19,6 +20,8 @@ public class SkiConfigScreen extends Screen {
 	private static final float[] GENTLES = {6, 4, 3, 2, 1.5F, 1, 1 / SkiConfig.GENTLE_MOST};
 	/** How much snow the skis can be set to throw up, in hundredths, a step of the slider apart. */
 	private static final int SNOW_STEP = 25;
+	/** As much as a step is of how much the body can be set to do of its own weight. */
+	private static final int BODY_STEP = 10;
 	private static final int WIDTH = 310, HALF = 150, WHITE = 0xFFFFFF, GREY = 0xA0A0A0;
 
 	@Nullable
@@ -36,11 +39,17 @@ public class SkiConfigScreen extends Screen {
 	protected void init() {
 		note = MultiLineLabel.create(font, Component.translatable("option.ski.route_reach.note"), WIDTH);
 		gentleNote = MultiLineLabel.create(font, Component.translatable("option.ski.route_gentle.note"), WIDTH);
+		int gentleY = 66 + note.getLineCount() * (font.lineHeight + 2) + 6;
+		gentleNoteY = gentleY + 26;
+		int y = gentleNoteY + gentleNote.getLineCount() * (font.lineHeight + 2) + 6;
+		if (y + 92 > height - 40) {
+			// Keep every setting reachable at large GUI scales; the full notes remain in tooltips.
+			note = gentleNote = MultiLineLabel.EMPTY;
+			gentleY = 66;
+			y = 92;
+		}
 		addRenderableWidget(new Reach(width / 2 - WIDTH / 2, 40));
-		int y = 66 + note.getLineCount() * (font.lineHeight + 2) + 6;
-		addRenderableWidget(new Gentle(width / 2 - WIDTH / 2, y));
-		gentleNoteY = y + 26;
-		y = gentleNoteY + gentleNote.getLineCount() * (font.lineHeight + 2) + 6;
+		addRenderableWidget(new Gentle(width / 2 - WIDTH / 2, gentleY));
 		// Two to a row, for the screen not to run out of room.
 		addRenderableWidget(CycleButton.onOffBuilder(SkiConfig.minimap).create(width / 2 - WIDTH / 2, y, HALF, 20, Component.translatable("option.ski.minimap"),
 				(button, shown) -> SkiConfig.minimap = shown));
@@ -51,6 +60,8 @@ public class SkiConfigScreen extends Screen {
 			SkiConfig.save();
 			minecraft.setScreen(new SkiRadioScreen(this));
 		}).bounds(width / 2 + WIDTH / 2 - HALF, y + 24, HALF, 20).build());
+		addRenderableWidget(new AirRate(width / 2 - WIDTH / 2, y + 48));
+		addRenderableWidget(new Body(width / 2 - WIDTH / 2, y + 72));
 		addRenderableWidget(Button.builder(CommonComponents.GUI_DONE, button -> onClose()).bounds(width / 2 - 100, height - 30, 200, 20).build());
 	}
 
@@ -72,6 +83,7 @@ public class SkiConfigScreen extends Screen {
 	private static final class Reach extends AbstractSliderButton {
 		Reach(int x, int y) {
 			super(x, y, WIDTH, 20, CommonComponents.EMPTY, 0);
+			setTooltip(Tooltip.create(Component.translatable("option.ski.route_reach.note")));
 			// As near as it can be put to what is set, which may be something that was written into the file.
 			int nearest = 0;
 			for (int i = 1; i < REACHES.length; i++) {
@@ -94,6 +106,25 @@ public class SkiConfigScreen extends Screen {
 		}
 	}
 
+	/** The maximum rate of the three airborne body controls, including their existing tuck bonus. */
+	private static final class AirRate extends AbstractSliderButton {
+		AirRate(int x, int y) {
+			super(x, y, WIDTH, 20, CommonComponents.EMPTY, (double) (SkiConfig.airRate - SkiConfig.AIR_RATE_LEAST) / (SkiConfig.AIR_RATE_MOST - SkiConfig.AIR_RATE_LEAST));
+			setTooltip(Tooltip.create(Component.translatable("option.ski.air_rate.note")));
+			updateMessage();
+		}
+
+		@Override
+		protected void updateMessage() {
+			setMessage(Component.translatable("option.ski.air_rate", SkiConfig.airRate));
+		}
+
+		@Override
+		protected void applyValue() {
+			SkiConfig.airRate = SkiConfig.AIR_RATE_LEAST + (int) Math.round(value * (SkiConfig.AIR_RATE_MOST - SkiConfig.AIR_RATE_LEAST));
+		}
+	}
+
 	/** Slides from no snow thrown up to the most of it. */
 	private static final class Snow extends AbstractSliderButton {
 		Snow(int x, int y) {
@@ -112,10 +143,30 @@ public class SkiConfigScreen extends Screen {
 		}
 	}
 
+	/** Slides from a body held stiff to one that is thrown about twice as much as it is if nothing is said. */
+	private static final class Body extends AbstractSliderButton {
+		Body(int x, int y) {
+			super(x, y, WIDTH, 20, CommonComponents.EMPTY, (double) SkiConfig.body / SkiConfig.BODY_MOST);
+			setTooltip(Tooltip.create(Component.translatable("option.ski.body.note")));
+			updateMessage();
+		}
+
+		@Override
+		protected void updateMessage() {
+			setMessage(SkiConfig.body == 0 ? Component.translatable("option.ski.body.none") : Component.translatable("option.ski.body", SkiConfig.body));
+		}
+
+		@Override
+		protected void applyValue() {
+			SkiConfig.body = (int) Math.round(value * SkiConfig.BODY_MOST / BODY_STEP) * BODY_STEP;
+		}
+	}
+
 	/** Slides from the gentlest that a way can be liked to the steepest. */
 	private static final class Gentle extends AbstractSliderButton {
 		Gentle(int x, int y) {
 			super(x, y, WIDTH, 20, CommonComponents.EMPTY, 0);
+			setTooltip(Tooltip.create(Component.translatable("option.ski.route_gentle.note")));
 			int nearest = 0;
 			for (int i = 1; i < GENTLES.length; i++) {
 				if (Math.abs(1 / GENTLES[i] - SkiConfig.gentle) < Math.abs(1 / GENTLES[nearest] - SkiConfig.gentle)) {

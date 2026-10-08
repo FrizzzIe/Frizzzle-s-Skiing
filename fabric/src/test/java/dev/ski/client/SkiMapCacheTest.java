@@ -81,6 +81,87 @@ class SkiMapCacheTest {
 	}
 
 	@Test
+	void denserDisplayRetainsNarrowObservedFeaturesAcrossZoomAndRestart() {
+		SkiMapCache cache = new SkiMapCache(folder);
+		SkiMapPayload observed = map(-128, -128, 1, 257, 120, true);
+		Arrays.fill(observed.land(), (byte) 64); // Observed grass.
+		for (int z = 0; z < observed.side(); z++) {
+			for (int x = 0; x < 4; x++) {
+				int cell = cell(observed, x, z - 128);
+				observed.land()[cell] = 42; // A four-block-wide river, away from coarse sample centres.
+				observed.height()[cell] = 160;
+			}
+		}
+		cache.merge(observed);
+		cache.flush();
+		cache = new SkiMapCache(folder);
+		SkiMapAskPayload asked = SkiMapAskPayload.aligned(0, 0, 8, 16);
+		SkiMapPayload coarse = cache.compose(asked).map();
+		SkiMapPayload display = cache.compose(asked, 4).map();
+		assertFalse(coarse.wet(cell(coarse, 1, 1)), "The old centre sample misses the river");
+		assertTrue(display.observed(cell(display, 1, 1)));
+		assertTrue(display.wet(cell(display, 1, 1)));
+		assertEquals(80, display.height(cell(display, 1, 1)));
+		assertEquals(coarse.fromX(), display.fromX());
+		assertEquals(coarse.fromZ(), display.fromZ());
+		assertEquals(coarse.side() * coarse.scale(), display.side() * display.scale());
+	}
+
+	@Test
+	void denserDisplayKeepsWorldCoordinatesAndHeightsAtNegativePositions() {
+		SkiMapCache cache = new SkiMapCache(folder);
+		SkiMapPayload observed = map(-256, -256, 1, 513, 0, true);
+		for (int z = 0; z < observed.side(); z++) {
+			for (int x = 0; x < observed.side(); x++) {
+				observed.height()[x + z * observed.side()] = (short) (x + 2 * z - 300);
+			}
+		}
+		cache.merge(observed);
+		SkiMapAskPayload asked = SkiMapAskPayload.aligned(-43, -29, 8, 16);
+		SkiMapCache.Snapshot snapshot = cache.compose(asked, 4);
+		assertTrue(snapshot.complete());
+		SkiMapPayload display = snapshot.map();
+		for (int z = 0; z < display.side(); z++) {
+			for (int x = 0; x < display.side(); x++) {
+				int worldX = display.fromX() + x * display.scale() + display.scale() / 2;
+				int worldZ = display.fromZ() + z * display.scale() + display.scale() / 2;
+				int cell = x + z * display.side();
+				assertTrue(display.observed(cell));
+				assertEquals(observed.height()[cell(observed, worldX, worldZ)], display.height()[cell]);
+			}
+		}
+	}
+
+	@Test
+	void coarseCoverageIsStillCompleteForADenserDisplay() {
+		SkiMapCache cache = new SkiMapCache(folder);
+		SkiMapAskPayload asked = SkiMapAskPayload.aligned(-40, -9, 8, 16);
+		SkiMapPayload coarse = map(asked.x() - asked.half() * 8 - 4, asked.z() - asked.half() * 8 - 4, 8, 33, 110, false);
+		cache.merge(coarse);
+		SkiMapCache.Snapshot display = cache.compose(asked, 4);
+		assertTrue(display.complete(), "More display detail must not repeat a completed server request");
+		assertEquals(132, display.map().side());
+		for (int cell = 0; cell < display.map().height().length; cell++) {
+			assertTrue(display.map().seen(cell));
+			assertFalse(display.map().observed(cell));
+			assertEquals(110, display.map().height(cell));
+		}
+	}
+
+	@Test
+	void finerDisplayObservationsWinOverCoarsePredictions() {
+		SkiMapCache cache = new SkiMapCache(folder);
+		cache.merge(map(-128, -128, 1, 257, 123, true));
+		cache.merge(map(-256, -256, 8, 65, 200, false));
+		SkiMapPayload display = cache.compose(SkiMapAskPayload.aligned(-40, -9, 8, 16), 4).map();
+		int cell = cell(display, -40, -9);
+		assertTrue(display.observed(cell));
+		assertEquals(123, display.height(cell));
+		assertThrows(IllegalArgumentException.class, () -> cache.compose(SkiMapAskPayload.aligned(0, 0, 2, 16), 4));
+		assertThrows(IllegalArgumentException.class, () -> cache.compose(SkiMapAskPayload.aligned(0, 0, 8, 16), 3));
+	}
+
+	@Test
 	void evictionPreservesTilesOnDiskAndCapsResidentMemory() {
 		SkiMapCache cache = new SkiMapCache(folder, 2);
 		for (int i = 0; i < 6; i++) {

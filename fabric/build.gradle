@@ -5,6 +5,9 @@ plugins {
 loom {
 	runs {
 		server {
+			if (project.hasProperty("skiMapBenchmark")) {
+				vmArg "-Dski.map.benchmark=true"
+			}
 			// gradlew :fabric:runServer -PskiProbe, see dev.ski.SkiProbe
 			if (project.hasProperty("skiProbe")) {
 				vmArg "-Dski.probe=true"
@@ -50,6 +53,10 @@ dependencies {
 
 test {
 	useJUnitPlatform()
+	if (project.hasProperty('skiLodApiValidation')) {
+		systemProperty 'ski.lod.api.validation', 'true'
+		systemProperty 'ski.lod.api.directory', rootProject.file('libs/lod-api').absolutePath
+	}
 	if (project.hasProperty('skiRouteBenchmark')) {
 		systemProperty 'ski.route.benchmark', 'true'
 		testLogging.showStandardStreams = true

@@ -3,12 +3,15 @@ package dev.ski.client;
 import java.util.function.Consumer;
 
 import org.jetbrains.annotations.Nullable;
+import org.joml.Quaternionf;
 
 import org.lwjgl.glfw.GLFW;
 
 import com.mojang.blaze3d.platform.InputConstants;
 
-import dev.ski.SkiFlipPayload;
+import dev.ski.SkiAttitude;
+import dev.ski.SkiAttitudePayload;
+import dev.ski.SkiPhysics;
 import dev.ski.SkiState;
 import dev.ski.SkiTerrain;
 import dev.ski.SkisItem;
@@ -45,10 +48,12 @@ public final class SkiClient {
 	public static Runnable stow;
 	/** Set by the loader: tells the server how far over the player has turned, for all who see them to be told. */
 	@Nullable
-	public static Consumer<SkiFlipPayload> tell;
-	/** How far over the server was last told that the player is, forwards and sideways, in degrees, and what is as good as upright. */
-	private static float told, toldWheel;
-	private static final float UPRIGHT = 0.1F;
+	public static Consumer<SkiAttitudePayload> tell;
+	private static final Quaternionf told = new Quaternionf();
+	private static SkiState toldBy;
+	/** Resend periodically so a player newly tracking us gets our current attitude even when it is held still. */
+	private static final float CHANGED = 0.1F;
+	private static final int RESEND = 20;
 
 	/** The speed from which a pole is put in only lightly, and the slope, in degrees, up which it is put in as hard as can be. */
 	private static final double POLE_LIGHT = 0.5;
@@ -84,6 +89,9 @@ public final class SkiClient {
 		SkiState state = SkiState.of(player);
 		state.weight = (LEAN_FORWARD.isDown() ? 1 : 0) - (LEAN_BACK.isDown() ? 1 : 0);
 		state.side = (LEAN_RIGHT.isDown() ? 1 : 0) - (LEAN_LEFT.isDown() ? 1 : 0);
+		state.yaw = 0;
+		state.airRateScale = SkiConfig.airRate / SkiPhysics.AIR_RATE;
+		state.radioControlled = false;
 		state.plough = 1;
 		state.eased = false;
 		SkiRadio.tick(player, state, player.input);
@@ -136,12 +144,10 @@ public final class SkiClient {
 	/** Called at the end of each tick of a player seen skiing. */
 	private static void tick(Player player, SkiState state) {
 		if (player.isLocalPlayer() && tell != null) {
-			// What is left of a turn after landing fades for far longer than it can be seen to.
-			float flip = Math.abs(state.flip) < UPRIGHT ? 0 : state.flip, wheel = Math.abs(state.wheel) < UPRIGHT ? 0 : state.wheel;
-			if (flip != told || wheel != toldWheel) {
-				tell.accept(new SkiFlipPayload(player.getId(), flip, wheel));
-				told = flip;
-				toldWheel = wheel;
+			if (toldBy != state || player.tickCount % RESEND == 0 || SkiAttitude.difference(state.attitude, told) >= CHANGED) {
+				tell.accept(new SkiAttitudePayload(player.getId(), state.attitude));
+				told.set(state.attitude);
+				toldBy = state;
 			}
 		}
 		if (player.isLocalPlayer() && SkiSounds.over(wind)) {

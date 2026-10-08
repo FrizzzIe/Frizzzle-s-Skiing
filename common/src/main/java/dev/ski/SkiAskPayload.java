@@ -40,7 +40,7 @@ public record SkiAskPayload(int reach, float speed, float gentle, boolean there,
 	private static final Map<ServerPlayer, int[]> ASKED = new WeakHashMap<>();
 
 	/** What the player wants of the way, as far as it is to be had. */
-	SkiRoute.Wish wish(double fromX, double fromZ) {
+	public SkiRoute.Wish wish(double fromX, double fromZ) {
 		if (!there || !Double.isFinite(x) || !Double.isFinite(z)) {
 			return SkiRoute.Wish.down(gentle);
 		}

@@ -33,7 +33,7 @@ public abstract class PlayerRendererMixin extends LivingEntityRenderer<AbstractC
 	@Inject(method = "setupRotations(Lnet/minecraft/client/player/AbstractClientPlayer;Lcom/mojang/blaze3d/vertex/PoseStack;FFFF)V", at = @At("RETURN"))
 	private void ski$lean(AbstractClientPlayer player, PoseStack pose, float bob, float yBodyRot, float partialTick, float scale, CallbackInfo ci) {
 		if (SkiState.of(player).amount(partialTick) > 0) {
-			SkiPose.lean(pose, player, partialTick, SkiPose.middle(pose, player, partialTick, yBodyRot));
+			SkiPose.lean(pose, player, partialTick, SkiPose.middle(pose, player, partialTick, yBodyRot), yBodyRot);
 		}
 	}
 

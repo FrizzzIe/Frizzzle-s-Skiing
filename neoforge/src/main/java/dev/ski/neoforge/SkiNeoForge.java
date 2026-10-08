@@ -4,10 +4,12 @@ import java.util.function.Consumer;
 
 import dev.ski.Ski;
 import dev.ski.SkiAskPayload;
-import dev.ski.SkiFlipPayload;
+import dev.ski.SkiAttitudePayload;
 import dev.ski.SkiItems;
 import dev.ski.SkiMapAskPayload;
 import dev.ski.SkiMapPayload;
+import dev.ski.SkiPlanTerrainAskPayload;
+import dev.ski.SkiPlanTerrainPayload;
 import dev.ski.SkiProbe;
 import dev.ski.SkiStowPayload;
 import dev.ski.SkiWayPayload;
@@ -34,6 +36,7 @@ public class SkiNeoForge {
 	/** And with a map that it has made. */
 	static Consumer<SkiMapPayload> map = payload -> {
 	};
+	static Consumer<SkiPlanTerrainPayload> terrain = payload -> {};
 
 	public SkiNeoForge(IEventBus modBus) {
 		modBus.addListener(SkiNeoForge::register);
@@ -49,9 +52,9 @@ public class SkiNeoForge {
 	}
 
 	private static void registerPayloads(RegisterPayloadHandlersEvent event) {
-		PayloadRegistrar registrar = event.registrar("1");
+		PayloadRegistrar registrar = event.registrar("2");
 		registrar.playToServer(SkiStowPayload.TYPE, SkiStowPayload.CODEC, (payload, context) -> SkisItem.toggle(context.player()));
-		registrar.playBidirectional(SkiFlipPayload.TYPE, SkiFlipPayload.CODEC, new DirectionalPayloadHandler<>(
+		registrar.playBidirectional(SkiAttitudePayload.TYPE, SkiAttitudePayload.CODEC, new DirectionalPayloadHandler<>(
 				(payload, context) -> payload.seen(context.player().level()),
 				(payload, context) -> PacketDistributor.sendToPlayersTrackingEntityAndSelf(context.player(), payload.from(context.player()))));
 		registrar.playToServer(SkiAskPayload.TYPE, SkiAskPayload.CODEC, (payload, context) -> {
@@ -67,6 +70,11 @@ public class SkiNeoForge {
 			}
 		});
 		registrar.playToClient(SkiMapPayload.TYPE, SkiMapPayload.CODEC, (payload, context) -> map.accept(payload));
+		PayloadRegistrar optional = event.registrar("1").optional();
+		optional.playToServer(SkiPlanTerrainAskPayload.TYPE, SkiPlanTerrainAskPayload.CODEC, (payload, context) -> {
+			if (context.player() instanceof ServerPlayer player) payload.answer(player, value -> PacketDistributor.sendToPlayer(player, value));
+		});
+		optional.playToClient(SkiPlanTerrainPayload.TYPE, SkiPlanTerrainPayload.CODEC, (payload, context) -> terrain.accept(payload));
 	}
 
 	private static void serverStarted(ServerStartedEvent event) {

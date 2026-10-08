@@ -86,6 +86,19 @@ final class SkiMapCache {
 	long revision() { return revision; }
 	int residentTiles() { return tiles.size(); }
 
+	/** Exact requested resolution only: a coarse display fallback must not prevent finer LOD imports. */
+	boolean[] recorded(SkiMapAskPayload asked) {
+		int side = 2 * asked.half() + 1;
+		int fromX = asked.x() - asked.half() * asked.scale();
+		int fromZ = asked.z() - asked.half() * asked.scale();
+		boolean[] recorded = new boolean[side * side];
+		Cursor cursor = new Cursor(asked.scale());
+		for (int z = 0; z < side; z++) for (int x = 0; x < side; x++) {
+			recorded[x + z * side] = cursor.at(fromX + x * asked.scale(), fromZ + z * asked.scale()) >= 32;
+		}
+		return recorded;
+	}
+
 	void merge(SkiMapPayload map) {
 		boolean changed = false;
 		// Keep a pyramid so zooming out never has to load every full-resolution tile in a large region.
@@ -106,7 +119,7 @@ final class SkiMapCache {
 							if (!map.seen(source)) continue;
 							if (tile == null) tile = tile(key, true);
 							int cell = Math.floorMod(x, TILE) + Math.floorMod(z, TILE) * TILE;
-							int quality = (map.observed(source) ? 64 : 0) + 6 - Integer.numberOfTrailingZeros(map.scale());
+							int quality = (map.observed(source) ? 64 : map.cached(source) ? 32 : 0) + 6 - Integer.numberOfTrailingZeros(map.scale());
 							if (quality < tile.quality[cell]) continue;
 							if (quality == tile.quality[cell] && tile.height[cell] == map.height()[source] && tile.land[cell] == map.land()[source]) continue;
 							tile.height[cell] = map.height()[source];
@@ -122,28 +135,62 @@ final class SkiMapCache {
 	}
 
 	Snapshot compose(SkiMapAskPayload asked) {
-		int side = 2 * asked.half() + 1, scale = asked.scale();
-		int fromX = asked.x() - asked.half() * scale - scale / 2, fromZ = asked.z() - asked.half() * scale - scale / 2;
+		return compose(asked, 1);
+	}
+
+	/** Display more of the recorded detail without changing the area or resolution requested from the server. */
+	Snapshot compose(SkiMapAskPayload asked, int detail) {
+		if ((detail != 1 && detail != 2 && detail != 4) || detail > asked.scale()) {
+			throw new IllegalArgumentException("Invalid display detail");
+		}
+		int side = (2 * asked.half() + 1) * detail, scale = asked.scale() / detail;
+		int fromX = asked.x() - asked.half() * asked.scale() - asked.scale() / 2;
+		int fromZ = asked.z() - asked.half() * asked.scale() - asked.scale() / 2;
 		short[] heights = new short[side * side];
 		byte[] land = new byte[side * side];
 		Arrays.fill(land, (byte) 3);
-		Cursor[] cursors = new Cursor[6 - Integer.numberOfTrailingZeros(scale)];
-		for (int i = 0; i < cursors.length; i++) cursors[i] = new Cursor(scale << i);
+		Cursor[] coarse = new Cursor[6 - Integer.numberOfTrailingZeros(asked.scale())];
+		for (int i = 0; i < coarse.length; i++) coarse[i] = new Cursor(asked.scale() << i);
+		Cursor[] fine = new Cursor[Integer.numberOfTrailingZeros(detail)];
+		for (int i = 0; i < fine.length; i++) fine[i] = new Cursor(scale << i);
 		boolean complete = true;
-		for (int z = 0; z < side; z++) {
-			for (int x = 0; x < side; x++) {
-				int cell = x + z * side, worldX = fromX + x * scale + scale / 2, worldZ = fromZ + z * scale + scale / 2;
+		int coarseSide = 2 * asked.half() + 1;
+		for (int z = 0; z < coarseSide; z++) {
+			for (int x = 0; x < coarseSide; x++) {
+				int worldX = fromX + x * asked.scale(), worldZ = fromZ + z * asked.scale();
+				// Read the fallback once for each requested cell, rather than for every display pixel.
 				int best = 0;
-				for (int i = 0; i < cursors.length; i++) {
-					Cursor cursor = cursors[i];
-					int quality = cursor.at(worldX, worldZ);
+				short high = 0;
+				byte ground = 3;
+				for (int i = 0; i < coarse.length; i++) {
+					Cursor cursor = coarse[i];
+					int quality = cursor.at(worldX + asked.scale() / 2, worldZ + asked.scale() / 2);
+					// Missing finer display detail must not repeat a completed server request.
 					if (i == 0 && quality == 0) complete = false;
 					if (quality > best) {
 						best = quality;
-						heights[cell] = cursor.tile.height[cursor.cell];
-						land[cell] = cursor.tile.land[cursor.cell];
+						high = cursor.tile.height[cursor.cell];
+						ground = cursor.tile.land[cursor.cell];
 					}
 					if (best >= 64) break; // A coarser observation cannot improve on this one.
+				}
+				for (int dz = 0; dz < detail; dz++) {
+					for (int dx = 0; dx < detail; dx++) {
+						int cell = x * detail + dx + (z * detail + dz) * side, finer = 0;
+						for (Cursor cursor : fine) {
+							int quality = cursor.at(worldX + dx * scale + scale / 2, worldZ + dz * scale + scale / 2);
+							if (quality > finer) {
+								finer = quality;
+								heights[cell] = cursor.tile.height[cursor.cell];
+								land[cell] = cursor.tile.land[cursor.cell];
+							}
+							if (finer >= 64) break;
+						}
+						if (finer < 64 && best > finer) {
+							heights[cell] = high;
+							land[cell] = ground;
+						}
+					}
 				}
 			}
 		}

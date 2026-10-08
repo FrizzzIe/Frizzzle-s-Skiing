@@ -84,7 +84,9 @@ public abstract class CameraMixin implements SkiCamera {
 		double phase = state.phase(partialTick);
 		float shake = (float) (Math.sin(phase) * 0.6 + Math.sin(phase * 1.73 + 1.3) * 0.4) * amount * Math.min(1, state.rush(partialTick) / 0.5F) * (1 - air);
 
-		double down = amount * STANCE * (1 - 0.5 * air) + state.tuck(partialTick) * (player.isCrouching() ? 0.05 : TUCK) + compress - shake * CHATTER;
+		// Of what the body does of its own weight the eyes have only what the legs give under them: the rest is for whoever looks on.
+		double down = amount * STANCE * (1 - 0.5 * air) + state.tuck(partialTick) * (player.isCrouching() ? 0.05 : TUCK) + compress
+				+ SkiConfig.body / 100F * state.body().load(partialTick) - shake * CHATTER;
 		down = Math.min(down, Math.max(0, player.getEyeHeight() - KNEES));
 		double side = Math.sin(roll * Mth.DEG_TO_RAD) * SkiPose.SWAY, ahead = Math.sin(state.lean(partialTick) * Mth.DEG_TO_RAD) * SkiPose.REACH;
 		float yaw = Mth.rotLerp(partialTick, player.yBodyRotO, player.yBodyRot) * Mth.DEG_TO_RAD;
@@ -94,19 +96,15 @@ public abstract class CameraMixin implements SkiCamera {
 		// Leaning right turns the view clockwise; landing nods the head.
 		rotation.rotateZ(-(roll * ROLL + shake * 0.25F) * Mth.DEG_TO_RAD);
 		rotation.rotateX(-compress * 0.15F);
-		float flip = state.flip(partialTick), wheel = state.wheel(partialTick);
-		if ((flip != 0 || wheel != 0) && !SkiConfig.level) {
-			// Turning over: the head goes round the middle of the body, and looks where that points it. Forwards,
-			// and then sideways about the way that leaves the body facing.
-			Quaternionf over = new Quaternionf().rotationAxis(flip * Mth.DEG_TO_RAD, (float) headZ, 0, (float) -headX)
-					.rotateAxis(wheel * Mth.DEG_TO_RAD, (float) headX, 0, (float) headZ);
-			Vector3f arm = new Vector3f((float) (position.x - Mth.lerp(partialTick, player.xo, player.getX())),
-					(float) (position.y - Mth.lerp(partialTick, player.yo, player.getY()) - lift - SkiPose.MIDDLE),
-					(float) (position.z - Mth.lerp(partialTick, player.zo, player.getZ())));
-			Vector3f round = over.transform(new Vector3f(arm)).sub(arm);
-			ski$shift(new Vec3(round.x, round.y, round.z));
-			rotation.premul(over);
-		}
+		// The same world attitude as the model, about the same point of it; the optional level view takes only horizontal radio yaw.
+		Quaternionf over = state.viewRotation(partialTick, SkiConfig.level);
+		Vector3f middle = SkiPose.pivot(player, partialTick).rotateY(Mth.PI - yaw);
+		Vector3f arm = new Vector3f((float) (position.x - Mth.lerp(partialTick, player.xo, player.getX())),
+				(float) (position.y - Mth.lerp(partialTick, player.yo, player.getY()) - lift),
+				(float) (position.z - Mth.lerp(partialTick, player.zo, player.getZ()))).sub(middle);
+		Vector3f round = over.transform(new Vector3f(arm)).sub(arm);
+		ski$shift(new Vec3(round.x, round.y, round.z));
+		rotation.premul(over);
 		forwards.set(0, 0, -1).rotate(rotation);
 		up.set(0, 1, 0).rotate(rotation);
 		left.set(-1, 0, 0).rotate(rotation);

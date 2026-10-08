@@ -10,6 +10,8 @@ import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 
 import dev.ski.SkiAskPayload;
+import dev.ski.SkiPlanTerrainAskPayload;
+import dev.ski.SkiPlanTerrainPayload;
 import dev.ski.SkiRoute;
 import dev.ski.SkiState;
 import dev.ski.SkiWayPayload;
@@ -85,6 +87,8 @@ public final class SkiGuide {
 	/** Set by the loader: asks the server to plan a way, and says whether there is a server to ask that would. */
 	@Nullable
 	public static Predicate<SkiAskPayload> ask;
+	/** Optional server fallback for a client plan that reads DH/Voxy first. */
+	public static Predicate<SkiPlanTerrainAskPayload> askTerrain;
 
 	/** Whether a way is shown, whether the one being looked for is the first, and whether the player is to be told of the next that is found. */
 	private static boolean on, asked, told;
@@ -110,6 +114,10 @@ public final class SkiGuide {
 	private static SkiRoute route;
 	@Nullable
 	private static SkiRoute.Search search;
+	private static SkiRoute.RemoteSearch remote;
+	private static SkiRoute serverPlan;
+	private static boolean terrainWaiting;
+	private static int terrainRequest;
 	/** The point of the way that the player is nearest to, and how many ticks ago a way was last looked for. */
 	private static int at, since;
 	/** How far the player is from that point. */
@@ -171,6 +179,10 @@ public final class SkiGuide {
 	}
 
 	private static void stop() {
+		if (remote != null) remote.cancel();
+		remote = null;
+		serverPlan = null;
+		terrainWaiting = false;
 		on = false;
 		asked = false;
 		told = false;
@@ -226,24 +238,56 @@ public final class SkiGuide {
 		sinceAsked++;
 		if (awaited >= 0 && ++awaited > GIVEN_UP) {
 			awaited = -1;
+			if (remote != null) { remote.cancel(); remote = null; if (serverPlan != null) acceptPlan(serverPlan); }
 		}
 		// A way that is to go further than can be seen from here is planned by the server: at first, again where the plan
 		// could not be gone by, and again some way on, where there is none or what there is of it is running out.
 		double moved = Math.hypot(player.getX() - askedX, player.getZ() - askedZ);
-		if (beyond && ask != null && grounded && awaited < 0 && sinceAsked >= ASK_AGAIN
-				&& (first || mislaid && moved >= MISLAID || moved >= Math.max(MISLAID, reach / 4) && (plan == null || route != null && route.size - at < reach / 2))
-				&& ask.test(new SkiAskPayload(reach, (float) (state.skiing ? state.speed : 0), SkiConfig.gentle, there, thereX, thereZ))) {
-			awaited = 0;
-			sinceAsked = 0;
-			askedX = player.getX();
-			askedZ = player.getZ();
-			mislaid = false;
+		if (beyond && grounded && awaited < 0 && remote == null && sinceAsked >= ASK_AGAIN
+				&& (first || mislaid && moved >= MISLAID || moved >= Math.max(MISLAID, reach / 4) && (plan == null || route != null && route.size - at < reach / 2))) {
+			SkiAskPayload request = new SkiAskPayload(reach, (float) (state.skiing ? state.speed : 0), SkiConfig.gentle, there, thereX, thereZ);
+			var source = SkiLodTerrain.open(player.level());
+			boolean sent;
+			if (source != null) {
+				remote = new SkiRoute.RemoteSearch(player.getX(), player.getY(), player.getZ(), request.speed(), reach,
+						request.wish(player.getX(), player.getZ()), source);
+				serverPlan = null;
+				terrainWaiting = askTerrain != null && askTerrain.test(new SkiPlanTerrainAskPayload(++terrainRequest, remote.area()));
+				// Older servers can still supply their original route if terrain packets are unavailable.
+				if (!terrainWaiting && ask != null) ask.test(request);
+				sent = true;
+			} else sent = ask != null && ask.test(request);
+			if (sent) {
+				awaited = 0;
+				sinceAsked = 0;
+				askedX = player.getX();
+				askedZ = player.getZ();
+				mislaid = false;
+			}
+		}
+		if (remote != null && remote.look(player.level(), 1_500_000L, terrainWaiting && awaited < HELD)) {
+			SkiRoute found = remote.route();
+			remote.cancel();
+			remote = null;
+			terrainWaiting = false;
+			if (found != null && (!there || !found.lost)) {
+				awaited = -1;
+				acceptPlan(found);
+			} else if (serverPlan != null) {
+				awaited = -1;
+				acceptPlan(serverPlan);
+			} else {
+				// A cache with gaps must not make a destination unreachable when server prediction can bridge them.
+				boolean sent = ask != null && ask.test(new SkiAskPayload(reach, (float) (state.skiing ? state.speed : 0), SkiConfig.gentle, there, thereX, thereZ));
+				awaited = sent ? 0 : -1;
+				if (!sent) acceptPlan(found);
+			}
 		}
 		// A way starts from the ground. Another is wanted where the player has left this one, or is coming to the end of what
 		// was looked at for it, or there is a new plan to go by; and the first waits a little while for a plan.
 		// One that has been seen all the way to the place that it is to is not to be bettered by looking again as its end comes near.
 		boolean comes = there && route != null && route.seen >= route.size && Math.hypot(route.x[route.size - 1] - thereX, route.z[route.size - 1] - thereZ) < COME;
-		if (search == null && grounded && !(asked && awaited >= 0 && awaited < HELD)
+		if (search == null && grounded && !(asked && (remote != null || awaited >= 0 && awaited < HELD))
 				&& (route == null || fresh || since >= AGAIN && (off > STRAYED || !comes && at >= (route.seen < route.size ? route.seen : route.size) - RUNNING_OUT))) {
 			search = new SkiRoute.Search(player.getX(), player.getY(), player.getZ(), state.skiing ? state.speed : 0, there ? SkiRoute.REACH : reach, plan, wish);
 			guided = plan != null;
@@ -280,8 +324,17 @@ public final class SkiGuide {
 		if (!on || awaited < 0) {
 			return;
 		}
+		if (remote != null) { serverPlan = way.route(); return; }
 		awaited = -1;
-		plan = way.route();
+		acceptPlan(way.route());
+	}
+
+	public static void terrain(SkiPlanTerrainPayload payload) {
+		if (on && remote != null && payload.request() == terrainRequest) remote.fallback(payload.map());
+	}
+
+	private static void acceptPlan(SkiRoute made) {
+		plan = made;
 		fresh = plan != null;
 		// The player is told of the way as soon as there is one, and again if it then turns out to go on.
 		told |= first && plan != null;

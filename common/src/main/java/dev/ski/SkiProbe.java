@@ -11,6 +11,8 @@ import java.util.function.IntFunction;
 import java.util.function.IntToDoubleFunction;
 import java.util.function.IntUnaryOperator;
 
+import org.joml.Quaternionf;
+
 import org.spongepowered.asm.mixin.MixinEnvironment;
 
 import com.mojang.authlib.GameProfile;
@@ -64,6 +66,8 @@ public final class SkiProbe {
 	private static IntUnaryOperator weight = aloft -> 0;
 	/** And to which side, to the right if positive. */
 	private static IntUnaryOperator side = aloft -> 0;
+	/** The radio's yaw stick, about the body's up axis, rather than the Input record's world yaw. */
+	private static IntUnaryOperator yaw = aloft -> 0;
 	/** Where along the piste the skier holds the key to jump down, whatever else they are told. */
 	private static DoublePredicate gathering = z -> false;
 	/** What the skier has in their hands, where a pole would be. */
@@ -123,7 +127,9 @@ public final class SkiProbe {
 		}
 		try {
 			ServerLevel level = server.overworld();
+			attitudes(level);
 			stowing(level);
+			tuckSpeed(level);
 			// Height of the ground, in half blocks below the start, at each block along the piste.
 			run(level, "flat: push 60, coast 40, brake", z -> 0, 160, 5, tick -> tick < 60 ? Input.PUSH : tick < 100 ? Input.NONE : Input.BRAKE);
 			run(level, "1 in 2, then flat", z -> z < 8 ? 0 : z < 88 ? -((z - 8) / 2) * 2 : -80, 160, 5, tick -> tick < 25 ? Input.PUSH : Input.NONE);
@@ -249,6 +255,16 @@ public final class SkiProbe {
 			run(level, "over backwards and sideways at once", steepKicker, 185, 200, tick -> tick < 25 ? Input.PUSH : Input.NONE);
 			weight = aloft -> 0;
 			side = aloft -> 0;
+			yaw = aloft -> aloft > 0 && aloft <= 22 ? 1 : 0;
+			run(level, "body-axis yaw: first 22 ticks of flight", steepKicker, 185, 200, tick -> tick < 25 ? Input.PUSH : Input.NONE);
+			side = aloft -> aloft > 0 && aloft <= 22 ? 1 : 0;
+			run(level, "body-axis roll and yaw together", steepKicker, 185, 200, tick -> tick < 25 ? Input.PUSH : Input.NONE);
+			side = aloft -> 0;
+			weight = aloft -> aloft > 0 && aloft <= 8 ? 1 : 0;
+			yaw = aloft -> aloft > 8 && aloft <= 24 ? 1 : 0;
+			run(level, "body-axis yaw after pitching near 90 degrees", steepKicker, 185, 200, tick -> tick < 25 ? Input.PUSH : Input.NONE);
+			weight = aloft -> 0;
+			yaw = aloft -> 0;
 			surface = Blocks.PACKED_ICE;
 			run(level, "ice, flat: push 60, coast 100, brake", z -> 0, 220, 10, tick -> tick < 60 ? Input.PUSH : tick < 160 ? Input.NONE : Input.BRAKE);
 			run(level, "ice, 1 in 2 for 20, then flat for 190", z -> z < 8 ? 0 : z < 48 ? -((z - 8) / 2) * 2 : -40, 400, 20, tick -> tick < 25 ? Input.PUSH : Input.NONE);
@@ -308,6 +324,55 @@ public final class SkiProbe {
 		server.halt(false);
 	}
 
+	/** Checks the packet relay and landing/view rebase with a real player, before the pistes are built. */
+	private static void attitudes(ServerLevel level) {
+		ServerPlayer player = new ServerPlayer(level.getServer(), level, new GameProfile(SKIER, "skier"), ClientInformation.createDefault());
+		player.getInventory().armor.set(0, new ItemStack(SkiItems.SKIS));
+		player.setYRot(35);
+		player.yRotO = 35;
+		SkiState state = SkiState.of(player);
+		state.heading = 25;
+		state.levelYaw = 70;
+		state.attitude.set(SkiAttitude.upright(25));
+		SkiAttitude.rotateBody(state.attitude, 25, 0, 0);
+		SkiAttitude.rotateBody(state.attitude, 0, 15, 0);
+		SkiAttitude.rotateBody(state.attitude, 0, 0, 70);
+		state.rememberAttitude(true);
+		Quaternionf original = new Quaternionf(state.attitude);
+		Quaternionf vanilla = new Quaternionf().rotationY((180 - player.getYRot()) * Mth.DEG_TO_RAD);
+		Quaternionf before = state.viewRotation(0.5F, false).mul(vanilla);
+		Quaternionf levelBefore = state.viewRotation(0.5F, true).mul(vanilla);
+		state.landFacing(player);
+		state.rememberAttitude(false);
+		vanilla.rotationY((180 - player.getYRot()) * Mth.DEG_TO_RAD);
+		for (float partial : new float[] {0, 0.5F, 1}) {
+			if (SkiAttitude.difference(before, state.viewRotation(partial, false).mul(vanilla)) > 0.01F
+					|| SkiAttitude.difference(levelBefore, state.viewRotation(partial, true).mul(vanilla)) > 0.01F
+					|| SkiAttitude.difference(original, state.attitude(partial)) > 0.01F) {
+				throw new IllegalStateException("Landing rebase changed the world body/view attitude");
+			}
+		}
+		SkiAttitudePayload relayed = new SkiAttitudePayload(-999, new Quaternionf(original).mul(3)).from(player);
+		if (relayed.skier() != player.getId() || SkiAttitude.difference(original, relayed.rotation()) > 0.01F) {
+			throw new IllegalStateException("Attitude relay did not replace sender ID and normalize rotation");
+		}
+		state.skiing = true;
+		state.acceptAttitude(relayed.rotation());
+		state.tick(player);
+		if (SkiAttitude.difference(original, state.attitude(1)) > 0.01F) {
+			throw new IllegalStateException("Remote player did not draw its received attitude");
+		}
+		player.getInventory().armor.set(0, ItemStack.EMPTY);
+		if (SkiAttitude.difference(SkiAttitude.upright(player.getYRot()), new SkiAttitudePayload(-999, original).from(player).rotation()) > 0.01F) {
+			throw new IllegalStateException("A player without skis relayed a trick attitude");
+		}
+		state.tick(player);
+		if (SkiAttitude.difference(SkiAttitude.upright(state.heading), state.attitude(1)) > 0.01F) {
+			throw new IllegalStateException("Taking skis off kept a stale remote attitude");
+		}
+		Ski.LOGGER.info("[probe] attitude checks passed: landing/view continuity, normalized relay, sender ID, remote attitude and removing skis");
+	}
+
 	/** Skis that are stepped out of are still where boots go, and are not skied on until stepped back into. */
 	private static void stowing(ServerLevel level) {
 		ServerPlayer player = new ServerPlayer(level.getServer(), level, new GameProfile(SKIER, "skier"), ClientInformation.createDefault());
@@ -323,6 +388,38 @@ public final class SkiProbe {
 
 	private static void run(ServerLevel level, String name, IntUnaryOperator halves, int ticks, int every, IntFunction<Input> inputs) {
 		run(level, 5, name, halves, ticks, every, inputs);
+	}
+
+	/** Exercises real grounded travel under equal constant drive, isolating drag from stored hill energy. */
+	private static void tuckSpeed(ServerLevel level) {
+		build(level, 5, z -> 0);
+		double[] speeds = new double[2];
+		for (int tucked = 0; tucked < 2; tucked++) {
+			ServerPlayer player = new ServerPlayer(level.getServer(), level, new GameProfile(SKIER, "skier"), ClientInformation.createDefault());
+			player.getInventory().armor.set(0, new ItemStack(SkiItems.SKIS));
+			player.setPos(X + 0.5, Y + 0.2, Z + 20.5);
+			player.move(MoverType.SELF, new Vec3(0, -0.5, 0));
+			player.setShiftKeyDown(tucked != 0);
+			SkiState state = SkiState.of(player);
+			state.tick(player);
+			for (int tick = 0; tick < 1200; tick++) {
+				player.setPos(X + 0.5, player.getY(), Z + 20.5);
+				state.store = 0;
+				state.radioControlled = true;
+				player.setDeltaMovement(0, 0, player.getDeltaMovement().z + 0.02);
+				SkiPhysics.move(player, state, Vec3.ZERO, false);
+				state.tick(player);
+				if (state.airborne || !state.skiing || state.tucking != (tucked != 0)) {
+					throw new IllegalStateException("Terminal speed probe lost its grounded stance");
+				}
+			}
+			speeds[tucked] = state.speed;
+		}
+		double ratio = speeds[1] / speeds[0];
+		if (!Double.isFinite(ratio) || Math.abs(ratio - 2) > 0.03) {
+			throw new IllegalStateException("Tucked terminal speed was not approximately 200%: " + ratio);
+		}
+		Ski.LOGGER.info("[probe] tuck speed checks passed: standing {}, tucked {}, ratio {}", speeds[0], speeds[1], ratio);
 	}
 
 	private static void run(ServerLevel level, int halfWidth, String name, IntUnaryOperator halves, int ticks, int every, IntFunction<Input> inputs) {
@@ -349,7 +446,8 @@ public final class SkiProbe {
 		double offZ = 0, offHeight = 0, offSpeed = 0, offClimb = 0, highest = 0;
 		int flying = 0, flights = 0, grounded = 0, aloft = 0, strokes = 0;
 		double struckAt = 0;
-		float shownOver = 0, overStep = 0, overBreak = 0;
+		Quaternionf shownAttitude = new Quaternionf();
+		float overStep = 0, overBreak = 0;
 		boolean wasFlying = false;
 		for (int tick = 0; tick < ticks; tick++) {
 			Input input = inputs.apply(tick);
@@ -359,15 +457,20 @@ public final class SkiProbe {
 			aloft = state.airborne ? aloft + 1 : 0;
 			state.weight = weight.applyAsInt(aloft);
 			state.side = side.applyAsInt(aloft);
+			state.yaw = yaw.applyAsInt(aloft);
 			if (state.skiing) {
 				SkiPhysics.move(player, state, new Vec3(input.left(), 0, input.forward()), jump);
 			}
 			float impact = state.impact;
-			boolean turning = state.flip != 0;
+			if (!Float.isFinite(state.attitude.lengthSquared()) || Math.abs(state.attitude.lengthSquared() - 1) > 1.0E-4F) {
+				throw new IllegalStateException("Body attitude lost normalization in " + name + " at tick " + tick);
+			}
+			boolean turning = state.turning(1);
 			boolean down = state.crashed || state.landed != 0 || state.rolled != 0 || state.spun != 0;
-			if (down || (Math.abs(state.spin) > 0.5F || Math.abs(state.wheeling) > 0.5F) && tick % 4 == 0) {
-				Ski.LOGGER.info("[probe] turn over: tick {}, {} ticks aloft, at {} going {} a tick, sideways at {} going {}{}", tick, aloft, String.format("%.0f", state.flip),
+			if (down || (Math.abs(state.spin) > 0.5F || Math.abs(state.wheeling) > 0.5F || Math.abs(state.yawing) > 0.5F) && tick % 4 == 0) {
+				Ski.LOGGER.info("[probe] turn over: tick {}, {} ticks aloft, at {} going {} a tick, sideways at {} going {}, twist {} going {}, tilt {}{}", tick, aloft, String.format("%.0f", state.flip),
 						String.format("%.1f", state.spin), String.format("%.0f", state.wheel), String.format("%.1f", state.wheeling),
+						String.format("%.0f", state.twist), String.format("%.1f", state.yawing), String.format("%.1f", SkiAttitude.tilt(state.attitude)),
 						state.crashed ? ", crashed" : down ? ", landed " + state.landed + " over, " + state.rolled + " sideways, " + state.spun + " round, corked " + state.corked : "");
 			}
 			state.tick(player);
@@ -382,10 +485,10 @@ public final class SkiProbe {
 			}
 			if (turning) {
 				// What is drawn of a turn over: how far it goes in a tick, and how far its start is from where the last tick left it.
-				overStep = Math.max(overStep, Math.abs(state.flip(1) - state.flip(0)));
-				overBreak = Math.max(overBreak, Math.abs(Mth.wrapDegrees(state.flip(0) - shownOver)));
+				overStep = Math.max(overStep, SkiAttitude.difference(state.attitude(1), state.attitude(0)));
+				overBreak = Math.max(overBreak, SkiAttitude.difference(state.attitude(0), shownAttitude));
 			}
-			shownOver = state.flip(1);
+			shownAttitude.set(state.attitude(1));
 
 			double heading = state.heading * Mth.DEG_TO_RAD;
 			double slope = -state.gradX * Mth.sin((float) heading) + state.gradZ * Mth.cos((float) heading);
@@ -1034,6 +1137,7 @@ public final class SkiProbe {
 
 	/** Verify sliced sampling and that prediction preserves the actual observations. */
 	private static void mapSurvey(ServerLevel level, SkiRoute.Ground country) {
+		SkiObservationBenchmark.verify(level, country);
 		SkiMapAskPayload asked = new SkiMapAskPayload(country.fromX + country.side / 2 * country.scale + country.scale / 2,
 				country.fromZ + country.side / 2 * country.scale + country.scale / 2, country.scale, country.side / 2);
 		SkiMapSurvey survey = new SkiMapSurvey(asked);

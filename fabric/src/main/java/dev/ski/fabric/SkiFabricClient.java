@@ -1,9 +1,11 @@
 package dev.ski.fabric;
 
 import dev.ski.SkiAskPayload;
-import dev.ski.SkiFlipPayload;
+import dev.ski.SkiAttitudePayload;
 import dev.ski.SkiMapAskPayload;
 import dev.ski.SkiMapPayload;
+import dev.ski.SkiPlanTerrainAskPayload;
+import dev.ski.SkiPlanTerrainPayload;
 import dev.ski.SkiStowPayload;
 import dev.ski.SkiWayPayload;
 import dev.ski.client.SkiClient;
@@ -11,6 +13,7 @@ import dev.ski.client.SkiConfig;
 import dev.ski.client.SkiGuide;
 import dev.ski.client.SkiMap;
 import dev.ski.client.SkiModel;
+import dev.ski.client.SkiLodTerrain;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
@@ -24,6 +27,7 @@ public class SkiFabricClient implements ClientModInitializer {
 	@Override
 	public void onInitializeClient() {
 		SkiClient.init();
+		SkiLodTerrain.init(FabricLoader.getInstance()::isModLoaded);
 		SkiConfig.load(FabricLoader.getInstance().getConfigDir());
 		KeyBindingHelper.registerKeyBinding(SkiClient.STOW);
 		KeyBindingHelper.registerKeyBinding(SkiClient.LEAN_FORWARD);
@@ -38,11 +42,11 @@ public class SkiFabricClient implements ClientModInitializer {
 			}
 		};
 		SkiClient.tell = payload -> {
-			if (ClientPlayNetworking.canSend(SkiFlipPayload.TYPE)) {
+			if (ClientPlayNetworking.canSend(SkiAttitudePayload.TYPE)) {
 				ClientPlayNetworking.send(payload);
 			}
 		};
-		ClientPlayNetworking.registerGlobalReceiver(SkiFlipPayload.TYPE, (payload, context) -> {
+		ClientPlayNetworking.registerGlobalReceiver(SkiAttitudePayload.TYPE, (payload, context) -> {
 			if (context.client().level != null) {
 				payload.seen(context.client().level);
 			}
@@ -55,6 +59,12 @@ public class SkiFabricClient implements ClientModInitializer {
 			return true;
 		};
 		ClientPlayNetworking.registerGlobalReceiver(SkiWayPayload.TYPE, (payload, context) -> SkiGuide.planned(payload));
+		SkiGuide.askTerrain = payload -> {
+			if (!ClientPlayNetworking.canSend(SkiPlanTerrainAskPayload.TYPE)) return false;
+			ClientPlayNetworking.send(payload);
+			return true;
+		};
+		ClientPlayNetworking.registerGlobalReceiver(SkiPlanTerrainPayload.TYPE, (payload, context) -> SkiGuide.terrain(payload));
 		SkiMap.ask = payload -> {
 			if (!ClientPlayNetworking.canSend(SkiMapAskPayload.TYPE)) {
 				return false;

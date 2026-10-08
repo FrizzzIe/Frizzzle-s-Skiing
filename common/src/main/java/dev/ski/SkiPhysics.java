@@ -2,6 +2,8 @@ package dev.ski;
 
 import java.util.List;
 
+import org.joml.Vector3f;
+
 import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
@@ -32,7 +34,8 @@ public final class SkiPhysics {
 	 * slope gets to, and next to nothing to what is left of it on the run-out, where skis are to go on and on.
 	 * Friction, and how other ground compares, is in {@link SkiTerrain.Surface}.
 	 */
-	static final double DRAG = 0.007, DRAG_TUCK = 0.0035;
+	// With cubic drag, one eighth of the standing drag gives twice its terminal downhill speed.
+	static final double DRAG = 0.007, DRAG_TUCK = DRAG / 8;
 	/** In the air there is the drag and nothing else. */
 	private static final double AIR_DRAG = 0.004;
 	/**
@@ -128,7 +131,7 @@ public final class SkiPhysics {
 	 * to turn them against and they can be spun right round. On the ground that is not to say that the skier
 	 * goes round with them: it is the edges that say so.
 	 */
-	private static final float TURN = 10, TURN_AIR = 24;
+	private static final float TURN = 25, TURN_AIR = 24;
 	/** How much of the way to where the player looks the skis turn in a tick, on the ground and in the air. */
 	private static final float FOLLOW = 0.35F, FOLLOW_AIR = 0.5F;
 
@@ -145,6 +148,10 @@ public final class SkiPhysics {
 	private static final float SPIN = 2, SPIN_MOST = 18, SPIN_KEPT = 0.6F;
 	/** A skier who is tucked up turns over this much faster than one who is not: there is less of them to turn. */
 	private static final float SPIN_TUCK = 1.4F;
+	/** Preserve the radio's previous maximum yaw rate while integrating it about the body rather than the world. */
+	private static final float YAW_MOST = 17;
+	/** Maximum body-axis rate in degrees per second, including the existing tuck multiplier. */
+	public static final float AIR_RATE = SPIN_MOST * SPIN_TUCK * 20;
 	/** Up to this far from upright the skis take a landing, and what is left of the speed when they do not. */
 	private static final float UPRIGHT = 55;
 	private static final double TUMBLE = 0.3;
@@ -156,12 +163,13 @@ public final class SkiPhysics {
 	/**
 	 * The turning over that a skier has a tick on, who had {@code now} of it and asks for {@code asked}. More of
 	 * it comes {@link #SPIN} at a time, and what there is too much of goes as it does when none is asked for.
+	 * A skier set to turn {@code faster} than they would gets there as much faster, and so in the same time.
 	 */
-	static float spin(float now, float asked) {
+	static float spin(float now, float asked, float faster) {
 		if (now * asked >= 0 && Math.abs(now) > Math.abs(asked)) {
 			return asked + (now - asked) * SPIN_KEPT;
 		}
-		return Mth.approach(now, asked, SPIN);
+		return Mth.approach(now, asked, SPIN * faster);
 	}
 
 	/** How far round skis are taken to have been turned in the air that were turned {@code round}, in degrees: so many half turns. */
@@ -169,9 +177,52 @@ public final class SkiPhysics {
 		return 180 * (int) ((Math.abs(round) + SHORT) / 180) * (round < 0 ? -1 : 1);
 	}
 
-	/** How far from upright a skier is who has turned over so far forwards and so far sideways, in degrees. */
-	static float askew(float flip, float wheel) {
-		return (float) Math.acos(Mth.clamp(Math.cos(flip * Mth.DEG_TO_RAD) * Math.cos(wheel * Mth.DEG_TO_RAD), -1, 1)) * Mth.RAD_TO_DEG;
+	/** Full turns about a body axis, allowing the same small shortfall that a landing can take. */
+	static int flipped(float round) {
+		return (int) ((Math.abs(round) + UPRIGHT) / 360) * (round < 0 ? -1 : 1);
+	}
+
+	/** Advances body rates and attitude for one airborne tick. Mouse motion stays about world up. */
+	static void turnInAir(SkiState state, float mouseTurn, boolean tucked) {
+		// Resolve world yaw onto the current body axes for trick counters, before applying that rotation.
+		Vector3f worldUp = state.attitude.transformInverse(new Vector3f(0, 1, 0));
+		state.flip -= mouseTurn * worldUp.x;
+		state.wheel -= mouseTurn * worldUp.z;
+		state.twist += mouseTurn * worldUp.y;
+		SkiAttitude.rotateWorld(state.attitude, mouseTurn);
+		float faster = (tucked ? SPIN_TUCK : 1) * state.airRateScale;
+		float limit = AIR_RATE / 20 * state.airRateScale;
+		float scale = state.airRateScale;
+		state.spin = Mth.clamp(spin(state.spin, Mth.clamp(state.weight, -1, 1) * SPIN_MOST * faster, scale), -limit, limit);
+		state.wheeling = Mth.clamp(spin(state.wheeling, Mth.clamp(state.side, -1, 1) * SPIN_MOST * faster, scale), -limit, limit);
+		state.yawing = Mth.clamp(spin(state.yawing, Mth.clamp(state.yaw, -1, 1) * YAW_MOST * faster, scale), -limit, limit);
+		SkiAttitude.rotateBody(state.attitude, state.spin, state.wheeling, state.yawing);
+		state.flip += state.spin;
+		state.wheel += state.wheeling;
+		state.twist += state.yawing;
+		state.levelYaw += state.yawing;
+		float leant = SkiAttitude.tilt(state.attitude);
+		if (leant > Math.abs(state.askew)) {
+			Vector3f up = state.attitude.transform(new Vector3f(0, 1, 0));
+			float heading = state.heading * Mth.DEG_TO_RAD;
+			float ahead = -up.x * Mth.sin(heading) + up.z * Mth.cos(heading);
+			float across = -up.x * Mth.cos(heading) - up.z * Mth.sin(heading);
+			boolean forwards = leant > 90 ? state.askew > 0 : ahead > Math.abs(across);
+			state.askew = forwards ? leant : -leant;
+		}
+	}
+
+	/** Records the landed trick from body-axis travel, and the landing from the actual body's up direction. */
+	static void land(SkiState state) {
+		state.crashed = SkiAttitude.tilt(state.attitude) > UPRIGHT;
+		if (!state.crashed) {
+			state.landed = flipped(state.flip);
+			state.rolled = flipped(state.wheel);
+			state.spun = spun(state.twist);
+			state.corked = Math.abs(state.askew) < CORKED ? 0 : state.askew > 0 ? 1 : -1;
+		}
+		state.flip = state.wheel = state.twist = 0;
+		state.spin = state.wheeling = state.yawing = 0;
 	}
 
 	/** How far the legs reach: that far off the ground the skis still hold. */
@@ -235,7 +286,9 @@ public final class SkiPhysics {
 			state.surface = SkiTerrain.Surface.SNOW;
 			state.flip = state.spin = 0;
 			state.wheel = state.wheeling = 0;
-			state.launched = state.heading;
+			state.twist = state.yawing = 0;
+			state.levelYaw = 0;
+			state.attitude.set(SkiAttitude.upright(state.heading));
 			state.askew = 0;
 			state.gather = 0;
 			state.aloft = 0;
@@ -291,25 +344,15 @@ public final class SkiPhysics {
 		double headX = -Mth.sin(yaw), headZ = Mth.cos(yaw);
 		double rightX = -headZ, rightZ = headX;
 
-		// Weight thrown forward or back in the air turns the skier over, and thrown to a side, over sideways: as
-		// fast as it is thrown hard.
+		// All three sticks rotate about the current body axes. Mouse turning keeps its world-up axis.
 		if (state.airborne) {
-			float most = SPIN_MOST * (player.isShiftKeyDown() ? SPIN_TUCK : 1);
-			state.spin = spin(state.spin, Mth.clamp(state.weight, -1, 1) * most);
-			state.wheeling = spin(state.wheeling, Mth.clamp(state.side, -1, 1) * most);
-			state.flip += state.spin;
-			state.wheel += state.wheeling;
-			float leant = askew(state.flip, state.wheel);
-			if (leant > Math.abs(state.askew)) {
-				// Which way they went over is told from how they began to: upside down is neither way.
-				boolean forwards = leant > 90 ? state.askew > 0 : Mth.sin(state.flip * Mth.DEG_TO_RAD) > Math.abs(Mth.sin(state.wheel * Mth.DEG_TO_RAD));
-				state.askew = forwards ? leant : -leant;
-			}
+			turnInAir(state, turn, player.isShiftKeyDown());
 		} else {
-			state.spin = state.wheeling = 0;
-			state.flip *= 0.6F;
-			state.wheel *= 0.6F;
-			state.launched = state.heading;
+			state.flip = state.wheel = state.twist = 0;
+			state.spin = state.wheeling = state.yawing = 0;
+			SkiAttitude.rotateWorld(state.attitude, turn);
+			state.attitude.slerp(SkiAttitude.upright(state.heading), 0.4F).normalize();
+			state.levelYaw = Mth.wrapDegrees(state.levelYaw) * 0.6F;
 			state.askew = 0;
 		}
 
@@ -383,7 +426,7 @@ public final class SkiPhysics {
 					along += surface.stroke * state.planted * poles / 2;
 					state.poling = true;
 				} else {
-					state.tucking |= along > TUCK_SPEED;
+					if (!state.radioControlled) state.tucking |= along > TUCK_SPEED;
 				}
 			} else if (back) {
 				// A snowplough: it holds back as hard as there is for it to bite on, and has the hill to hold back with that.
@@ -547,31 +590,14 @@ public final class SkiPhysics {
 				}
 			}
 			if (state.airborne) {
-				float off = Mth.wrapDegrees(state.flip), sideways = Mth.wrapDegrees(state.wheel);
-				int flips = Math.round((state.flip - off) / 360), wheels = Math.round((state.wheel - sideways) / 360);
-				if (Math.abs(off) > 90 && Math.abs(sideways) > 90) {
-					// Counted as the half turns that they were, and not as the whole ones that they were not.
-					flips = (int) (state.flip / 360);
-					wheels = (int) (state.wheel / 360);
-					float[] put = state.about(player, off, sideways);
-					off = put[0];
-					sideways = put[1];
-				}
-				if (askew(off, sideways) > UPRIGHT) {
+				land(state);
+				state.landFacing(player);
+				if (state.crashed) {
 					// Down on anything but the skis: a fall, and the skier picks themselves up out of it.
-					state.crashed = true;
 					state.impact = Math.max(state.impact, 0.8F);
 					vx *= TUMBLE;
 					vz *= TUMBLE;
-				} else {
-					state.landed = flips;
-					state.rolled = wheels;
-					state.spun = spun(state.heading - state.launched);
-					state.corked = Math.abs(state.askew) < CORKED ? 0 : state.askew > 0 ? 1 : -1;
 				}
-				state.flip = off;
-				state.wheel = sideways;
-				state.spin = state.wheeling = 0;
 			}
 			state.contact = true;
 			state.airborne = false;

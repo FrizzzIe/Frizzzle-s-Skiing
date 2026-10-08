@@ -3,7 +3,10 @@
   "package": "dev.ski.mixin",
   "compatibilityLevel": "JAVA_21",
   "mixins": [
+    "LevelChunkMixin",
+    "LevelChunkSectionMixin",
     "LivingEntityMixin",
+    "MappedRegistryMixin",
     "PlayerMixin",
     "PowderSnowBlockMixin",
     "ServerGamePacketListenerImplMixin"
