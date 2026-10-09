@@ -1,5 +1,6 @@
 package dev.ski;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
@@ -123,6 +124,15 @@ public final class SkiRoute {
 	private static final long SLICE = 3_000_000;
 	/** A way from one place to another is planned in the country between them and this far to every side of them at the least, in blocks. */
 	private static final int AROUND = 96;
+	/**
+	 * How the way bends at a point is told by where it comes from this many blocks back and goes to as many on:
+	 * it is made of straight pieces, and has no bend to it that is looked for nearer than that, only corners,
+	 * which nobody goes round as sharply as they are. It is a bend where that is tighter than this radius, in
+	 * blocks: which a corner is that turns the way by fifty degrees or so, and the steps that a way goes
+	 * across the blocks in are not. It goes on for as long as the way is tighter than the last of these, or
+	 * one that is only just a bend would be several, a point at a time.
+	 */
+	static final double BEND_SPAN = 10, BEND_TIGHT = 12, BEND_LOOSE = 18;
 
 	/** Open ground, a tree, water, what has not been seen, and trees that were not told apart: ground among them is open, at a price. */
 	static final byte OPEN = 0, TREE = 1, WET = 2, UNSEEN = 3, WOODED = 4;
@@ -244,6 +254,20 @@ public final class SkiRoute {
 	final byte[] surface;
 	@Nullable
 	private final Ground country;
+	/** What {@link #bends} found, once it has been asked. */
+	@Nullable
+	private Bend[] bends;
+
+	/**
+	 * A bend in the way that is tight enough to be told of before it is come to.
+	 *
+	 * @param from   the point that it begins at
+	 * @param to     the point that it ends at
+	 * @param radius how tight it is at its tightest, in blocks
+	 * @param limit  the speed above which the edges do not hold through it, on what it is over
+	 */
+	public record Bend(int from, int to, float radius, float limit) {
+	}
 
 	SkiRoute(@Nullable Ground country, double[] x, double[] z, float[] ground, byte[] surface, int seen, boolean lost, double speed) {
 		this.country = country;
@@ -345,6 +369,61 @@ public final class SkiRoute {
 			}
 		}
 		return nearest;
+	}
+
+	/** The bends that there are in the way, in the order that they are come to. */
+	public Bend[] bends() {
+		if (bends != null) {
+			return bends;
+		}
+		double[] far = new double[size];
+		for (int i = 1; i < size; i++) {
+			far[i] = far[i - 1] + Math.hypot(x[i] - x[i - 1], z[i] - z[i - 1]);
+		}
+		ArrayList<Bend> found = new ArrayList<>();
+		int behind = 0, ahead = 0, from = -1, tightest = 0;
+		double most = 0, grip = 0;
+		// Once more than there are points, for a bend that the way ends in.
+		for (int i = 0; i <= size; i++) {
+			double bend = 0;
+			if (i < size) {
+				while (behind + 1 < i && far[i] - far[behind + 1] >= BEND_SPAN) {
+					behind++;
+				}
+				ahead = Math.max(ahead, i);
+				while (ahead < size - 1 && far[ahead] - far[i] < BEND_SPAN) {
+					ahead++;
+				}
+				double back = far[i] - far[behind], on = far[ahead] - far[i];
+				// Near its ends there is too little of the way to tell by, and what little there is nearer them is not taken to be any tighter for that.
+				if (back >= BEND_SPAN / 2 && on >= BEND_SPAN / 2) {
+					double inX = x[i] - x[behind], inZ = z[i] - z[behind], outX = x[ahead] - x[i], outZ = z[ahead] - z[i];
+					// More than nothing to the right, and less to the left.
+					bend = Math.atan2(inX * outZ - inZ * outX, inX * outX + inZ * outZ) / Math.max(BEND_SPAN, (back + on) / 2);
+				}
+			}
+			boolean goes = from >= 0 && bend > 0 == most > 0 && Math.abs(bend) * BEND_LOOSE >= 1, tight = goes || Math.abs(bend) * BEND_TIGHT >= 1;
+			if (from >= 0 && !goes) {
+				// As SkiRouteMotion has it: there is the less of the skier's weight on the edges the steeper it is.
+				float radius = (float) (1 / Math.abs(most)), steep = slope[tightest];
+				found.add(new Bend(from, i - 1, radius, (float) Math.sqrt(SkiRouteMotion.GRIP * grip * radius / Math.sqrt(1 + steep * steep))));
+				from = -1;
+			}
+			if (tight) {
+				double holds = SURFACES[surface[i]].grip;
+				if (from < 0) {
+					from = i;
+					most = 0;
+					grip = holds;
+				}
+				grip = Math.min(grip, holds);
+				if (Math.abs(bend) > Math.abs(most)) {
+					most = bend;
+					tightest = i;
+				}
+			}
+		}
+		return bends = found.toArray(new Bend[0]);
 	}
 
 	/** What is left of the energy of a skier, which is half the square of their speed, after sliding on. */

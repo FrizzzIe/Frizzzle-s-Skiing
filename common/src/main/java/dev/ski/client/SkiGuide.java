@@ -86,6 +86,27 @@ public final class SkiGuide {
 	/** A wave of light runs down the arrows: how far on it is at each point than at the one before and at each tick, in radians, and how light it gets. */
 	private static final float WAVE = 0.4F, WAVE_RUNS = 0.2F, WAVE_LIGHT = 0.4F;
 
+	/**
+	 * A bend is told of by a board that hangs in the air where it begins, from as many points off as are gone
+	 * in this many ticks and from this many at the least, until it is this near; and the board comes to be
+	 * seen over this much of that.
+	 */
+	private static final double BEND_AHEAD = 60, BEND_FAR = 12, BEND_NEAR = 3, BEND_COMES = 0.25;
+	/** Half the height of the board in blocks, which gets bigger with distance as an arrow does, and how far over the ground its foot is. */
+	private static final double BOARD = 0.6;
+	private static final float BOARD_OVER = 2.2F;
+	/**
+	 * The marks on it are arrows, pointing where the way goes: how big they are, how far apart and how far
+	 * from its ends, in halves of its height, and how far in front of it, for each time as big that it is.
+	 */
+	private static final float MARK = 0.7F, MARK_APART = 0.75F, MARK_IN = 0.3F, MARK_PROUD = 0.03F;
+	/** How far an arrow goes from back to point, and how far its middle is from the middle of that, in halves of its width. */
+	private static final float ARROW_LONG = 1.5F, ARROW_OFF = 0.15F;
+	/** A bend that is tighter than these radii, in blocks, has three marks and two, where another has one. */
+	private static final float HAIRPIN = 5, SHARP = 8;
+	/** The marks of one that the skier is too fast for flash: how far on that is at each tick, in radians. */
+	private static final float FLASH = 0.6F;
+
 	/** Set by the loader: asks the server to plan a way, and says whether there is a server to ask that would. */
 	@Nullable
 	public static Predicate<SkiAskPayload> ask;
@@ -125,8 +146,8 @@ public final class SkiGuide {
 	private static int terrainRequest;
 	/** The point of the way that the player is nearest to, and how many ticks ago a way was last looked for. */
 	private static int at, since;
-	/** How far the player is from that point. */
-	private static double off;
+	/** How far the player is from that point, and how fast they are on their skis. */
+	private static double off, pace;
 	private static final double[] cornerX = new double[ARROW.length], cornerZ = new double[ARROW.length];
 
 	private SkiGuide() {
@@ -241,6 +262,7 @@ public final class SkiGuide {
 		}
 		SkiState state = SkiState.of(player);
 		boolean grounded = state.skiing ? !state.airborne : player.onGround();
+		pace = state.skiing ? state.speed : 0;
 		double away = Math.hypot(thereX - player.getX(), thereZ - player.getZ());
 		if (there && away < COME) {
 			stop();
@@ -383,6 +405,12 @@ public final class SkiGuide {
 		return Float.isNaN(ground) ? SkiRoute.ground(level, x, z) : ground;
 	}
 
+	/** How high the ground is under a point of the way: what was planned is over ground that was guessed at, until the world is there to say better. */
+	private static float ground(SkiRoute route, Level level, int point) {
+		float ground = point < route.seen ? route.ground[point] : SkiRoute.ground(level, route.x[point], route.z[point]);
+		return Float.isNaN(ground) ? route.ground[point] : ground;
+	}
+
 	/** Draws what is left of the way, in the world as the camera sees it. */
 	public static void render(Camera camera, float partialTick) {
 		SkiRoute route = SkiGuide.route;
@@ -409,11 +437,7 @@ public final class SkiGuide {
 			alongX /= far;
 			alongZ /= far;
 			double grown = Math.min(GROWN, 1 + away / GROWS), half = HALF * grown;
-			// What was planned is over ground that was guessed at, until the world is there to say better.
-			float middle = i < route.seen ? route.ground[i] : SkiRoute.ground(minecraft.level, route.x[i], route.z[i]);
-			if (Float.isNaN(middle)) {
-				middle = route.ground[i];
-			}
+			float middle = ground(route, minecraft.level, i);
 			if (i == last) {
 				// A line across the end, in squares of black and white.
 				float y = middle + LIFT;
@@ -447,6 +471,41 @@ public final class SkiGuide {
 			float red = Mth.lerp(light, colour[0], 1), green = Mth.lerp(light, colour[1], 1), blue = Mth.lerp(light, colour[2], 1);
 			for (int corner : SIDES) {
 				consumer.addVertex((float) (cornerX[corner] - eye.x), (float) (y + tilt * ARROW[corner][0] - eye.y), (float) (cornerZ[corner] - eye.z)).setColor(red, green, blue, SOLID);
+			}
+		}
+		// The faster, the sooner a bend is told of: it is to be made ready for.
+		double told = Math.max(BEND_FAR, pace * BEND_AHEAD);
+		for (SkiRoute.Bend bend : route.bends()) {
+			int i = bend.from(), ahead = i - at;
+			if (ahead > told) {
+				break;
+			}
+			double x = route.x[i] - eye.x, z = route.z[i] - eye.z, away = Math.hypot(x, z);
+			if (ahead < BEND_NEAR || away < 1.0E-4) {
+				continue;
+			}
+			// The board is turned to whoever looks at it, and stands upright; its marks point to where the way comes out of the bend.
+			double acrossX = -z / away, acrossZ = x / away;
+			float way = (route.x[bend.to()] - route.x[i]) * acrossX + (route.z[bend.to()] - route.z[i]) * acrossZ < 0 ? -1 : 1;
+			float grown = (float) Math.min(GROWN, 1 + away / GROWS), half = (float) BOARD * grown;
+			float y = ground(route, minecraft.level, i) + BOARD_OVER + half - (float) eye.y;
+			int marks = bend.radius() < HAIRPIN ? 3 : bend.radius() < SHARP ? 2 : 1;
+			float wide = ((marks - 1) * MARK_APART + ARROW_LONG * MARK) / 2 + MARK_IN;
+			float solid = SOLID * (float) Mth.clamp((told - ahead) / (told * BEND_COMES), 0, 1);
+			for (int corner = 0; corner < 4; corner++) {
+				float across = (corner < 2 ? -wide : wide) * half;
+				consumer.addVertex((float) (x + acrossX * across), y + (corner == 1 || corner == 2 ? half : -half), (float) (z + acrossZ * across)).setColor(BLACK[0], BLACK[1], BLACK[2], solid);
+			}
+			float[] colour = pace > bend.limit() ? RED : YELLOW;
+			float light = pace > bend.limit() ? Math.max(0, Mth.sin(time * FLASH)) : 0;
+			float red = Mth.lerp(light, colour[0], 1), green = Mth.lerp(light, colour[1], 1), blue = Mth.lerp(light, colour[2], 1);
+			// A little nearer than the board, to be seen in front of it.
+			double nearX = x - x / away * MARK_PROUD * grown, nearZ = z - z / away * MARK_PROUD * grown;
+			for (int mark = 0; mark < marks; mark++) {
+				for (int corner : SIDES) {
+					float across = way * ((mark - (marks - 1) / 2F) * MARK_APART + (ARROW[corner][0] + ARROW_OFF) * MARK) * half;
+					consumer.addVertex((float) (nearX + acrossX * across), y + ARROW[corner][1] * MARK * half, (float) (nearZ + acrossZ * across)).setColor(red, green, blue, solid);
+				}
 			}
 		}
 		buffers.endBatch(RenderType.debugQuads());

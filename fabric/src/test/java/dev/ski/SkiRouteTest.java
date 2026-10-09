@@ -1,6 +1,7 @@
 package dev.ski;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.ByteBuffer;
 import java.security.MessageDigest;
@@ -86,6 +87,95 @@ class SkiRouteTest {
 		}
 		digest.update(data.array(), 0, data.position());
 		return HexFormat.of().formatHex(digest.digest());
+	}
+
+	/** A way over level ground through these places, on one kind of ground. */
+	static SkiRoute through(SkiTerrain.Surface surface, double... places) {
+		double[] x = new double[places.length / 2], z = new double[x.length];
+		float[] ground = new float[x.length];
+		byte[] surfaces = new byte[x.length];
+		for (int i = 0; i < x.length; i++) {
+			x[i] = places[2 * i];
+			z[i] = places[2 * i + 1];
+			ground[i] = 240;
+			surfaces[i] = (byte) surface.ordinal();
+		}
+		return SkiRoute.of(x, z, ground, surfaces);
+	}
+
+	/** A way that goes south, round part of a circle to the west or the east, and on. */
+	static SkiRoute round(double radius, double degrees, boolean west) {
+		int steps = (int) Math.ceil(Math.toRadians(degrees) * radius);
+		double[] places = new double[2 * (steps + 3)];
+		places[1] = -40;
+		for (int step = 0; step <= steps; step++) {
+			double turned = Math.toRadians(degrees) * step / steps;
+			places[2 + 2 * step] = (west ? -1 : 1) * radius * (1 - Math.cos(turned));
+			places[3 + 2 * step] = radius * Math.sin(turned);
+		}
+		double turned = Math.toRadians(degrees), side = west ? -1 : 1;
+		places[2 * steps + 4] = places[2 * steps + 2] + side * 40 * Math.sin(turned);
+		places[2 * steps + 5] = places[2 * steps + 3] + 40 * Math.cos(turned);
+		return through(SkiTerrain.Surface.SNOW, places);
+	}
+
+	@Test
+	void aWayThatRunsStraightOrInStepsOrRoundAWideCurveHasNoBendToTellOf() {
+		assertEquals(0, through(SkiTerrain.Surface.SNOW, 0, 0, 0, 80).bends().length);
+		// Across the blocks at a slant, as a way that is looked for goes: now along them and now from corner to corner.
+		double[] steps = new double[42];
+		for (int i = 1; i < steps.length / 2; i++) {
+			steps[2 * i] = steps[2 * i - 2] + (i % 2 == 0 ? 0 : 2);
+			steps[2 * i + 1] = steps[2 * i - 1] + (i % 2 == 0 ? 3 : 2);
+		}
+		assertEquals(0, through(SkiTerrain.Surface.SNOW, steps).bends().length);
+		assertEquals(0, round(30, 90, true).bends().length);
+		// One corner that does not turn the way far is none either.
+		assertEquals(0, through(SkiTerrain.Surface.SNOW, 0, 0, 0, 40, 20, 80).bends().length);
+	}
+
+	@Test
+	void aCornerIsABendThatBeginsBeforeItAndEndsAfterAndTheSharperTheTighter() {
+		SkiRoute square = through(SkiTerrain.Surface.SNOW, 0, 0, 0, 40, 40, 40), back = through(SkiTerrain.Surface.SNOW, 0, 0, 0, 40, 30, 10);
+		assertEquals(1, square.bends().length);
+		SkiRoute.Bend bend = square.bends()[0];
+		// The corner is at the fortieth point, the points being a block apart.
+		assertTrue(bend.from() < 40 && bend.from() > 40 - SkiRoute.BEND_SPAN && bend.to() > 40 && bend.to() < 40 + SkiRoute.BEND_SPAN, bend.toString());
+		assertEquals(SkiRoute.BEND_SPAN / (Math.PI / 2), bend.radius(), 0.5);
+		assertEquals(1, back.bends().length);
+		assertTrue(back.bends()[0].radius() < bend.radius());
+	}
+
+	@Test
+	void aCurveIsFoundAboutAsTightAsItIsAndOneEachWayIsTwoBends() {
+		for (double radius : new double[] {5, 8}) {
+			SkiRoute.Bend[] bends = round(radius, 180, radius == 5).bends();
+			assertEquals(1, bends.length);
+			assertEquals(radius, bends[0].radius(), 1.5);
+		}
+		// South, round to the east, and round to the south again.
+		SkiRoute.Bend[] bends = through(SkiTerrain.Surface.SNOW, 0, 0, 0, 40, 40, 40, 40, 80).bends();
+		assertEquals(2, bends.length);
+		assertTrue(bends[0].to() < bends[1].from());
+	}
+
+	@Test
+	void aBendThatIsOnlyJustOneIsToldOfOnce() {
+		// Two corners the same way, each of them a bend, and between them the way is a little less tight than a bend is.
+		double first = Math.toRadians(55), both = 2 * first, x = 12 * Math.sin(first), z = 12 * Math.cos(first);
+		SkiRoute.Bend[] bends = through(SkiTerrain.Surface.SNOW, 0, -40, 0, 0, x, z, x + 40 * Math.sin(both), z + 40 * Math.cos(both)).bends();
+		assertEquals(1, bends.length);
+		assertTrue(bends[0].from() < 40 && bends[0].to() > 52, bends[0].toString());
+	}
+
+	@Test
+	void theEdgesHoldThroughABendAtLessSpeedTheTighterItIsAndTheLessTheyHoldOnWhatItIsOver() {
+		SkiRoute.Bend snow = through(SkiTerrain.Surface.SNOW, 0, 0, 0, 40, 40, 40).bends()[0], ice = through(SkiTerrain.Surface.ICE, 0, 0, 0, 40, 40, 40).bends()[0];
+		// Across the way a skier is turned by v²/r, and the edges hold no more than GRIP on snow that is level.
+		assertEquals(Math.sqrt(SkiRouteMotion.GRIP * snow.radius()), snow.limit(), 1.0E-4);
+		assertEquals(snow.radius(), ice.radius());
+		assertEquals(snow.limit() * Math.sqrt(SkiTerrain.Surface.ICE.grip), ice.limit(), 1.0E-4);
+		assertTrue(round(5, 180, true).bends()[0].limit() < round(8, 180, true).bends()[0].limit());
 	}
 
 	@Test
