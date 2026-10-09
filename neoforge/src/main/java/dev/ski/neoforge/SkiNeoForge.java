@@ -4,10 +4,14 @@ import java.util.function.Consumer;
 
 import dev.ski.Ski;
 import dev.ski.SkiAskPayload;
+import dev.ski.SkiProfileAskPayload;
+import dev.ski.SkiProfileWayPayload;
 import dev.ski.SkiAttitudePayload;
 import dev.ski.SkiItems;
 import dev.ski.SkiMapAskPayload;
 import dev.ski.SkiMapPayload;
+import dev.ski.SkiMapPartPayload;
+import dev.ski.SkiMapStreamAskPayload;
 import dev.ski.SkiPlanTerrainAskPayload;
 import dev.ski.SkiPlanTerrainPayload;
 import dev.ski.SkiProbe;
@@ -37,6 +41,8 @@ public class SkiNeoForge {
 	static Consumer<SkiMapPayload> map = payload -> {
 	};
 	static Consumer<SkiPlanTerrainPayload> terrain = payload -> {};
+	static Consumer<SkiProfileWayPayload> profileWay = payload -> {};
+	static Consumer<SkiMapPartPayload> part = payload -> {};
 
 	public SkiNeoForge(IEventBus modBus) {
 		modBus.addListener(SkiNeoForge::register);
@@ -71,6 +77,16 @@ public class SkiNeoForge {
 		});
 		registrar.playToClient(SkiMapPayload.TYPE, SkiMapPayload.CODEC, (payload, context) -> map.accept(payload));
 		PayloadRegistrar optional = event.registrar("1").optional();
+		optional.playToServer(SkiProfileAskPayload.TYPE, SkiProfileAskPayload.CODEC, (payload, context) -> {
+			if (context.player() instanceof ServerPlayer player && player.connection.hasChannel(SkiProfileWayPayload.TYPE))
+				payload.answer(player, value -> PacketDistributor.sendToPlayer(player, value));
+		});
+		optional.playToClient(SkiProfileWayPayload.TYPE, SkiProfileWayPayload.CODEC, (payload, context) -> profileWay.accept(payload));
+		optional.playToServer(SkiMapStreamAskPayload.TYPE, SkiMapStreamAskPayload.CODEC, (payload, context) -> {
+			if (context.player() instanceof ServerPlayer player && player.connection.hasChannel(SkiMapPartPayload.TYPE))
+				payload.answer(player, value -> PacketDistributor.sendToPlayer(player, value));
+		});
+		optional.playToClient(SkiMapPartPayload.TYPE, SkiMapPartPayload.CODEC, (payload, context) -> part.accept(payload));
 		optional.playToServer(SkiPlanTerrainAskPayload.TYPE, SkiPlanTerrainAskPayload.CODEC, (payload, context) -> {
 			if (context.player() instanceof ServerPlayer player) payload.answer(player, value -> PacketDistributor.sendToPlayer(player, value));
 		});

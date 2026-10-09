@@ -5,6 +5,8 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 import java.util.stream.IntStream;
 
 import net.minecraft.Util;
@@ -70,6 +72,11 @@ public final class SkiMapSurvey {
 	}
 
 	static CompletableFuture<SkiMapPayload> make(ServerLevel level, SkiMapAskPayload asked, Executor later) {
+		return make(level, asked, later, ignored -> {}, () -> false);
+	}
+
+	static CompletableFuture<SkiMapPayload> make(ServerLevel level, SkiMapAskPayload asked, Executor later,
+			Consumer<SkiMapPayload> publish, BooleanSupplier cancelled) {
 		SkiMapSurvey survey = new SkiMapSurvey(asked);
 		SkiRoute.Guess guess = SkiRoute.Guess.of(level);
 		CompletableFuture<SkiMapPayload> result = new CompletableFuture<>();
@@ -77,8 +84,19 @@ public final class SkiMapSurvey {
 			@Override
 			public void run() {
 				try {
-					if (!survey.look(level, 1_500_000L)) {
+					if (cancelled.getAsBoolean()) { result.cancel(false); return; }
+					boolean done = survey.look(level, 1_500_000L);
+					for (SkiMapPayload patch : survey.drain()) publish.accept(patch);
+					if (!done) {
 						later.execute(this);
+						return;
+					}
+					if (guess instanceof SkiTellusPrediction) {
+						SkiMapStream.predict(survey.country, guess, Util.backgroundExecutor(), later, publish, cancelled)
+								.whenComplete((map, failure) -> {
+									if (failure != null) result.completeExceptionally(failure);
+									else result.complete(map);
+								});
 						return;
 					}
 					CompletableFuture.supplyAsync(() -> {
@@ -88,12 +106,16 @@ public final class SkiMapSurvey {
 						}
 						if (guess != null) {
 							if (Boolean.getBoolean("ski.map.benchmark")) SkiMapBenchmark.compare(survey.country, guess);
-							SkiMapPrediction.fill(survey.country, guess::at);
+							guess.map(survey.country);
 						}
 						return SkiMapPayload.of(survey.country, observed);
 					}, Util.backgroundExecutor()).whenComplete((map, failure) -> {
 						if (failure != null) result.completeExceptionally(failure);
-						else result.complete(map);
+						else later.execute(() -> {
+							if (cancelled.getAsBoolean()) { result.cancel(false); return; }
+							try { publish.accept(map); result.complete(map); }
+							catch (RuntimeException thrown) { result.completeExceptionally(thrown); }
+						});
 					});
 				} catch (RuntimeException failure) {
 					result.completeExceptionally(failure);

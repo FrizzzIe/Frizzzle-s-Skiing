@@ -33,7 +33,7 @@ class SkiLodMapCacheTest {
 		assertTrue(restored.cached(544));
 		assertFalse(restored.observed(544));
 		assertEquals(SkiTerrain.Surface.ICE, restored.surface(544));
-		cache.merge(map(400, SkiTerrain.Surface.values().length << 3));
+		cache.merge(map(400, SkiTerrain.Surface.LAND << 3));
 		cache.merge(map(500, 0x80));
 		assertEquals(400, cache.compose(area).map().height(544));
 		assertTrue(cache.compose(area).map().observed(544));

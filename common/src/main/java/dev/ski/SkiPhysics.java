@@ -72,7 +72,8 @@ public final class SkiPhysics {
 	 *
 	 * <p>What a skier does to go slower it does not pay for, or they could not: a turn that slides, and
 	 * braking, and for as long as they brake it pays for nothing else either, and nothing is put by. Nor does
-	 * it pay for ground that skis do not slide on. Those take as much of what is kept as they do of what the
+	 * it pay for ground that skis do not slide on, nor for what water takes, which is what there is to bring a
+	 * skier down into it. Those take as much of what is kept as they do of what the
 	 * skier has. Neither is there ever more of it than {@link #STORE_MOST}, nor more than would have a skier
 	 * going {@link #OVER} times as fast as they are, which is for what stops them all at once: a landing, or
 	 * something run into.
@@ -127,6 +128,21 @@ public final class SkiPhysics {
 	private static final double POLE_SLACK = 0.05;
 
 	/**
+	 * Water and lava hold up skis that go at least this fast over them, and no others: the skier planes, as a
+	 * stone does that is skimmed, for as long as they have the speed for it, and the water takes that all the
+	 * while. Any slower and it is not ground to them, and they are in it. So a lake is crossed by one who came
+	 * to it fast enough for all of the way over, and by nobody else. Not what water does for skis as narrow as
+	 * these, but it is what a hill over a lake is for.
+	 */
+	public static final double SKIM = 0.35;
+	/**
+	 * Water gives where snow does not, and takes the skis in: of the speed that a skier comes down on it with,
+	 * this share is lost for each block per tick that goes into it over {@link #SPLASH}, and no more than
+	 * {@link #PLUNGE} of it all. One who drops on to it from high up is left with too little to stay on it.
+	 */
+	private static final double SPLASH = 0.5, SPLASHED = 0.4, PLUNGE = 0.5;
+
+	/**
 	 * Degrees per tick that a skier can turn their skis: on the ground, and in the air, where there is no snow
 	 * to turn them against and they can be spun right round. On the ground that is not to say that the skier
 	 * goes round with them: it is the edges that say so.
@@ -170,6 +186,27 @@ public final class SkiPhysics {
 			return asked + (now - asked) * SPIN_KEPT;
 		}
 		return Mth.approach(now, asked, SPIN * faster);
+	}
+
+	/**
+	 * A skier who jumps meaning to turn over some way leaves the ground turning that way already, having had
+	 * the ground to push against: by this much of what they ask for, if they were all the way down for the
+	 * jump, and by as much less as they were less far down. The rest of it comes in the air, as it does. What
+	 * they mean is {@link SkiState#readyWeight} and the rest, and one who has not said goes up as they stand.
+	 */
+	private static final float THROWN = 0.6F;
+
+	/** Gives a skier who jumps the turning that they take off the ground with: see {@link #THROWN}. To be done before they are down no longer. */
+	static void throwOver(SkiState state, boolean tucked) {
+		float share = THROWN * (float) Mth.clamp(state.gather, 0, 1) * (tucked ? SPIN_TUCK : 1) * state.airRateScale;
+		state.spin = thrown(state.spin, Mth.clamp(state.readyWeight, -1, 1) * SPIN_MOST * share);
+		state.wheeling = thrown(state.wheeling, Mth.clamp(state.readySide, -1, 1) * SPIN_MOST * share);
+		state.yawing = thrown(state.yawing, Mth.clamp(state.readyYaw, -1, 1) * YAW_MOST * share);
+	}
+
+	/** One who turns faster than that already, as they may who jump when the ground has just dropped away, is not slowed by it. */
+	private static float thrown(float now, float given) {
+		return Math.abs(given) > Math.abs(now) ? given : now;
 	}
 
 	/** How far round skis are taken to have been turned in the air that were turned {@code round}, in degrees: so many half turns. */
@@ -272,6 +309,8 @@ public final class SkiPhysics {
 		Level level = player.level();
 		Vec3 velocity = player.getDeltaMovement();
 		double vx = velocity.x, vz = velocity.z;
+		// As fast as they go into the tick, they are held up on water for all of it, or for none.
+		state.floats = vx * vx + vz * vz >= SKIM * SKIM;
 
 		if (!state.running) {
 			state.heading = player.getYRot();
@@ -325,6 +364,7 @@ public final class SkiPhysics {
 		} else {
 			if (state.gather > 0 && springy && !state.eased) {
 				state.climb += Mth.lerp(state.gather, JUMP, JUMP_MOST);
+				throwOver(state, player.isShiftKeyDown());
 				state.contact = false;
 				state.airborne = true;
 				state.sprung = true;
@@ -417,7 +457,7 @@ public final class SkiPhysics {
 				// A stroke of the poles takes the arms that a tuck folds away, and hands with a pole in them.
 				int poles = state.tucking ? 0 : (SkiState.pole(player, InteractionHand.MAIN_HAND) ? 1 : 0) + (SkiState.pole(player, InteractionHand.OFF_HAND) ? 1 : 0);
 				boolean strokes = surface.stroke > 0 && poles > 0 && along < (poled ? POLE_SPEED : POLE_SPEED - POLE_SLACK);
-				if (along < surface.push) {
+				if (surface.push > 0 && along < surface.push) {
 					along = Math.min(surface.push, along + PUSH + (along < CLIMB_SPEED ? Math.max(0, -pull) * Math.min(1, surface.grip) : 0));
 					state.poling = !state.tucking;
 				}
@@ -426,7 +466,8 @@ public final class SkiPhysics {
 					along += surface.stroke * state.planted * poles / 2;
 					state.poling = true;
 				} else {
-					if (!state.radioControlled) state.tucking |= along > TUCK_SPEED;
+					// On water a skier stands back to keep the tips of their skis up, and tucks only if they say so.
+					if (!state.radioControlled && !surface.fluid()) state.tucking |= along > TUCK_SPEED;
 				}
 			} else if (back) {
 				// A snowplough: it holds back as hard as there is for it to bite on, and has the hill to hold back with that.
@@ -454,7 +495,7 @@ public final class SkiPhysics {
 				if (fall > 0 && !back) {
 					state.store = Math.min(STORE_MOST, state.store + SAVED * worth * speed * Math.min(fall, speed - slowed));
 				}
-				double owed = surface.skiable() && !back ? Math.min(Math.max(0, came * came - pulled * pulled) + carved + speed * speed - slowed * slowed, came * came - slowed * slowed) : 0;
+				double owed = surface.skiable() && !surface.fluid() && !back ? Math.min(Math.max(0, came * came - pulled * pulled) + carved + speed * speed - slowed * slowed, came * came - slowed * slowed) : 0;
 				if (owed > 0 && state.store > 0) {
 					double paid = Math.min(state.store, worth * owed / 2);
 					state.store -= paid;
@@ -529,7 +570,7 @@ public final class SkiPhysics {
 		// The ground where the skier has got to.
 		double x = player.getX(), y = player.getY(), z = player.getZ();
 		double oldX = state.gradX, oldZ = state.gradZ;
-		SkiTerrain.Fit fit = SkiTerrain.fit(level, x, y, z);
+		SkiTerrain.Fit fit = SkiTerrain.fit(level, x, y, z, state.floats);
 		double ground;
 		if (fit.valid()) {
 			// A skier on the ground takes a moment to feel a change of slope; one coming down meets it as it is.
@@ -581,7 +622,16 @@ public final class SkiPhysics {
 				vz -= into * gradZ / steep;
 				if (state.airborne) {
 					state.impact = (float) Math.max(state.impact, into);
-					if (into > 0.4) {
+					// What they have come down on, which the entity is on already if it is on anything.
+					if (player.onGround()) {
+						state.surface = SkiTerrain.surface(player);
+					}
+					if (state.surface.fluid()) {
+						// Water takes more of it than legs do, and the more the harder it is hit: see SPLASH.
+						double kept = 1 - Mth.clamp((into - SPLASH) * SPLASHED, 0, PLUNGE);
+						vx *= kept;
+						vz *= kept;
+					} else if (into > 0.4) {
 						// A hard landing costs speed: some, as legs take most of it.
 						double kept = 1 - Math.min(0.12, (into - 0.4) * 0.2);
 						vx *= kept;

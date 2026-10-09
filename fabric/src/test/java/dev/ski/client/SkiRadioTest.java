@@ -278,6 +278,68 @@ class SkiRadioTest {
 	}
 
 	@Test
+	void whatTheSticksAreSetToForAHeldJumpIsWhatTheSkierMeansToTurnOverIntoOffIt() {
+		SkiRadio.Controls controls = new SkiRadio.Controls();
+		SkiState state = new SkiState();
+		float[] sticks = {-1, 1, 0.5F, 0};
+		int[] channels = {0, 2, 3, 1};
+		controls.apply(state, new Input(), sticks, channels, true, false);
+		assertEquals(0, state.readyWeight, EXACT);
+		assertEquals(0, state.readySide, EXACT);
+		assertEquals(0, state.readyYaw, EXACT);
+		// Held, and then let go, which is the tick that the jump is made in. Each tick begins with nothing meant.
+		for (int tick = 0; tick <= 8; tick++) {
+			state.readyWeight = state.readySide = state.readyYaw = 0;
+			controls.apply(state, new Input(), sticks, channels, true, tick < 8);
+			assertEquals(1, state.readyWeight, EXACT);
+			assertEquals(-1, state.readySide, EXACT);
+			assertEquals(0.5F, state.readyYaw, EXACT);
+		}
+		state.airborne = true;
+		state.readyWeight = state.readySide = state.readyYaw = 0;
+		controls.apply(state, new Input(), sticks, channels, true, false);
+		assertEquals(0, state.readyWeight, EXACT);
+		assertEquals(0, state.readySide, EXACT);
+		assertEquals(0, state.readyYaw, EXACT);
+		// A jump made with the pitch stick has no stick to spare to mean anything with.
+		controls = new SkiRadio.Controls();
+		state = new SkiState();
+		for (int tick = 0; tick <= 8; tick++) {
+			controls.apply(state, new Input(), new float[] {-1, tick < 8 ? -1 : 0, 0.5F, 0}, channels);
+			assertEquals(0, state.readyWeight, EXACT);
+			assertEquals(0, state.readySide, EXACT);
+			assertEquals(0, state.readyYaw, EXACT);
+		}
+	}
+
+	@Test
+	void aKeyThatThrowsTheWeightIsWhatAJumpIsMeantForAndTheSticksSayOnlyTheRest() {
+		SkiState state = new SkiState();
+		SkiClient.lean(state, -1, 1);
+		assertEquals(-1, state.weight, EXACT);
+		assertEquals(1, state.side, EXACT);
+		assertEquals(-1, state.readyWeight, EXACT);
+		assertEquals(1, state.readySide, EXACT);
+		assertEquals(0, state.readyYaw, EXACT);
+		// Let go, a key means nothing any more, and nothing is left of what the sticks said a tick ago.
+		state.yaw = state.readyYaw = 1;
+		SkiClient.lean(state, 0, 0);
+		assertEquals(0, state.weight, EXACT);
+		assertEquals(0, state.side, EXACT);
+		assertEquals(0, state.yaw, EXACT);
+		assertEquals(0, state.readyWeight, EXACT);
+		assertEquals(0, state.readySide, EXACT);
+		assertEquals(0, state.readyYaw, EXACT);
+		// With a jump held on a radio as well, the key has its say and the sticks have theirs where it has none.
+		SkiRadio.Controls controls = new SkiRadio.Controls();
+		SkiClient.lean(state, -1, 0);
+		controls.apply(state, new Input(), new float[] {-1, 1, 0.5F, 0}, new int[] {0, 2, 3, 1}, true, true);
+		assertEquals(-1, state.readyWeight, EXACT);
+		assertEquals(-1, state.readySide, EXACT);
+		assertEquals(0.5F, state.readyYaw, EXACT);
+	}
+
+	@Test
 	void aJumpLetGoThatIsNotMadeDoesNotLeaveTheSticksFlyingOnTheGround() {
 		SkiRadio.Controls controls = new SkiRadio.Controls();
 		SkiState state = new SkiState();

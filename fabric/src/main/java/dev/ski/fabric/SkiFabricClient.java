@@ -1,9 +1,13 @@
 package dev.ski.fabric;
 
 import dev.ski.SkiAskPayload;
+import dev.ski.SkiProfileAskPayload;
+import dev.ski.SkiProfileWayPayload;
 import dev.ski.SkiAttitudePayload;
 import dev.ski.SkiMapAskPayload;
 import dev.ski.SkiMapPayload;
+import dev.ski.SkiMapPartPayload;
+import dev.ski.SkiMapStreamAskPayload;
 import dev.ski.SkiPlanTerrainAskPayload;
 import dev.ski.SkiPlanTerrainPayload;
 import dev.ski.SkiStowPayload;
@@ -22,6 +26,7 @@ import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
 import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderEvents;
 import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.client.Minecraft;
 
 public class SkiFabricClient implements ClientModInitializer {
 	@Override
@@ -58,6 +63,12 @@ public class SkiFabricClient implements ClientModInitializer {
 			ClientPlayNetworking.send(payload);
 			return true;
 		};
+		SkiGuide.askProfile = payload -> {
+			if (!ClientPlayNetworking.canSend(SkiProfileAskPayload.TYPE)) return false;
+			ClientPlayNetworking.send(payload);
+			return true;
+		};
+		ClientPlayNetworking.registerGlobalReceiver(SkiProfileWayPayload.TYPE, (payload, context) -> SkiGuide.planned(payload));
 		ClientPlayNetworking.registerGlobalReceiver(SkiWayPayload.TYPE, (payload, context) -> SkiGuide.planned(payload));
 		SkiGuide.askTerrain = payload -> {
 			if (!ClientPlayNetworking.canSend(SkiPlanTerrainAskPayload.TYPE)) return false;
@@ -73,6 +84,12 @@ public class SkiFabricClient implements ClientModInitializer {
 			return true;
 		};
 		ClientPlayNetworking.registerGlobalReceiver(SkiMapPayload.TYPE, (payload, context) -> SkiMap.had(payload));
+		SkiMap.streamAsk = payload -> {
+			if (Minecraft.getInstance().getConnection() == null || !ClientPlayNetworking.canSend(SkiMapStreamAskPayload.TYPE)) return false;
+			ClientPlayNetworking.send(payload);
+			return true;
+		};
+		ClientPlayNetworking.registerGlobalReceiver(SkiMapPartPayload.TYPE, (payload, context) -> SkiMap.part(payload));
 		ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> SkiMap.disconnect());
 		ClientLifecycleEvents.CLIENT_STOPPING.register(client -> SkiMap.saveBeforeExit());
 		HudRenderCallback.EVENT.register((graphics, tickCounter) -> SkiMap.hud(graphics, tickCounter.getGameTimeDeltaPartialTick(false)));

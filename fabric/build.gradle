@@ -5,6 +5,10 @@ plugins {
 loom {
 	runs {
 		server {
+			if (project.hasProperty('skiTellus')) {
+				vmArg '-Dski.tellus.probe=true'
+				runDir 'build/run-tellus'
+			}
 			if (project.hasProperty("skiMapBenchmark")) {
 				vmArg "-Dski.map.benchmark=true"
 			}
@@ -49,6 +53,10 @@ dependencies {
 	}
 
 	testImplementation "net.fabricmc:fabric-loader-junit:${rootProject.loader_version}"
+	if (project.hasProperty('skiTellus')) {
+		modLocalRuntime files(project.property('skiTellus') ?: "${rootDir}/build/tellus-probe/Tellus-fabric-dev.jar")
+		runtimeOnly fileTree(dir: "${rootDir}/build/tellus-probe/libraries", include: '*.jar')
+	}
 }
 
 test {

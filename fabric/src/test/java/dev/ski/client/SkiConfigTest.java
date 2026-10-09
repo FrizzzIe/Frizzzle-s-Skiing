@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Properties;
+import dev.ski.SkiRoute;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -17,9 +18,11 @@ class SkiConfigTest {
 	private final int airRate = SkiConfig.airRate, jumpButton = SkiConfig.radioJumpButton, jumpChannel = SkiConfig.radioJumpChannel, body = SkiConfig.body;
 	private final float jumpRest = SkiConfig.radioJumpRest, jumpActive = SkiConfig.radioJumpActive;
 	private final boolean grace = SkiConfig.radioGrace;
+	private final SkiRoute.Mode routeMode = SkiConfig.routeMode;
 
 	@AfterEach
 	void restoreSettings() {
+		SkiConfig.routeMode = routeMode;
 		SkiConfig.radioGrace = grace;
 		System.arraycopy(channels, 0, SkiConfig.radioChannel, 0, channels.length);
 		System.arraycopy(backwards, 0, SkiConfig.radioBackwards, 0, backwards.length);
@@ -30,6 +33,26 @@ class SkiConfigTest {
 		SkiConfig.radioJumpChannel = jumpChannel;
 		SkiConfig.radioJumpRest = jumpRest;
 		SkiConfig.radioJumpActive = jumpActive;
+	}
+
+	@Test
+	void routeProfilesPersistAndOldOrUnknownSettingsUseBalanced() throws Exception {
+		for (SkiRoute.Mode mode : SkiRoute.Mode.values()) {
+			Files.writeString(folder.resolve("ski.properties"), "route_mode=" + mode.key() + "\n");
+			SkiConfig.load(folder);
+			assertEquals(mode, SkiConfig.routeMode);
+			SkiConfig.save();
+			SkiConfig.routeMode = SkiRoute.Mode.BALANCED;
+			SkiConfig.load(folder);
+			assertEquals(mode, SkiConfig.routeMode);
+		}
+		Files.writeString(folder.resolve("ski.properties"), "route_mode=unrecognized\n");
+		SkiConfig.load(folder);
+		assertEquals(SkiRoute.Mode.BALANCED, SkiConfig.routeMode);
+		SkiConfig.routeMode = SkiRoute.Mode.FAST;
+		Files.writeString(folder.resolve("ski.properties"), "route_reach=1024\n");
+		SkiConfig.load(folder);
+		assertEquals(SkiRoute.Mode.BALANCED, SkiConfig.routeMode);
 	}
 
 	@Test

@@ -2,6 +2,8 @@ package dev.ski.client;
 
 import org.jetbrains.annotations.Nullable;
 
+import dev.ski.SkiRoute;
+
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.AbstractSliderButton;
 import net.minecraft.client.gui.components.Button;
@@ -48,8 +50,14 @@ public class SkiConfigScreen extends Screen {
 			gentleY = 66;
 			y = 92;
 		}
+		Gentle gentle = new Gentle(width / 2 - WIDTH / 2, gentleY);
+		// The kind of way that is shown is picked on the map, and the fastest has no use for this.
+		if (SkiConfig.routeMode == SkiRoute.Mode.FAST) {
+			gentle.active = false;
+			gentle.setTooltip(Tooltip.create(Component.translatable("option.ski.route_gentle.fast")));
+		}
 		addRenderableWidget(new Reach(width / 2 - WIDTH / 2, 40));
-		addRenderableWidget(new Gentle(width / 2 - WIDTH / 2, gentleY));
+		addRenderableWidget(gentle);
 		// Two to a row, for the screen not to run out of room.
 		addRenderableWidget(CycleButton.onOffBuilder(SkiConfig.minimap).create(width / 2 - WIDTH / 2, y, HALF, 20, Component.translatable("option.ski.minimap"),
 				(button, shown) -> SkiConfig.minimap = shown));

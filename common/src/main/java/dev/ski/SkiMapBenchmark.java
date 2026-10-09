@@ -16,7 +16,7 @@ final class SkiMapBenchmark {
 			long start = System.nanoTime();
 			reference.guess(guess);
 			long middle = System.nanoTime();
-			SkiMapPrediction.fill(preview, guess::at);
+			guess.map(preview);
 			long end = System.nanoTime();
 			if (run >= 0) {
 				before[run] = middle - start;

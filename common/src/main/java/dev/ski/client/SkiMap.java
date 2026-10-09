@@ -22,6 +22,8 @@ import com.mojang.math.Axis;
 import dev.ski.Ski;
 import dev.ski.SkiMapAskPayload;
 import dev.ski.SkiMapPayload;
+import dev.ski.SkiMapPartPayload;
+import dev.ski.SkiMapStreamAskPayload;
 import dev.ski.SkiRoute;
 import dev.ski.SkiState;
 import dev.ski.SkiMapSurvey;
@@ -64,6 +66,8 @@ public final class SkiMap {
 	private static final int MOVED = 80, STALE = 1200, STALE_SEEN = 100;
 	/** How many ticks there are at the least from asking for a map to asking for another, and after how many one that has not come is given up. */
 	private static final int AGAIN = 10, GIVEN_UP = 100;
+	/** A cold Tellus data tile can need network I/O; progress renews this inactivity timeout. */
+	private static final int STREAM_GIVEN_UP = 1200;
 
 	private static final int UNSEEN = 0x20252B;
 	/** The colours of the frame of the small map, of what is behind the map, and of what goes around the things marked on it. */
@@ -76,6 +80,8 @@ public final class SkiMap {
 	/** Set by the loader: asks the server for a map, and says whether there is a server to ask that would make one. */
 	@Nullable
 	public static Predicate<SkiMapAskPayload> ask;
+	@Nullable
+	public static Predicate<SkiMapStreamAskPayload> streamAsk;
 
 	/** The map of what is near the player, and the one that is looked over. */
 	static final Sheet NEAR = new Sheet("near"), WIDE = new Sheet("wide");
@@ -85,6 +91,7 @@ public final class SkiMap {
 	@Nullable
 	private static SkiMapAskPayload pending;
 	private static int waited;
+	private static int nextRequest, streaming;
 	/** How many ticks ago a map was last asked for, and whether the last was made by the server. */
 	private static int sinceAsked = AGAIN;
 	private static boolean served = true;
@@ -144,7 +151,8 @@ public final class SkiMap {
 		}
 	}
 
-	private record Prepared(SkiMapAskPayload asked, int detail, SkiMapCache.Snapshot snapshot, NativeImage image) {}
+	private record Prepared(SkiMapAskPayload asked, int detail, SkiMapCache.Snapshot snapshot, NativeImage image,
+			SkiMapRaster.Style style, List<SkiMapRaster.ContourLabel> labels) {}
 
 	private SkiMap() {
 	}
@@ -163,10 +171,19 @@ public final class SkiMap {
 		private long revision = -1;
 		private boolean complete;
 		private int detail = 1;
+		private SkiMapRaster.Mode mode = SkiMapRaster.Mode.SURFACE;
+		private SkiMapRaster.Style style;
+		private List<SkiMapRaster.ContourLabel> labels = List.of();
+
 		private SkiMapAskPayload lodArea;
 		private int sinceLod = 100;
 		private CompletableFuture<?> importing;
 		private AtomicBoolean importCancelled;
+
+		void mode(SkiMapRaster.Mode mode) { this.mode = mode; }
+		@Nullable SkiMapRaster.Style style() { return style; }
+		List<SkiMapRaster.ContourLabel> labels() { return labels; }
+		int contourInterval() { return style == null ? 8 : SkiMapRaster.interval(style.contourScale()); }
 
 		private Sheet(String name) {
 			id = Ski.id("map/" + name);
@@ -198,6 +215,7 @@ public final class SkiMap {
 			sinceLod++;
 			SkiMapAskPayload target = wanted != null ? wanted : had;
 			int wantedDetail = target == null ? 1 : SkiMapDetail.choose(target.scale(), zoom, Minecraft.getInstance().getWindow().getGuiScale());
+			SkiMapRaster.Style wantedStyle = new SkiMapRaster.Style(mode, level.getMinBuildHeight(), level.getMaxBuildHeight(), target == null ? 1 : target.scale());
 			if (painting != null && painting.isDone()) {
 				Prepared ready = null;
 				try {
@@ -207,7 +225,7 @@ public final class SkiMap {
 				}
 				painting = null;
 				if (ready != null) {
-					if (!visible || !ready.asked.equals(target) || ready.detail != wantedDetail) {
+					if (!visible || !ready.asked.equals(target) || ready.detail != wantedDetail || !ready.style.equals(wantedStyle)) {
 						ready.image.close();
 					} else {
 						map = ready.snapshot.map();
@@ -215,6 +233,8 @@ public final class SkiMap {
 						revision = ready.snapshot.revision();
 						complete = ready.snapshot.complete();
 						detail = ready.detail;
+						style = ready.style;
+						labels = ready.labels;
 						if (ready.snapshot.complete() && had.equals(wanted)) wanted = null;
 						if (texture == null || texture.getPixels().getWidth() != map.side()) {
 							texture = new DynamicTexture(ready.image);
@@ -248,11 +268,12 @@ public final class SkiMap {
 							}, WORKER).exceptionally(failure -> { Ski.LOGGER.warn("LOD map import failed", failure); return null; });
 				}
 			}
-			if (visible && target != null && painting == null && (!target.equals(had) || detail != wantedDetail || revision != session.revision)) {
+			if (visible && target != null && painting == null && (!target.equals(had) || detail != wantedDetail || revision != session.revision || !wantedStyle.equals(style))) {
 				// At most one job per sheet. A drag changes only target; outdated results are discarded above.
 				painting = session.cache.thenApplyAsync(atlas -> {
 					SkiMapCache.Snapshot snapshot = atlas.compose(target, wantedDetail);
-					return new Prepared(target, wantedDetail, snapshot, drawn(snapshot.map()));
+					List<SkiMapRaster.ContourLabel> labels = wantedStyle.mode() == SkiMapRaster.Mode.ELEVATION ? SkiMapRaster.labels(snapshot.map(), wantedStyle.contourScale()) : List.of();
+					return new Prepared(target, wantedDetail, snapshot, drawn(snapshot.map(), wantedStyle), wantedStyle, labels);
 				}, WORKER);
 			}
 		}
@@ -272,6 +293,8 @@ public final class SkiMap {
 			lodArea = null;
 			sinceLod = 100;
 			map = null;
+			style = null;
+			labels = List.of();
 			wanted = null;
 			had = null;
 		}
@@ -306,6 +329,10 @@ public final class SkiMap {
 		collect(player);
 		NEAR.age++;
 		WIDE.age++;
+		if (wanted(player) && NEAR.wanted != null && Math.max(Math.abs(player.getBlockX() - NEAR.wanted.x()),
+				Math.abs(player.getBlockZ() - NEAR.wanted.z())) > MOVED) {
+			NEAR.want(SkiMapAskPayload.aligned(player.getBlockX(), player.getBlockZ(), NEAR_SCALE, NEAR_HALF));
+		}
 		if (wanted(player) && NEAR.wanted == null && (NEAR.had == null || NEAR.age > (served ? STALE : STALE_SEEN)
 				|| Math.max(Math.abs(player.getBlockX() - NEAR.had.x()), Math.abs(player.getBlockZ() - NEAR.had.z())) > MOVED)) {
 			NEAR.want(SkiMapAskPayload.aligned(player.getBlockX(), player.getBlockZ(), NEAR_SCALE, NEAR_HALF));
@@ -314,18 +341,20 @@ public final class SkiMap {
 		WIDE.update(session, minecraft.screen instanceof SkiMapScreen, minecraft.screen instanceof SkiMapScreen screen ? screen.zoom() : 1);
 		session.tickSave();
 		sinceAsked++;
-		if (waiting != null && ++waited > GIVEN_UP) {
-			waiting = null;
-			pending = null;
-		}
+		if (waiting != null && (++waited > (streaming != 0 ? STREAM_GIVEN_UP : GIVEN_UP)
+				|| waiting.wanted != null && !pending.equals(waiting.wanted)
+				|| waiting == WIDE && !(minecraft.screen instanceof SkiMapScreen)
+				|| waiting == NEAR && (!wanted(player) || minecraft.screen instanceof SkiMapScreen && WIDE.wanted != null))) cancelRequest();
 		// One at a time, and the one that is being looked at first.
-		Sheet sheet = WIDE.wanted != null ? WIDE : NEAR.wanted != null ? NEAR : null;
+		Sheet sheet = minecraft.screen instanceof SkiMapScreen && WIDE.wanted != null ? WIDE : wanted(player) && NEAR.wanted != null ? NEAR : null;
 		if (waiting != null || sinceAsked < AGAIN || sheet == null || !sheet.wanted.equals(sheet.had)) {
 			return;
 		}
 		sinceAsked = 0;
 		SkiMapAskPayload asked = sheet.wanted;
-		served = ask != null && ask.test(asked);
+		int request = nextRequest = nextRequest == Integer.MAX_VALUE ? 1 : nextRequest + 1;
+		streaming = streamAsk != null && streamAsk.test(new SkiMapStreamAskPayload(request, asked)) ? request : 0;
+		served = streaming != 0 || ask != null && ask.test(asked);
 		if (served) {
 			waiting = sheet;
 			pending = asked;
@@ -358,6 +387,7 @@ public final class SkiMap {
 
 	/** Called on disconnect and before changing dimensions. Queued disk writes keep their original scope. */
 	public static void disconnect() {
+		cancelRequest();
 		NEAR.clear();
 		WIDE.clear();
 		if (session != null) { session.active = false; saving = session.flush(); }
@@ -391,7 +421,7 @@ public final class SkiMap {
 	/** Had from the server: the map that it was asked for. */
 	public static void had(SkiMapPayload map) {
 		Sheet sheet = waiting;
-		if (session == null || sheet == null || pending == null || !pending.matches(map)) {
+		if (session == null || sheet == null || streaming != 0 || pending == null || !pending.matches(map)) {
 			return;
 		}
 		waiting = null;
@@ -401,13 +431,35 @@ public final class SkiMap {
 		session.store(List.of(map));
 	}
 
+	/** Each patch updates the atlas immediately; only the terminal packet finishes the request. */
+	public static void part(SkiMapPartPayload part) {
+		if (session == null || waiting == null || !part.matches(streaming, pending)) return;
+		waited = 0;
+		if (part.patch() != null) {
+			session.store(List.of(part.patch()));
+			return;
+		}
+		if (pending.equals(waiting.wanted)) waiting.wanted = null;
+		waiting.age = 0;
+		waiting = null;
+		pending = null;
+		streaming = 0;
+	}
+
+	private static void cancelRequest() {
+		if (streaming != 0 && streamAsk != null) streamAsk.test(new SkiMapStreamAskPayload(streaming, null));
+		streaming = 0;
+		waiting = null;
+		pending = null;
+	}
+
 	/** Whether the player is one to have a map of what is around them kept up. */
 	private static boolean wanted(Player player) {
 		return SkiConfig.minimap && (SkiState.able(player) || SkiGuide.going());
 	}
 
-	private static NativeImage drawn(SkiMapPayload map) {
-		int[] pixels = SkiMapRaster.draw(map);
+	private static NativeImage drawn(SkiMapPayload map, SkiMapRaster.Style style) {
+		int[] pixels = SkiMapRaster.draw(map, style);
 		NativeImage image = new NativeImage(map.side(), map.side(), false);
 		for (int z = 0; z < map.side(); z++) {
 			for (int x = 0; x < map.side(); x++) image.setPixelRGBA(x, z, pixels[x + z * map.side()]);

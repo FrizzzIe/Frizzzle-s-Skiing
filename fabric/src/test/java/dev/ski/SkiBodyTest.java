@@ -43,6 +43,65 @@ class SkiBodyTest {
 			assertEquals(0, body.flail(partialTick), EXACT);
 			assertEquals(0, body.flailing(partialTick), EXACT);
 			assertEquals(0, body.pitching(partialTick), EXACT);
+			assertEquals(0, body.thrownOver(partialTick), EXACT);
+			assertEquals(0, body.thrownSide(partialTick), EXACT);
+			assertEquals(0, body.thrownRound(partialTick), EXACT);
+		}
+	}
+
+	/** Has a skier go down for a jump, all the way and then some. */
+	private static void gather(SkiBody body, SkiBody.Seen seen) {
+		for (int tick = 1; tick <= 12; tick++) {
+			seen.gather = Math.min(1, tick / 8F);
+			body.tick(seen);
+		}
+	}
+
+	@Test
+	void aSkierDownForAJumpIsWoundUpAgainstWhatTheyMeanAndThrownIntoItAsTheyGo() {
+		SkiBody body = new SkiBody();
+		SkiBody.Seen seen = snow();
+		seen.readyRound = 1;
+		seen.readyOver = -1;
+		gather(body, seen);
+		assertTrue(body.thrownRound(1) < -0.8F, "wound round " + body.thrownRound(1));
+		assertTrue(body.thrownOver(1) > 0.8F, "wound over " + body.thrownOver(1));
+		assertEquals(0, body.thrownSide(1), EXACT);
+		seen.airborne = seen.sprung = true;
+		seen.gather = 0;
+		seen.climb = 0.5;
+		ticks(body, seen, 3);
+		assertTrue(body.thrownRound(1) > 0.4F, "thrown round " + body.thrownRound(1));
+		assertTrue(body.thrownOver(1) < -0.4F, "thrown over " + body.thrownOver(1));
+		ticks(body, seen, 30);
+		assertEquals(0, body.thrownRound(1), 0.01F);
+		assertEquals(0, body.thrownOver(1), 0.01F);
+	}
+
+	@Test
+	void aJumpThatIsNotMadeOrMeantForNothingThrowsNobody() {
+		// Let up from it on the ground, a skier comes back to how they stood, and little further.
+		SkiBody body = new SkiBody();
+		SkiBody.Seen seen = snow();
+		seen.readyRound = 1;
+		gather(body, seen);
+		seen.gather = 0;
+		for (int tick = 0; tick < 30; tick++) {
+			body.tick(seen);
+			assertTrue(body.thrownRound(1) < 0.2F, "thrown at tick " + tick);
+		}
+		assertEquals(0, body.thrownRound(1), 0.01F);
+		// And one who goes down for a jump without meaning anything by it only goes down.
+		body = new SkiBody();
+		seen = snow();
+		gather(body, seen);
+		seen.airborne = seen.sprung = true;
+		seen.gather = 0;
+		for (int tick = 0; tick < 10; tick++) {
+			body.tick(seen);
+			assertEquals(0, body.thrownOver(1), EXACT);
+			assertEquals(0, body.thrownSide(1), EXACT);
+			assertEquals(0, body.thrownRound(1), EXACT);
 		}
 	}
 

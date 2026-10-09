@@ -87,14 +87,24 @@ public final class SkiClient {
 	 */
 	public static void sticks(LocalPlayer player) {
 		SkiState state = SkiState.of(player);
-		state.weight = (LEAN_FORWARD.isDown() ? 1 : 0) - (LEAN_BACK.isDown() ? 1 : 0);
-		state.side = (LEAN_RIGHT.isDown() ? 1 : 0) - (LEAN_LEFT.isDown() ? 1 : 0);
-		state.yaw = 0;
+		lean(state, (LEAN_FORWARD.isDown() ? 1 : 0) - (LEAN_BACK.isDown() ? 1 : 0), (LEAN_RIGHT.isDown() ? 1 : 0) - (LEAN_LEFT.isDown() ? 1 : 0));
 		state.airRateScale = SkiConfig.airRate / SkiPhysics.AIR_RATE;
 		state.radioControlled = false;
 		state.plough = 1;
 		state.eased = false;
 		SkiRadio.tick(player, state, player.input);
+	}
+
+	/**
+	 * What the keys have to say of where the weight is thrown: forward if {@code weight} is 1 and back if -1, to
+	 * the right if {@code side} is 1 and to the left if -1. On the ground they do nothing else, and so one that
+	 * is held there with a jump is what the jump is meant for, and is still that in the tick that it is let go
+	 * in. There is no key to turn round by.
+	 */
+	static void lean(SkiState state, int weight, int side) {
+		state.weight = state.readyWeight = weight;
+		state.side = state.readySide = side;
+		state.yaw = state.readyYaw = 0;
 	}
 
 	/**
@@ -137,6 +147,9 @@ public final class SkiClient {
 	 * How hard a skier works their edges: slipping sideways, turning at speed, and braking. Around 1 in a turn
 	 * and several times that in one that is thrown, or in a stop from speed.
 	 */
+	/** How many ticks apart water is heard to be run over, and lava to spit at what does. */
+	private static final int WASHES = 4, SPITS = 5;
+
 	static double edging(SkiState state) {
 		return state.skid * 8 + Math.abs(state.turn) / 14 * state.speed * 2 + (state.braking ? state.speed * 4 : 0);
 	}
@@ -165,8 +178,10 @@ public final class SkiClient {
 		double headX = -Mth.sin(yaw), headZ = Mth.cos(yaw);
 		SkiTerrain.Surface surface = SkiTerrain.surface(player);
 		boolean powder = surface == SkiTerrain.Surface.POWDER, snow = powder || surface == SkiTerrain.Surface.SNOW;
+		boolean lava = surface == SkiTerrain.Surface.LAVA;
 		BlockState under = level.getBlockState(player.getOnPos());
-		SoundEvent fall = powder ? SoundEvents.POWDER_SNOW_FALL : snow ? SoundEvents.SNOW_FALL : surface == SkiTerrain.Surface.GRASS ? SoundEvents.GRASS_FALL : SoundEvents.GENERIC_SMALL_FALL;
+		SoundEvent fall = powder ? SoundEvents.POWDER_SNOW_FALL : snow ? SoundEvents.SNOW_FALL : surface == SkiTerrain.Surface.GRASS ? SoundEvents.GRASS_FALL
+				: lava ? SoundEvents.BUCKET_EMPTY_LAVA : surface.fluid() ? SoundEvents.PLAYER_SPLASH : SoundEvents.GENERIC_SMALL_FALL;
 
 		if (state.hit > 0.12F) {
 			// Coming down, or running into something.
@@ -175,6 +190,8 @@ public final class SkiClient {
 					0.7F + random.nextFloat() * 0.3F, false);
 			if (snow) {
 				SkiSnow.landed(player, state, powder, x, y, z, hard);
+			} else if (surface.fluid()) {
+				SkiSpray.landed(player, state, surface, x, y, z, hard);
 			}
 		}
 		if (state.crashed) {
@@ -193,7 +210,7 @@ public final class SkiClient {
 			float slow = 1 - (float) Math.min(1, state.speed / POLE_LIGHT), uphill = Mth.clamp(-state.pitch(1) / POLE_STEEP, 0, 1);
 			float force = Math.min(1, 0.3F + slow * 0.45F + uphill * 0.4F) * poles / 2;
 			int ground = SkiSounds.ground(surface);
-			level.playLocalSound(x, y, z, ground < 0 ? under.getSoundType().getHitSound() : SkiSounds.pole(ground), SoundSource.PLAYERS,
+			level.playLocalSound(x, y, z, surface.fluid() ? SoundEvents.GENERIC_SPLASH : ground < 0 ? under.getSoundType().getHitSound() : SkiSounds.pole(ground), SoundSource.PLAYERS,
 					0.12F + force * 0.45F, (powder ? 0.85F : 1) * (1.1F - force * 0.25F + random.nextFloat() * 0.08F), false);
 		}
 		if (state.airborne || state.speed < 0.05) {
@@ -202,7 +219,20 @@ public final class SkiClient {
 
 		// The harder the edges are worked, the more flies and the louder they scrape.
 		double edging = edging(state);
-		if (surface.skiable()) {
+		if (surface.fluid()) {
+			// Water and lava are heard as themselves: the one washed through, the faster the higher, and the other spitting and hissing at the skis.
+			SkiSpray.thrown(player, state, surface, x, y, z);
+			float loud = (float) Math.min(0.5, 0.08 + state.speed * 0.2 + edging * 0.08);
+			if (lava) {
+				if (player.tickCount % SPITS == 0) {
+					level.playLocalSound(x, y, z, random.nextInt(3) == 0 ? SoundEvents.LAVA_EXTINGUISH : SoundEvents.LAVA_POP, SoundSource.PLAYERS, loud * 0.6F,
+							1.3F + random.nextFloat() * 0.5F, false);
+				}
+			} else if (player.tickCount % WASHES == 0) {
+				level.playLocalSound(x, y, z, SoundEvents.GENERIC_SWIM, SoundSource.PLAYERS, loud,
+						(float) (1.1 + Math.min(0.6, state.speed * 0.5) + random.nextFloat() * 0.15), false);
+			}
+		} else if (surface.skiable()) {
 			if (surface != SkiTerrain.Surface.GRASS) {
 				SkiSnow.thrown(player, state, surface, x, y, z);
 				SkiTracks.on(player, state, surface, x, y, z);

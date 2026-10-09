@@ -104,6 +104,15 @@ public final class SkiProbe {
 
 	public static void onServerStarted(MinecraftServer server) {
 		audit();
+		if (Boolean.getBoolean("ski.tellus.probe")) {
+			try {
+				SkiTellusProbe.run(server.overworld());
+			} catch (ReflectiveOperationException | RuntimeException | AssertionError failure) {
+				throw new IllegalStateException("Tellus prediction probe failed", failure);
+			}
+			server.halt(false);
+			return;
+		}
 		if (!Boolean.getBoolean(PROPERTY)) {
 			return;
 		}

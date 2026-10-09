@@ -4,8 +4,11 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.Locale;
+import java.util.zip.GZIPInputStream;
+import java.util.zip.GZIPOutputStream;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
@@ -27,6 +30,68 @@ class SkiMapCacheTest {
 
 	private static int cell(SkiMapPayload map, int x, int z) {
 		return Math.floorDiv(x - map.fromX(), map.scale()) + Math.floorDiv(z - map.fromZ(), map.scale()) * map.side();
+	}
+
+	@Test
+	void migratesLegacyPredictionsWithoutLosingObservationsOrLods() throws Exception {
+		SkiMapCache cache = new SkiMapCache(folder);
+		cache.merge(map(0, 0, 1, 1, 123, true));
+		cache.merge(map(16, 0, 1, 1, 101, false));
+		SkiMapPayload lod = map(32, 0, 1, 1, 145, false);
+		lod.land()[0] |= (byte) 0x80;
+		cache.merge(lod);
+		cache.flush();
+		try (var files = Files.list(folder)) {
+			for (Path path : files.toList()) {
+				byte[] bytes;
+				try (var input = new GZIPInputStream(Files.newInputStream(path))) { bytes = input.readAllBytes(); }
+				ByteBuffer.wrap(bytes).putInt(4, 1); // Version 1 has the same array layout.
+				try (var output = new GZIPOutputStream(Files.newOutputStream(path))) { output.write(bytes); }
+			}
+		}
+		cache = new SkiMapCache(folder);
+		SkiMapAskPayload asked = SkiMapAskPayload.aligned(16, 0, 1, 32);
+		SkiMapCache.Snapshot restored = cache.compose(asked);
+		assertFalse(restored.complete(), "Legacy prediction must not prevent a new server request");
+		assertTrue(restored.map().observed(cell(restored.map(), 0, 0)));
+		assertEquals(123, restored.map().height(cell(restored.map(), 0, 0)));
+		assertFalse(restored.map().seen(cell(restored.map(), 16, 0)));
+		assertTrue(restored.map().cached(cell(restored.map(), 32, 0)));
+		assertEquals(145, restored.map().height(cell(restored.map(), 32, 0)));
+		cache.merge(map(16, 0, 1, 1, 117, false));
+		cache.flush();
+		SkiMapPayload upgraded = new SkiMapCache(folder).compose(asked).map();
+		assertEquals(117, upgraded.height(cell(upgraded, 16, 0)), "New direct predictions must survive another restart");
+		assertTrue(upgraded.observed(cell(upgraded, 0, 0)));
+		assertTrue(upgraded.cached(cell(upgraded, 32, 0)));
+	}
+
+	@Test
+	void incrementalPatchesDisplayAndPersistBeforeTheWholeMapIsReady() {
+		SkiMapAskPayload area = SkiMapAskPayload.aligned(-19, -7, 1, 16);
+		int fromX = area.x() - 16, fromZ = area.z() - 16;
+		SkiMapCache cache = new SkiMapCache(folder);
+		cache.merge(map(fromX, fromZ, 1, 1, 217, true));
+		cache.merge(map(fromX, fromZ, 1, 16, 101, false));
+		SkiMapCache.Snapshot partial = cache.compose(area);
+		assertFalse(partial.complete());
+		assertEquals(101, partial.map().height(cell(partial.map(), fromX + 8, fromZ + 8)));
+		assertEquals(217, partial.map().height(0));
+		assertTrue(partial.map().observed(0));
+		assertFalse(partial.map().seen(cell(partial.map(), fromX + 32, fromZ + 32)));
+		cache.flush();
+		cache = new SkiMapCache(folder);
+		assertFalse(cache.compose(area).complete());
+		assertEquals(101, cache.compose(area).map().height(cell(partial.map(), fromX + 8, fromZ + 8)));
+		for (int z = 0; z < 33; z += 16) for (int x = 0; x < 33; x += 16) {
+			SkiMapPayload patch = map(fromX + x, fromZ + z, 1, 16, 101, false);
+			for (int cell = 0; cell < patch.land().length; cell++) {
+				if (x + cell % 16 >= 33 || z + cell / 16 >= 33) patch.land()[cell] = 3;
+			}
+			cache.merge(patch);
+		}
+		assertTrue(cache.compose(area).complete());
+		assertEquals(217, cache.compose(area).map().height(0));
 	}
 
 	@Test

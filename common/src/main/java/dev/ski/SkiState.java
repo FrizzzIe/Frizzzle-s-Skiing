@@ -28,6 +28,17 @@ public final class SkiState {
 	private static final double SINK = 1.25, RISE = 1.6;
 	/** How deep a skier is shown to run in powder snow, in blocks. They are held up by it all the same. */
 	private static final float POWDER = 0.4F;
+	/**
+	 * On water and lava the skis ride in the top of it, this deep; and deeper by up to {@link #SETTLE} as the
+	 * speed that holds them up runs out, over the last {@link #SETTLING} of it, for the skier to see that it does.
+	 */
+	private static final float WASH = 0.04F, SETTLE = 0.14F;
+	private static final double SETTLING = 0.2;
+	/**
+	 * A skier on water stands back on their skis to keep the tips of them up and out of it: how far up the tips
+	 * are held, and how far back the whole of the skier leans from where they would stand on snow, in degrees.
+	 */
+	private static final float PLANING = 7, BACK = 9;
 	private static final int HISTORY = 4;
 	/**
 	 * A stroke of the poles, both at once. They are reached forward and put in the ground by the feet, and stay
@@ -63,6 +74,12 @@ public final class SkiState {
 	public boolean tucking;
 	/** Whether the skier pushes themselves along with the poles. */
 	public boolean poling;
+	/**
+	 * Whether water and lava are ground to the skier, who goes fast enough over them to be held up: see
+	 * {@link SkiPhysics#SKIM}. They are then in the way of the player of this client as ground is, and of no
+	 * other, who are only seen to be where that player says.
+	 */
+	public boolean floats;
 	/** Whether the poles were put in the ground this tick. */
 	public boolean struck;
 	/** Horizontal speed, in blocks per tick. */
@@ -91,6 +108,14 @@ public final class SkiState {
 	public float weight, side;
 	/** The radio's yaw stick, about the body's head-to-feet axis; mouse yaw remains a world-axis input. */
 	public float yaw;
+	/**
+	 * Which way a skier who is down for a jump means to turn over off it, as {@link #weight} and {@link #side}
+	 * and {@link #yaw} have them turn over in the air. Set as {@link #weight} is, by what can say so before the
+	 * jump is made: the keys that throw the weight, which have nothing else to do on the ground, and the sticks
+	 * of a radio that has something else than them to jump by. They are drawn wound up against it, and leave
+	 * the ground turning: see {@link SkiPhysics#throwOver}.
+	 */
+	public float readyWeight, readySide, readyYaw;
 	/** Client-selected body rate limit, as a share of the original maximum including a tuck. */
 	public float airRateScale = 1;
 	/** Whether the radio supplies movement this tick, with tucking controlled by high throttle. */
@@ -165,6 +190,7 @@ public final class SkiState {
 	private float shownHeading, shownHeadingO;
 	private float shownLevelYaw, shownLevelYawO;
 	private float sunk, sunkO;
+	private float skim, skimO;
 	private float rush, rushO;
 	private float compress, compressO, compressSpeed;
 	private double phase, phaseO;
@@ -219,6 +245,7 @@ public final class SkiState {
 			face(player);
 		} else {
 			speed = Math.sqrt(dx * dx + dz * dz);
+			floats = speed >= SkiPhysics.SKIM;
 			airborne = !player.onGround();
 			slide = 0;
 			if (skiing && !moved && player.level().isClientSide) {
@@ -259,7 +286,7 @@ public final class SkiState {
 			poling = false;
 			ground = Double.NaN;
 			if (skiing && player.level().isClientSide) {
-				SkiTerrain.Fit fit = SkiTerrain.fit(player.level(), x, y, z);
+				SkiTerrain.Fit fit = SkiTerrain.fit(player.level(), x, y, z, floats);
 				ground = fit.valid() ? fit.height() : Double.NaN;
 				if (fit.valid()) {
 					gradX += (fit.gradX() - gradX) * 0.5;
@@ -297,6 +324,8 @@ public final class SkiState {
 				skiing = false;
 			}
 		}
+		// Nobody is held up on water who does not ski.
+		floats &= skiing;
 
 		pole();
 
@@ -417,12 +446,13 @@ public final class SkiState {
 		phaseO = phase;
 		shownO = shown;
 		sunkO = sunk;
+		skimO = skim;
 		storedO = stored;
 		hit = impact;
 
 		amount = Mth.approach(amount, skiing ? 1 : 0, 0.15F);
 		if (amount <= 0 && amountO <= 0) {
-			roll = pitch = tuck = brake = slid = air = rush = compress = compressSpeed = sunk = stored = 0;
+			roll = pitch = tuck = brake = slid = air = rush = compress = compressSpeed = sunk = skim = stored = 0;
 			shown = shownO = y;
 			body.rest();
 			return;
@@ -444,11 +474,15 @@ public final class SkiState {
 
 		// Nose down with the slope. In the air the skis are held about level, tips up a little on the way up, and
 		// laid along the ground as it comes up to meet them: its slope is forgotten when there is none near below.
+		// On water the tips are held up out of it.
+		SkiTerrain.Surface on = skiing && !airborne ? SkiTerrain.surface(player) : SkiTerrain.Surface.NONE;
 		float pitchTarget = 0;
 		if (skiing) {
 			pitchTarget = (float) -Math.atan(gradX * headX + gradZ * headZ) * Mth.RAD_TO_DEG;
 			if (airborne) {
 				pitchTarget += Mth.clamp((float) -Math.atan2(climb, Math.max(speed, 0.2)) * Mth.RAD_TO_DEG * 0.25F, -10, 6);
+			} else if (on.fluid()) {
+				pitchTarget -= PLANING;
 			}
 		}
 		pitch += (Mth.clamp(pitchTarget, -50, 50) - pitch) * 0.3F;
@@ -459,7 +493,9 @@ public final class SkiState {
 		slid += (slides - slid) * 0.3F;
 		brake = Mth.approach(brake, skiing && braking && !airborne ? (1 - slides) * Mth.clamp(running ? plough : 1, 0, 1) : 0, 0.2F);
 		air = Mth.approach(air, skiing && airborne ? 1 : 0, 0.2F);
-		sunk += ((skiing && !airborne && SkiTerrain.surface(player) == SkiTerrain.Surface.POWDER ? POWDER : 0) - sunk) * 0.3F;
+		skim = Mth.approach(skim, on.fluid() ? 1 : 0, 0.15F);
+		float deep = on == SkiTerrain.Surface.POWDER ? POWDER : on.fluid() ? WASH + SETTLE * (float) Mth.clamp(1 - (speed - SkiPhysics.SKIM) / SETTLING, 0, 1) : 0;
+		sunk += (deep - sunk) * 0.3F;
 		rush += ((float) speed - rush) * 0.3F;
 		// Only the client that moves a skier knows what they have kept.
 		stored += ((running ? (float) (store / SkiPhysics.STORE_MOST) : 0) - stored) * 0.3F;
@@ -492,6 +528,11 @@ public final class SkiState {
 		told.rise = rise;
 		told.clear = height - ground;
 		told.compress = compress;
+		told.gather = (float) gather;
+		told.sprung = sprung;
+		told.readyOver = readyWeight;
+		told.readySide = readySide;
+		told.readyRound = readyYaw;
 		SkiAttitude.turned(shownAttitudeO, shownAttitude, turned);
 		told.pitching = turned.x;
 		told.rolling = turned.y;
@@ -514,10 +555,15 @@ public final class SkiState {
 	 * that goes into the ground counts, so landing on a slope that falls away is soft.
 	 */
 	public float fallDistance(Player player, float distance) {
-		if (distance <= 0 || !SkisItem.wornBy(player) || !seen || !SkiTerrain.surface(player).skiable()) {
+		SkiTerrain.Surface on = distance <= 0 || !SkisItem.wornBy(player) || !seen ? SkiTerrain.Surface.NONE : SkiTerrain.surface(player);
+		if (!on.skiable()) {
 			return distance;
 		}
-		SkiTerrain.Fit fit = SkiTerrain.fit(player.level(), player.getX(), player.getY(), player.getZ());
+		if (on.fluid()) {
+			// Water is soft to whoever is on top of it as it is to whoever is in it, and lava too.
+			return 0;
+		}
+		SkiTerrain.Fit fit = SkiTerrain.fit(player.level(), player.getX(), player.getY(), player.getZ(), false);
 		if (!fit.valid()) {
 			return distance;
 		}
@@ -577,9 +623,14 @@ public final class SkiState {
 		return Mth.lerp(partialTick, driveO, drive);
 	}
 
-	/** How deep the skier runs in powder snow, in blocks. */
+	/** How deep the skier runs in powder snow, or in the top of water, in blocks. */
 	public float sunk(float partialTick) {
 		return Mth.lerp(partialTick, sunkO, sunk);
+	}
+
+	/** How much the skier is one who rides on water or lava, and stands as such, from 0 to 1. */
+	public float skim(float partialTick) {
+		return Mth.lerp(partialTick, skimO, skim);
 	}
 
 	/** Body-to-world attitude interpolated along the shortest quaternion arc. Returns a copy. */
@@ -627,9 +678,12 @@ public final class SkiState {
 		return Mth.lerp(partialTick, phaseO, phase);
 	}
 
-	/** How far forward the whole body leans, in degrees: with the slope, and more in a tuck. In the air it stands over the skis. */
+	/**
+	 * How far forward the whole body leans, in degrees: with the slope, and more in a tuck. In the air it stands
+	 * over the skis, and on water it leans back, as less than none.
+	 */
 	public float lean(float partialTick) {
-		return amount(partialTick) * (6 - 4 * air(partialTick) + Mth.clamp(pitch(partialTick) * 0.8F, -8, 40) + tuck(partialTick) * 8);
+		return amount(partialTick) * (6 - 4 * air(partialTick) + Mth.clamp(pitch(partialTick) * 0.8F, -8, 40) + tuck(partialTick) * 8 - skim(partialTick) * BACK);
 	}
 
 	/** How far above the player's feet, which go from block to block, the skier is to be shown. */

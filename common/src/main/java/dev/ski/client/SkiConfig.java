@@ -26,6 +26,7 @@ public final class SkiConfig {
 	public static final float GENTLE_LEAST = 0.1F, GENTLE_MOST = 16;
 	/** How much a way may drop for each block along before that is held against it. */
 	public static float gentle = SkiRoute.GENTLE;
+	public static SkiRoute.Mode routeMode = SkiRoute.Mode.BALANCED;
 	/** Whether a skier has a map of what is around them in the corner of the screen. */
 	public static boolean minimap = true;
 	/** The most that {@link #snow} can be set to. */
@@ -103,6 +104,7 @@ public final class SkiConfig {
 			kept.load(reader);
 			reach = Mth.clamp(Integer.parseInt(kept.getProperty("route_reach", String.valueOf(reach)).trim()), REACH_LEAST, REACH_MOST);
 			gentle = Mth.clamp(Float.parseFloat(kept.getProperty("route_gentle", String.valueOf(gentle)).trim()), GENTLE_LEAST, GENTLE_MOST);
+			routeMode = SkiRoute.Mode.parse(kept.getProperty("route_mode", "balanced"));
 			minimap = Boolean.parseBoolean(kept.getProperty("minimap", String.valueOf(minimap)).trim());
 			snow = Mth.clamp(Integer.parseInt(kept.getProperty("snow", String.valueOf(snow)).trim()), 0, SNOW_MOST);
 			body = Mth.clamp(Integer.parseInt(kept.getProperty("body_motion", String.valueOf(body)).trim()), 0, BODY_MOST);
@@ -173,6 +175,7 @@ public final class SkiConfig {
 		Properties kept = new Properties();
 		kept.setProperty("route_reach", String.valueOf(reach));
 		kept.setProperty("route_gentle", String.valueOf(gentle));
+		kept.setProperty("route_mode", routeMode.key());
 		kept.setProperty("minimap", String.valueOf(minimap));
 		kept.setProperty("snow", String.valueOf(snow));
 		kept.setProperty("body_motion", String.valueOf(body));

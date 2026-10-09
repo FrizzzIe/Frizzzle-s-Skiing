@@ -10,6 +10,8 @@ import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 
 import dev.ski.SkiAskPayload;
+import dev.ski.SkiProfileAskPayload;
+import dev.ski.SkiProfileWayPayload;
 import dev.ski.SkiPlanTerrainAskPayload;
 import dev.ski.SkiPlanTerrainPayload;
 import dev.ski.SkiRoute;
@@ -87,6 +89,9 @@ public final class SkiGuide {
 	/** Set by the loader: asks the server to plan a way, and says whether there is a server to ask that would. */
 	@Nullable
 	public static Predicate<SkiAskPayload> ask;
+	public static Predicate<SkiProfileAskPayload> askProfile;
+	private static SkiRoute.Mode routeMode = SkiRoute.Mode.BALANCED;
+	private static int profileRequest;
 	/** Optional server fallback for a client plan that reads DH/Voxy first. */
 	public static Predicate<SkiPlanTerrainAskPayload> askTerrain;
 
@@ -179,6 +184,8 @@ public final class SkiGuide {
 	}
 
 	private static void stop() {
+		profileRequest++;
+		terrainRequest++;
 		if (remote != null) remote.cancel();
 		remote = null;
 		serverPlan = null;
@@ -218,6 +225,20 @@ public final class SkiGuide {
 		if (!on) {
 			return;
 		}
+		if (routeMode != SkiConfig.routeMode) {
+			routeMode = SkiConfig.routeMode;
+			if (remote != null) remote.cancel();
+			remote = null;
+			serverPlan = plan = route = null;
+			search = null;
+			terrainWaiting = false;
+			profileRequest++;
+			terrainRequest++;
+			first = asked = told = true;
+			fresh = guided = mislaid = false;
+			awaited = -1;
+			sinceAsked = ASK_AGAIN;
+		}
 		SkiState state = SkiState.of(player);
 		boolean grounded = state.skiing ? !state.airborne : player.onGround();
 		double away = Math.hypot(thereX - player.getX(), thereZ - player.getZ());
@@ -229,7 +250,7 @@ public final class SkiGuide {
 		// To a place the way goes as far as that is, and is planned by the server if it is further than can be seen from here.
 		int reach = there ? Mth.ceil(away) : SkiConfig.reach;
 		boolean beyond = there ? Math.max(Math.abs(thereX - player.getX()), Math.abs(thereZ - player.getZ())) > SkiRoute.REACH - EDGE : reach > SkiRoute.REACH;
-		SkiRoute.Wish wish = there ? SkiRoute.Wish.to(SkiConfig.gentle, thereX, thereZ) : SkiRoute.Wish.down(SkiConfig.gentle);
+		SkiRoute.Wish wish = (there ? SkiRoute.Wish.to(SkiConfig.gentle, thereX, thereZ) : SkiRoute.Wish.down(SkiConfig.gentle)).withMode(routeMode);
 		if (route != null) {
 			at = route.nearest(player.getX(), player.getZ(), at, Math.min(route.size - 1, at + AHEAD));
 			off = Math.hypot(route.x[at] - player.getX(), route.z[at] - player.getZ());
@@ -250,13 +271,13 @@ public final class SkiGuide {
 			boolean sent;
 			if (source != null) {
 				remote = new SkiRoute.RemoteSearch(player.getX(), player.getY(), player.getZ(), request.speed(), reach,
-						request.wish(player.getX(), player.getZ()), source);
+						request.wish(player.getX(), player.getZ()).withMode(routeMode), source);
 				serverPlan = null;
 				terrainWaiting = askTerrain != null && askTerrain.test(new SkiPlanTerrainAskPayload(++terrainRequest, remote.area()));
 				// Older servers can still supply their original route if terrain packets are unavailable.
-				if (!terrainWaiting && ask != null) ask.test(request);
+				if (!terrainWaiting) askRoute(request);
 				sent = true;
-			} else sent = ask != null && ask.test(request);
+			} else sent = askRoute(request);
 			if (sent) {
 				awaited = 0;
 				sinceAsked = 0;
@@ -278,7 +299,7 @@ public final class SkiGuide {
 				acceptPlan(serverPlan);
 			} else {
 				// A cache with gaps must not make a destination unreachable when server prediction can bridge them.
-				boolean sent = ask != null && ask.test(new SkiAskPayload(reach, (float) (state.skiing ? state.speed : 0), SkiConfig.gentle, there, thereX, thereZ));
+				boolean sent = askRoute(new SkiAskPayload(reach, (float) (state.skiing ? state.speed : 0), SkiConfig.gentle, there, thereX, thereZ));
 				awaited = sent ? 0 : -1;
 				if (!sent) acceptPlan(found);
 			}
@@ -321,6 +342,21 @@ public final class SkiGuide {
 
 	/** Had from the server: the way that it has planned, some time after it was asked. */
 	public static void planned(SkiWayPayload way) {
+		if (routeMode != SkiRoute.Mode.BALANCED || SkiConfig.routeMode != routeMode) return;
+		plannedRoute(way);
+	}
+
+	private static boolean askRoute(SkiAskPayload request) {
+		if (routeMode == SkiRoute.Mode.BALANCED) return ask != null && ask.test(request);
+		return askProfile != null && askProfile.test(new SkiProfileAskPayload(++profileRequest, routeMode, request));
+	}
+
+	public static void planned(SkiProfileWayPayload payload) {
+		if (payload.request() != profileRequest || payload.mode() != routeMode || SkiConfig.routeMode != routeMode) return;
+		plannedRoute(payload.way());
+	}
+
+	private static void plannedRoute(SkiWayPayload way) {
 		if (!on || awaited < 0) {
 			return;
 		}

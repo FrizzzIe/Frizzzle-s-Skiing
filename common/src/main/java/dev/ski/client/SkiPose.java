@@ -83,6 +83,19 @@ public record SkiPose(float amount, float knee, float kneeRight, float kneeLeft,
 	private static final float APART = 0.05F, EDGED = 40;
 	/** How much of the lean that a skier has into a turn their head does not take. */
 	private static final float LEVEL = 0.6F;
+	/**
+	 * How far a skier who is thrown all the way into turning over off a jump is bent forward for it, and to the
+	 * side, and turned from their skis, in radians; and how far their arms are then swung down and back, or up
+	 * if it is backwards that they go, and outward, and round.
+	 */
+	private static final float THROWN_OVER = 0.3F, THROWN_SIDE = 0.35F, THROWN_ROUND = 0.6F;
+	private static final float ARMS_DOWN = 1, ARMS_UP = 1.5F, ARMS_OUT = 0.3F, ARMS_ROUND = 0.8F;
+	/**
+	 * A skier on water sits back over the tails of the skis: how much further the legs are bent for it, how far
+	 * the body is taken up out of its bend forward, in radians, and how far the arms are put out and brought
+	 * forward to stay over the skis so.
+	 */
+	private static final float SKIM_SAT = 0.14F, SKIM_UPRIGHT = 0.22F, SKIM_ARMS_OUT = 0.3F, SKIM_ARMS_ON = 0.25F;
 	/** How much of a skier's weight is in the head, in the body, in both arms and in both legs. */
 	private static final float HEAD = 0.08F, BODY = 0.5F, ARMS = 0.1F, LEGS = 0.32F;
 
@@ -93,6 +106,7 @@ public record SkiPose(float amount, float knee, float kneeRight, float kneeLeft,
 		// How much the body does of its own weight, and how far it goes of what it can only do or not.
 		float motion = amount * SkiConfig.body / 100F, share = Math.min(1, motion);
 		float tuck = state.tuck(partialTick), air = state.air(partialTick), brake = state.brake(partialTick), slide = state.slide(partialTick);
+		float skim = amount * state.skim(partialTick);
 		// A stroke of the poles is made with the whole body, which comes down on them and is straightened in the swing forward.
 		float drive = amount * state.drive(partialTick), stroke = state.stroke(partialTick);
 		float push = stroke >= 1 && stroke < 2 ? stroke - 1 : -1, swing = stroke >= 2 ? (stroke - 2) / 2 : (stroke + 1) / 2;
@@ -101,15 +115,18 @@ public record SkiPose(float amount, float knee, float kneeRight, float kneeLeft,
 		// The weight of a turn bends the legs. In the air they are drawn up, the more for turning over, and put out again to meet the ground.
 		float stow = share * weight.stow(partialTick), pull = share * weight.pull(partialTick);
 		float stood = 0.5F + 0.4F * tuck - 0.1F * air + 0.06F * crunch + 0.2F * slide + motion * (2 * weight.load(partialTick) - 0.15F * air * weight.reach(partialTick))
-				+ 0.55F * stow;
+				+ 0.55F * stow + SKIM_SAT * skim;
 		float most = 1.1F + 0.2F * stow, given = Mth.clamp(stood + state.compress(partialTick) * 2, 0.2F, most);
 		float knee = amount * given;
 		// What a landing presses out of the legs comes to the body after them, and more of it.
 		float late = Mth.clamp(stood + SkiBody.FOLD * weight.fold(partialTick) * 2, 0.2F, most + 0.2F);
-		float body = Mth.clamp(amount * Mth.lerp(share, given, late) * 1.1F + 0.3F * crunch + motion * weight.fore(partialTick) * Mth.DEG_TO_RAD + 0.15F * stow, -0.2F, 1.55F);
+		// Down for a jump that they mean to turn over off, a skier is wound up the other way, and thrown into it as they go.
+		float ahead = motion * weight.thrownOver(partialTick), aside = motion * weight.thrownSide(partialTick), round = motion * weight.thrownRound(partialTick);
+		float body = Mth.clamp(amount * Mth.lerp(share, given, late) * 1.1F + 0.3F * crunch + motion * weight.fore(partialTick) * Mth.DEG_TO_RAD + 0.15F * stow
+				+ THROWN_OVER * ahead - SKIM_UPRIGHT * skim, -0.2F, 1.55F);
 		float roll = roll(player, partialTick), planted = share * (1 - air);
-		float tilt = Mth.clamp(motion * (weight.lean(partialTick) + weight.bank(partialTick)) * Mth.DEG_TO_RAD, -0.6F, 0.6F);
-		float twist = Mth.clamp(motion * weight.twist(partialTick) * Mth.DEG_TO_RAD, -0.8F, 0.8F);
+		float tilt = Mth.clamp(motion * (weight.lean(partialTick) + weight.bank(partialTick)) * Mth.DEG_TO_RAD + THROWN_SIDE * aside, -0.6F, 0.6F);
+		float twist = Mth.clamp(motion * weight.twist(partialTick) * Mth.DEG_TO_RAD + THROWN_ROUND * round, -0.8F, 0.8F);
 		float spread = amount * (0.05F + 0.15F * brake + 0.08F * slide) + planted * APART * Math.min(1, Math.abs(roll) / EDGED);
 		// The legs are as long as ever, so the hips come down as the feet go forward.
 		Legs legs = legs(knee, spread, roll * Mth.DEG_TO_RAD, tilt, planted);
@@ -122,8 +139,8 @@ public record SkiPose(float amount, float knee, float kneeRight, float kneeLeft,
 		float over = Mth.clamp(weight.pitching(partialTick) / 8, -1, 1);
 		float headX = stow * over * (over > 0 ? 0.4F : 0.5F), headY = motion * air * weight.twist(partialTick) * Mth.DEG_TO_RAD * 0.6F;
 		float headZ = planted * LEVEL * roll * Mth.DEG_TO_RAD - air * tilt / 2;
-		float armX = Mth.lerp(air, Mth.lerp(tuck, -0.75F, -1.5F), -0.9F);
-		float armZ = Mth.lerp(air, Mth.lerp(tuck, 0.3F, -0.15F), 0.9F) + 0.15F * brake + 0.45F * slide;
+		float armX = Mth.lerp(air, Mth.lerp(tuck, -0.75F, -1.5F), -0.9F) - SKIM_ARMS_ON * skim * (1 - tuck);
+		float armZ = Mth.lerp(air, Mth.lerp(tuck, 0.3F, -0.15F), 0.9F) + 0.15F * brake + 0.45F * slide + SKIM_ARMS_OUT * skim * (1 - tuck);
 		// Folded up, the hands go to the shins; turning round fast, the arms are pulled in. What the body gives to a
 		// landing the arms give after it, and they are thrown about by one that was not tidy.
 		armX = Mth.lerp(pull, Mth.lerp(stow, armX, -1.1F), -0.5F);
@@ -131,7 +148,10 @@ public record SkiPose(float amount, float knee, float kneeRight, float kneeLeft,
 		float dropped = motion * Mth.clamp(3 * weight.drop(partialTick), -0.5F, 0.5F);
 		armX += dropped;
 		armZ += Math.abs(dropped) + 0.5F * motion * weight.flailing(partialTick);
-		float armSwing = Mth.clamp(motion * (0.6F * weight.swing(partialTick) + 0.8F * weight.flail(partialTick)), -1.2F, 1.2F);
+		// The arms lead it: down and back to go over forwards, up to go over backwards, out to go over sideways, and round to go round.
+		armX += (ahead > 0 ? ARMS_DOWN : ARMS_UP) * ahead;
+		armZ += ARMS_OUT * Math.abs(aside);
+		float armSwing = Mth.clamp(motion * (0.6F * weight.swing(partialTick) + 0.8F * weight.flail(partialTick)) + ARMS_ROUND * round, -1.2F, 1.2F);
 
 		// The poles are a matter of where the ground is, so they are worked out as seen from the skis, which lie on
 		// it: how high above it the shoulders are, and how far behind the feet.

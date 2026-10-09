@@ -163,6 +163,43 @@ class SkiTrickTest {
 	}
 
 	@Test
+	void aJumpMeantToTurnOverLeavesTheGroundTurningAsFarAsItWasGoneDownFor() {
+		SkiState state = new SkiState();
+		state.gather = 1;
+		state.readyWeight = -1;
+		state.readySide = 0.5F;
+		state.readyYaw = 1;
+		SkiPhysics.throwOver(state, false);
+		assertEquals(-10.8F, state.spin, EXACT);
+		assertEquals(5.4F, state.wheeling, EXACT);
+		assertEquals(10.2F, state.yawing, EXACT);
+		// The air goes on from there, and not from nothing, for one whose weight is thrown as they meant.
+		state.weight = -1;
+		SkiPhysics.turnInAir(state, 0, false);
+		assertEquals(-12.8F, state.spin, EXACT);
+		// Half way down for it, half as much; and tucked, and set to turn faster, as much more as the air gives for that.
+		state = new SkiState();
+		state.gather = 0.5;
+		state.readyYaw = 1;
+		state.airRateScale = 2;
+		SkiPhysics.throwOver(state, true);
+		assertEquals(0.6F * 0.5F * 17 * 1.4F * 2, state.yawing, EXACT);
+		// Where the weight is thrown is not by itself what a jump was meant for: that is said apart from it.
+		state = new SkiState();
+		state.gather = 1;
+		state.weight = state.side = state.yaw = 1;
+		SkiPhysics.throwOver(state, false);
+		assertEquals(0, state.spin, EXACT);
+		assertEquals(0, state.wheeling, EXACT);
+		assertEquals(0, state.yawing, EXACT);
+		// One who turns faster than that already is not slowed by it.
+		state.readyYaw = 1;
+		state.yawing = 15;
+		SkiPhysics.throwOver(state, false);
+		assertEquals(15, state.yawing, EXACT);
+	}
+
+	@Test
 	void uprightLandingLimitIncludesTheBoundary() {
 		for (float tilt : new float[] {54.99F, 55, 55.01F}) {
 			SkiState state = new SkiState();

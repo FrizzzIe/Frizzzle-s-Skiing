@@ -10,6 +10,9 @@ import net.minecraft.util.Mth;
  * <p>None of this moves the skier. It is all for the eye, and worked out from nothing but what is seen of a
  * skier from one tick to the next, so that it is the same for one who is watched as for one who is played.
  * Every part is a weight on a spring, pulled each tick towards where it belongs.
+ *
+ * <p>All but how a skier is wound up for a jump, which is by what they mean to do off it: that is known only
+ * of one who is played, and one who is watched is not seen to do it.
  */
 public final class SkiBody {
 	/** A weight on a spring: where it is, where it was a tick ago, and how fast it goes. */
@@ -54,6 +57,14 @@ public final class SkiBody {
 		public float pitching, rolling, yawing;
 		/** How far from upright the body was a tick ago, to the right and forwards, in degrees. */
 		public float tiltRight, tiltAhead;
+		/**
+		 * How far down they are for a jump, from 0 to 1, and whether it was a jump that took them off the ground;
+		 * and which way they mean to turn over off it, forwards and to the right and round to the right, each up
+		 * to 1. Nothing of it is known of a skier who is watched.
+		 */
+		public float gather;
+		public boolean sprung;
+		public float readyOver, readySide, readyRound;
 	}
 
 	/** How far the legs give, in blocks, for each weight of the skier's own that a turn adds to it. */
@@ -84,21 +95,24 @@ public final class SkiBody {
 	private static final float NEAR = 2, FAR = 7;
 	/** How much of what a body is seen to turn in a tick is taken for how fast it turns: it is not always seen every tick. */
 	private static final float HEARD = 0.5F;
+	/** How hard a skier who was wound up for a jump is thrown the other way as they make it, as a speed, for being wound up all the way. */
+	private static final float FLUNG = 1.6F;
 
 	private final Spring load = new Spring(), upper = new Spring(), twist = new Spring(), fore = new Spring();
 	private final Spring fold = new Spring(), arms = new Spring();
 	private final Spring stow = new Spring(), pull = new Spring(), bank = new Spring(), swing = new Spring(), flail = new Spring();
-	private float lean, leanO, reach, reachO, pitching, pitchingO, rolling, yawing, surge;
+	private final Spring windOver = new Spring(), windSide = new Spring(), windRound = new Spring();
+	private float lean, leanO, reach, reachO, pitching, pitchingO, rolling, yawing, surge, wound;
 	private double speed;
 	private boolean flew, fresh = true;
 	private int aloft;
 
 	/** Lets go of everything, as when there is no skier any more. */
 	public void rest() {
-		for (Spring spring : new Spring[] {load, upper, twist, fore, fold, arms, stow, pull, bank, swing, flail}) {
+		for (Spring spring : new Spring[] {load, upper, twist, fore, fold, arms, stow, pull, bank, swing, flail, windOver, windSide, windRound}) {
 			spring.rest();
 		}
-		lean = leanO = reach = reachO = pitching = pitchingO = rolling = yawing = surge = 0;
+		lean = leanO = reach = reachO = pitching = pitchingO = rolling = yawing = surge = wound = 0;
 		speed = 0;
 		flew = false;
 		fresh = true;
@@ -174,6 +188,20 @@ public final class SkiBody {
 		// Arms are thrown the way that a turning round is begun, and the other way to stop one.
 		swing.tick(Mth.clamp((yawing - yawed) / 4, -1, 1), 0.25F, 0.6F);
 		flail.tick(0, 0.35F, 0.2F);
+
+		// Down for a jump, a skier is wound up against what they mean to turn over into off it, the further down
+		// the further; and as they make the jump they are thrown into it, and are then as the air has them.
+		float flung = air && seen.sprung && seen.gather <= 0 ? FLUNG * wound : 0;
+		wound = seen.skiing ? Mth.clamp(seen.gather, 0, 1) : 0;
+		wind(windOver, seen.readyOver, flung);
+		wind(windSide, seen.readySide, flung);
+		wind(windRound, seen.readyRound, flung);
+	}
+
+	private void wind(Spring spring, float ready, float flung) {
+		ready = Mth.clamp(ready, -1, 1);
+		spring.speed += flung * ready;
+		spring.tick(-wound * ready, 0.25F, 0.5F);
 	}
 
 	// For drawing, at a point between the last tick and this.
@@ -241,6 +269,22 @@ public final class SkiBody {
 	public float flailing(float partialTick) {
 		float swung = flail.at(partialTick), going = Mth.lerp(partialTick, flail.speed, flail.speed * 0.8F) / 0.59F;
 		return Math.min(1.2F, Mth.sqrt(swung * swung + going * going));
+	}
+
+	/**
+	 * How far a skier is thrown into what they turn over into off a jump: forwards, to the right, and round to
+	 * the right, each up to 1. Before the jump it is the other way that they are, wound up for it.
+	 */
+	public float thrownOver(float partialTick) {
+		return Mth.clamp(windOver.at(partialTick), -1, 1);
+	}
+
+	public float thrownSide(float partialTick) {
+		return Mth.clamp(windSide.at(partialTick), -1, 1);
+	}
+
+	public float thrownRound(float partialTick) {
+		return Mth.clamp(windRound.at(partialTick), -1, 1);
 	}
 
 	/** How fast the body turns over forwards, in degrees a tick, as far as the head has to do with it. */

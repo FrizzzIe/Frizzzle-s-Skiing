@@ -129,14 +129,14 @@ public final class SkiRoute {
 	private static final SkiTerrain.Surface[] SURFACES = SkiTerrain.Surface.values();
 
 	/** The eight steps from a cell to one next to it. */
-	private static final int[] STEP_X = {-1, -1, -1, 0, 0, 1, 1, 1}, STEP_Z = {-1, 0, 1, -1, 1, -1, 0, 1};
+	static final int[] STEP_X = {-1, -1, -1, 0, 0, 1, 1, 1}, STEP_Z = {-1, 0, 1, -1, 1, -1, 0, 1};
 	/** A way may go on from a cell one cell this way and this many that, which are the directions between those. */
 	private static final int[] SLANTS = {2, 3, 4, 6};
 	private static final int MOVES = 8 + 8 * SLANTS.length;
 	/** For each of the moves that there are from a cell: the steps that it is made in, which way it goes, and how far. */
-	private static final byte[][] STEPS = new byte[MOVES][];
-	private static final double[] MOVE_X = new double[MOVES], MOVE_Z = new double[MOVES], MOVE_LENGTH = new double[MOVES];
-	private static final int[] MOVE_CELL_X = new int[MOVES], MOVE_CELL_Z = new int[MOVES];
+	static final byte[][] STEPS = new byte[MOVES][];
+	static final double[] MOVE_X = new double[MOVES], MOVE_Z = new double[MOVES], MOVE_LENGTH = new double[MOVES];
+	static final int[] MOVE_CELL_X = new int[MOVES], MOVE_CELL_Z = new int[MOVES];
 	/** Identical initial steps of different moves share their cost and energy, but not their direction. */
 	private static final int[][] PREFIXES = new int[MOVES][];
 	private static final int PREFIX_COUNT;
@@ -188,18 +188,31 @@ public final class SkiRoute {
 		PREFIX_COUNT = prefixes;
 	}
 
-	/**
-	 * What is wanted of a way.
-	 *
-	 * @param gentle how much it may drop for each block along before that is held against it
-	 * @param there  whether it is to go to a place, and not just down
-	 * @param x      where that is; and so {@code z}
-	 */
-	public record Wish(float gentle, boolean there, double x, double z) {
+	/** The original balance, gentle smooth turns, or sustained high-speed skiing. */
+	public enum Mode {
+		BALANCED, SAFE, FAST;
+
+		public String key() { return name().toLowerCase(java.util.Locale.ROOT); }
+
+		public static Mode parse(String value) {
+			for (Mode mode : values()) if (mode.key().equalsIgnoreCase(value.trim())) return mode;
+			return BALANCED;
+		}
+
+		public static Mode fromId(int id) { return id >= 0 && id < values().length ? values()[id] : BALANCED; }
+	}
+
+	/** The requested destination and route preference; legacy callers retain the original balance. */
+	public record Wish(float gentle, boolean there, double x, double z, Mode mode) {
 		public Wish {
 			gentle = Float.isFinite(gentle) ? Mth.clamp(gentle, 0.05F, 16) : GENTLE;
 			there &= Double.isFinite(x) && Double.isFinite(z);
+			mode = mode == null ? Mode.BALANCED : mode;
 		}
+
+		public Wish(float gentle, boolean there, double x, double z) { this(gentle, there, x, z, Mode.BALANCED); }
+
+		public Wish withMode(Mode mode) { return new Wish(gentle, there, x, z, mode); }
 
 		/** Down, by the way that is best. */
 		public static Wish down(float gentle) {
@@ -232,7 +245,7 @@ public final class SkiRoute {
 	@Nullable
 	private final Ground country;
 
-	private SkiRoute(@Nullable Ground country, double[] x, double[] z, float[] ground, byte[] surface, int seen, boolean lost, double speed) {
+	SkiRoute(@Nullable Ground country, double[] x, double[] z, float[] ground, byte[] surface, int seen, boolean lost, double speed) {
 		this.country = country;
 		this.size = x.length;
 		this.x = x;
@@ -528,6 +541,7 @@ public final class SkiRoute {
 		}
 		kind[start] = OPEN;
 		country.look();
+		if (wish.mode != Mode.BALANCED) return SkiRouteProfiles.find(country, x, z, speed, plan, wish);
 		float[] gradX = country.gradX, gradZ = country.gradZ;
 		double gentle = wish.gentle;
 		int there = wish.there && country.inside(wish.x, wish.z, 0) ? country.at(wish.x, wish.z) : -1;
@@ -1162,7 +1176,34 @@ public final class SkiRoute {
 	 * high the land was meant to be before it was cut into and built up, which is within a few blocks of how
 	 * high it is for the most part, and what grows there and whether snow lies. It can be asked from any thread.
 	 */
-	static final class Guess {
+	static abstract class Guess {
+		/** Selects the world's predictor without loading or generating chunks. */
+		@Nullable
+		static Guess of(ServerLevel level) {
+			return of(level.getChunkSource().getGenerator(), level.getChunkSource().randomState(),
+					level.getMinBuildHeight(), level.getMaxBuildHeight(), level.dimensionType().hasCeiling());
+		}
+
+		@Nullable
+		static Guess of(ChunkGenerator generator, RandomState random, int bottom, int top, boolean ceiling) {
+			if (ceiling) return null;
+			if (SkiTellusPrediction.supports(generator)) return SkiTellusPrediction.of(generator, bottom, top);
+			if (!(generator instanceof NoiseBasedChunkGenerator)) return null;
+			DensityFunction depth = random.router().depth();
+			double shallower = (depth.compute(new DensityFunction.SinglePointContext(0, 0, 0)) - depth.compute(new DensityFunction.SinglePointContext(0, 128, 0))) / 128;
+			if (!(shallower > 1.0E-6)) return null;
+			return new VanillaGuess(depth, shallower, generator.getBiomeSource(), random.sampler(), generator.getSeaLevel(), bottom, top);
+		}
+
+		abstract void at(Ground country, int cell, int x, int z);
+
+		/** Vanilla maps use a coarse preview; data-backed generators can provide every requested cell. */
+		void map(Ground country) {
+			SkiMapPrediction.fill(country, this::at);
+		}
+	}
+
+	private static final class VanillaGuess extends Guess {
 		/** How deep in the ground a place is meant to be, and how much less so it is for each block up. */
 		private final DensityFunction depth;
 		private final double shallower;
@@ -1170,7 +1211,7 @@ public final class SkiRoute {
 		private final Climate.Sampler climate;
 		private final int sea, bottom, top;
 
-		private Guess(DensityFunction depth, double shallower, BiomeSource biomes, Climate.Sampler climate, int sea, int bottom, int top) {
+		private VanillaGuess(DensityFunction depth, double shallower, BiomeSource biomes, Climate.Sampler climate, int sea, int bottom, int top) {
 			this.depth = depth;
 			this.shallower = shallower;
 			this.biomes = biomes;
@@ -1180,23 +1221,8 @@ public final class SkiRoute {
 			this.top = top;
 		}
 
-		/** What can be told of a world, or null if it is not of the kind that anything can: one that is not made of noise, or that has a roof. */
-		@Nullable
-		static Guess of(ServerLevel level) {
-			ChunkGenerator generator = level.getChunkSource().getGenerator();
-			if (!(generator instanceof NoiseBasedChunkGenerator) || level.dimensionType().hasCeiling()) {
-				return null;
-			}
-			RandomState random = level.getChunkSource().randomState();
-			DensityFunction depth = random.router().depth();
-			double shallower = (depth.compute(new DensityFunction.SinglePointContext(0, 0, 0)) - depth.compute(new DensityFunction.SinglePointContext(0, 128, 0))) / 128;
-			if (!(shallower > 1.0E-6)) {
-				return null;
-			}
-			return new Guess(depth, shallower, generator.getBiomeSource(), random.sampler(), level.getSeaLevel(), level.getMinBuildHeight(), level.getMaxBuildHeight());
-		}
-
 		/** Puts down for a cell what the block that it is looked at in is likely to be. */
+		@Override
 		void at(Ground country, int cell, int x, int z) {
 			double high = depth.compute(new DensityFunction.SinglePointContext(x, 0, z)) / shallower + GUESSED_LOW;
 			if (!(high > bottom && high < top)) {

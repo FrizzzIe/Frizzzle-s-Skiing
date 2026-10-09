@@ -34,12 +34,13 @@ public final class SkiModel {
 	public static final ResourceLocation TEXTURE = Ski.id("textures/entity/skis.png");
 
 	private static ModelPart ski, pole;
+	private static final SkiRenderPass renderPass = new SkiRenderPass();
 
 	private SkiModel() {
 	}
 
 	/**
-	 * One ski, its top where the sole of the foot is and most of its length in front. One pole, hanging from
+	 * One ski, its top where the sole of the foot is, with its binding near the middle and its tip in front. One pole, hanging from
 	 * where the hand has it, with a grip above that and a basket short of the tip.
 	 */
 	private static void create() {
@@ -49,10 +50,10 @@ public final class SkiModel {
 				.texOffs(32, 32).addBox(-0.5F, -2, -0.5F, 1, 5, 1, new CubeDeformation(0.15F))
 				.texOffs(40, 32).addBox(-1.5F, SkiPose.POLE - 3, -1.5F, 3, 1, 3, new CubeDeformation(0, -0.3F, 0)), PartPose.ZERO);
 		PartDefinition ski = mesh.getRoot().addOrReplaceChild("ski", CubeListBuilder.create()
-				.texOffs(0, 0).addBox(-1.5F, 0, -17, 3, 1, 26)
+				.texOffs(0, 0).addBox(-1.5F, 0, -13, 3, 1, 26)
 				.texOffs(0, 40).addBox(-2, -1, -3, 4, 1, 6, new CubeDeformation(0.25F, 0, 0)), PartPose.ZERO);
 		ski.addOrReplaceChild("tip", CubeListBuilder.create().texOffs(0, 32).addBox(-1.5F, 0, -4, 3, 1, 4),
-				PartPose.offsetAndRotation(0, 0, -17, -0.5F, 0, 0));
+				PartPose.offsetAndRotation(0, 0, -13, -0.5F, 0, 0));
 		ModelPart root = LayerDefinition.create(mesh, 64, 64).bakeRoot();
 		SkiModel.ski = root.getChild("ski");
 		pole = root.getChild("pole");
@@ -60,6 +61,17 @@ public final class SkiModel {
 
 	public static RenderType renderType() {
 		return RenderType.entityCutoutNoCull(TEXTURE);
+	}
+
+	/** Starts the entity pass after any earlier shader shadow rendering. */
+	public static void beginWorldRender() {
+		var camera = Minecraft.getInstance().getCameraEntity();
+		renderPass.begin(camera == null ? -1 : camera.getId());
+	}
+
+	/** A body mod can draw the camera player's normal ski layer in first person. */
+	public static void playerDrawn(AbstractClientPlayer player) {
+		renderPass.playerDrawn(player.getId());
 	}
 
 	/**
@@ -107,7 +119,7 @@ public final class SkiModel {
 	 * skis that are not there when looking down are a strange thing to stand on.
 	 */
 	public static void renderFirstPerson(Camera camera, float partialTick) {
-		if (camera.isDetached() || !(camera.getEntity() instanceof AbstractClientPlayer player) || player.isSpectator() || player.isInvisible()
+		if (!renderPass.needsFirstPerson() || camera.isDetached() || !(camera.getEntity() instanceof AbstractClientPlayer player) || player.isSpectator() || player.isInvisible()
 				|| player.isSleeping() || !SkisItem.wornBy(player)) {
 			return;
 		}

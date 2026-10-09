@@ -1,10 +1,14 @@
 package dev.ski.fabric;
 
 import dev.ski.SkiAskPayload;
+import dev.ski.SkiProfileAskPayload;
+import dev.ski.SkiProfileWayPayload;
 import dev.ski.SkiAttitudePayload;
 import dev.ski.SkiItems;
 import dev.ski.SkiMapAskPayload;
 import dev.ski.SkiMapPayload;
+import dev.ski.SkiMapPartPayload;
+import dev.ski.SkiMapStreamAskPayload;
 import dev.ski.SkiPlanTerrainAskPayload;
 import dev.ski.SkiPlanTerrainPayload;
 import dev.ski.SkiProbe;
@@ -39,6 +43,12 @@ public class SkiFabric implements ModInitializer {
 			}
 		});
 		PayloadTypeRegistry.playC2S().register(SkiAskPayload.TYPE, SkiAskPayload.CODEC);
+		PayloadTypeRegistry.playC2S().register(SkiProfileAskPayload.TYPE, SkiProfileAskPayload.CODEC);
+		PayloadTypeRegistry.playS2C().register(SkiProfileWayPayload.TYPE, SkiProfileWayPayload.CODEC);
+		ServerPlayNetworking.registerGlobalReceiver(SkiProfileAskPayload.TYPE, (payload, context) -> {
+			if (ServerPlayNetworking.canSend(context.player(), SkiProfileWayPayload.TYPE))
+				payload.answer(context.player(), way -> ServerPlayNetworking.send(context.player(), way));
+		});
 		PayloadTypeRegistry.playS2C().register(SkiWayPayload.TYPE, SkiWayPayload.CODEC);
 		PayloadTypeRegistry.playC2S().register(SkiPlanTerrainAskPayload.TYPE, SkiPlanTerrainAskPayload.CODEC);
 		PayloadTypeRegistry.playS2C().register(SkiPlanTerrainPayload.TYPE, SkiPlanTerrainPayload.CODEC);
@@ -46,6 +56,12 @@ public class SkiFabric implements ModInitializer {
 		ServerPlayNetworking.registerGlobalReceiver(SkiAskPayload.TYPE, (payload, context) -> payload.answer(context.player(), way -> ServerPlayNetworking.send(context.player(), way)));
 		PayloadTypeRegistry.playC2S().register(SkiMapAskPayload.TYPE, SkiMapAskPayload.CODEC);
 		PayloadTypeRegistry.playS2C().register(SkiMapPayload.TYPE, SkiMapPayload.CODEC);
+		PayloadTypeRegistry.playC2S().register(SkiMapStreamAskPayload.TYPE, SkiMapStreamAskPayload.CODEC);
+		PayloadTypeRegistry.playS2C().register(SkiMapPartPayload.TYPE, SkiMapPartPayload.CODEC);
+		ServerPlayNetworking.registerGlobalReceiver(SkiMapStreamAskPayload.TYPE, (payload, context) -> {
+			if (ServerPlayNetworking.canSend(context.player(), SkiMapPartPayload.TYPE))
+				payload.answer(context.player(), patch -> ServerPlayNetworking.send(context.player(), patch));
+		});
 		ServerPlayNetworking.registerGlobalReceiver(SkiMapAskPayload.TYPE, (payload, context) -> payload.answer(context.player(), map -> ServerPlayNetworking.send(context.player(), map)));
 		ServerLifecycleEvents.SERVER_STARTED.register(SkiProbe::onServerStarted);
 	}

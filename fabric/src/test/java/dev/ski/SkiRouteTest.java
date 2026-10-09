@@ -29,7 +29,7 @@ class SkiRouteTest {
 				if (terrain == 4) {
 					ground.height[cell] += (float) (Math.sin(x * 0.11) * 2 + Math.cos(z * 0.09) * 2);
 					if (random.nextDouble() < 0.07) ground.kind[cell] = (byte) (1 + random.nextInt(4));
-					ground.surface[cell] = (byte) random.nextInt(SkiTerrain.Surface.values().length);
+					ground.surface[cell] = (byte) random.nextInt(SkiTerrain.Surface.LAND);
 				}
 				if (terrain == 5 && z > 8 && z < 15) ground.kind[cell] = SkiRoute.WET;
 				if (terrain == 6) ground.surface[cell] = (byte) SkiTerrain.Surface.NONE.ordinal();

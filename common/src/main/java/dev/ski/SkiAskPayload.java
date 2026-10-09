@@ -50,6 +50,10 @@ public record SkiAskPayload(int reach, float speed, float gentle, boolean there,
 
 	/** Had by a server from a player, who is answered in a while with what the way is. */
 	public void answer(ServerPlayer player, Consumer<SkiWayPayload> reply) {
+		answer(player, SkiRoute.Mode.BALANCED, reply);
+	}
+
+	void answer(ServerPlayer player, SkiRoute.Mode mode, Consumer<SkiWayPayload> reply) {
 		MinecraftServer server = player.server;
 		int[] asked = ASKED.computeIfAbsent(player, whoever -> new int[] {server.getTickCount() - AGAIN, 0});
 		if (asked[1] != 0 || server.getTickCount() - asked[0] < AGAIN) {
@@ -57,7 +61,7 @@ public record SkiAskPayload(int reach, float speed, float gentle, boolean there,
 		}
 		asked[0] = server.getTickCount();
 		asked[1] = 1;
-		SkiRoute.plan(player.serverLevel(), player.getX(), player.getY(), player.getZ(), Float.isFinite(speed) ? Mth.clamp(speed, 0, FASTEST) : 0, reach, wish(player.getX(), player.getZ()),
+		SkiRoute.plan(player.serverLevel(), player.getX(), player.getY(), player.getZ(), Float.isFinite(speed) ? Mth.clamp(speed, 0, FASTEST) : 0, reach, wish(player.getX(), player.getZ()).withMode(mode),
 				task -> server.tell(new TickTask(server.getTickCount(), task))).thenAccept(route -> server.execute(() -> {
 					asked[1] = 0;
 					if (!player.hasDisconnected()) {

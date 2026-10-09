@@ -31,6 +31,7 @@ public class SkiLayer extends RenderLayer<AbstractClientPlayer, PlayerModel<Abst
 		PlayerModel<AbstractClientPlayer> model = getParentModel();
 		render(pose, consumer, light, model.rightLeg, -stance.toeIn(), stance.skiPitch());
 		render(pose, consumer, light, model.leftLeg, stance.toeIn(), stance.skiPitch());
+		SkiModel.playerDrawn(player);
 		// Poles are for standing up with. Lying down, sitting, in the water or on wings, they are wherever the skier left them.
 		if (!player.isSleeping() && !player.isVisuallySwimming() && !player.isFallFlying() && !player.isPassenger()) {
 			boolean right = player.getMainArm() == HumanoidArm.RIGHT;

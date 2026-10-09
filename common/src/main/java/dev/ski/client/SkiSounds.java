@@ -34,13 +34,13 @@ public final class SkiSounds {
 		return SoundEvent.createVariableRangeEvent(Ski.id(name));
 	}
 
-	/** Which of the kinds of ground that are heard a surface is: powder snow is snow, only duller. Negative for what skis do not slide on. */
+	/** Which of the kinds of ground that are heard a surface is: powder snow is snow, only duller. Negative for what skis do not slide on, and for water and lava, which are heard as themselves. */
 	static int ground(SkiTerrain.Surface surface) {
 		return switch (surface) {
 			case SNOW, POWDER -> 0;
 			case ICE -> 1;
 			case GRASS -> 2;
-			case NONE -> -1;
+			case NONE, WATER, LAVA -> -1;
 		};
 	}
 

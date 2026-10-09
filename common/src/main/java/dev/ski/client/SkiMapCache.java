@@ -28,7 +28,7 @@ import dev.ski.SkiMapPayload;
 /** A worker-owned atlas. Real, finer observations win; unknown cells never erase explored ground. */
 final class SkiMapCache {
 	static final int TILE = 128;
-	private static final int MAGIC = 0x534B4931, VERSION = 1, LIMIT = 256;
+	private static final int MAGIC = 0x534B4931, VERSION = 2, LIMIT = 256;
 	private final Path directory;
 	private final int limit;
 	private final Set<Key> saved = new HashSet<>();
@@ -223,7 +223,8 @@ final class SkiMapCache {
 			// Own the file separately: a corrupt gzip header can throw before its wrapper is constructed.
 			try (var file = Files.newInputStream(directory.resolve(key.filename()));
 					DataInputStream input = new DataInputStream(new BufferedInputStream(new GZIPInputStream(file)))) {
-				if (input.readInt() != MAGIC || input.readInt() != VERSION || input.readInt() != key.scale || input.readInt() != key.x || input.readInt() != key.z) {
+				int magic = input.readInt(), version = input.readInt();
+				if (magic != MAGIC || (version != 1 && version != VERSION) || input.readInt() != key.scale || input.readInt() != key.x || input.readInt() != key.z) {
 					throw new IOException("Invalid map tile header");
 				}
 				tile = new Tile();
@@ -233,6 +234,18 @@ final class SkiMapCache {
 				if (input.read() != -1) throw new IOException("Trailing map tile data");
 				for (byte quality : tile.quality) {
 					if (quality < 0 || quality > 70) throw new IOException("Invalid map tile quality");
+				}
+				if (version == 1) {
+					// Old interpolated predictions must not suppress requests for Tellus's direct terrain samples.
+					// Preserve actual observations (>=64) and imported LOD data (>=32).
+					for (int cell = 0; cell < tile.quality.length; cell++) {
+						if (tile.quality[cell] > 0 && tile.quality[cell] < 32) {
+							tile.quality[cell] = 0;
+							tile.height[cell] = 0;
+							tile.land[cell] = 3;
+						}
+					}
+					tile.dirty = true;
 				}
 			} catch (IOException failure) {
 				warn(failure);

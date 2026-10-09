@@ -1,9 +1,11 @@
 package dev.ski.neoforge;
 
 import dev.ski.Ski;
+import dev.ski.SkiProfileAskPayload;
 import dev.ski.SkiProbe;
 import dev.ski.SkiStowPayload;
 import dev.ski.SkiPlanTerrainAskPayload;
+import dev.ski.SkiMapStreamAskPayload;
 import dev.ski.client.SkiLodTerrain;
 import dev.ski.client.SkiClient;
 import dev.ski.client.SkiConfig;
@@ -40,6 +42,13 @@ public class SkiNeoForgeClient {
 			return true;
 		};
 		SkiNeoForge.way = SkiGuide::planned;
+		SkiNeoForge.profileWay = SkiGuide::planned;
+		SkiGuide.askProfile = payload -> {
+			var connection = Minecraft.getInstance().getConnection();
+			if (connection == null || !connection.hasChannel(SkiProfileAskPayload.TYPE)) return false;
+			PacketDistributor.sendToServer(payload);
+			return true;
+		};
 		SkiNeoForge.terrain = SkiGuide::terrain;
 		SkiGuide.askTerrain = payload -> {
 			var connection = Minecraft.getInstance().getConnection();
@@ -52,6 +61,13 @@ public class SkiNeoForgeClient {
 			return true;
 		};
 		SkiNeoForge.map = SkiMap::had;
+		SkiMap.streamAsk = payload -> {
+			var connection = Minecraft.getInstance().getConnection();
+			if (connection == null || !connection.hasChannel(SkiMapStreamAskPayload.TYPE)) return false;
+			PacketDistributor.sendToServer(payload);
+			return true;
+		};
+		SkiNeoForge.part = SkiMap::part;
 		SkiClient.stow = () -> PacketDistributor.sendToServer(SkiStowPayload.INSTANCE);
 		SkiClient.tell = PacketDistributor::sendToServer;
 		modBus.addListener(SkiNeoForgeClient::registerKeys);

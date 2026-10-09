@@ -26,7 +26,8 @@ import net.minecraft.util.Mth;
 	 * Pulling {@link #PITCH} back on the ground charges a jump, made on letting it return to its middle,
 	 * unless a radio button or spare switch has been bound to hold and release the jump instead. Then pitch
 	 * has the skier look up and down on the ground; and for as long as the jump is held, the right stick does
-	 * nothing, and can be put where it is wanted for the flight, which it has a say in from the moment of the jump.
+	 * nothing, and can be put where it is wanted for the flight, which it has a say in from the moment of the jump:
+	 * the skier is wound up against it while it is held, and leaves the ground turning already.
  * In the air, pitch turns them over forwards or backwards and roll sideways, as fast as the stick is far from
  * its middle, and yaw turns them round. A high throttle automatically tucks the skier, in which all of
  * that turning goes faster. Throttle never commands a jump or a flip.
@@ -197,6 +198,14 @@ public final class SkiRadio {
 		state.yaw = sticks[YAW];
 	}
 
+	/** What the sticks are set to for a jump that is held, or let go in this tick, is what the skier means to turn over into off it, where no key says so. */
+	static void ready(SkiState state, float[] sticks, int[] channels) {
+		float pitch = channels[PITCH] == channels[THROTTLE] ? 0 : sticks[PITCH];
+		state.readyWeight = state.readyWeight != 0 ? state.readyWeight : pitch;
+		state.readySide = state.readySide != 0 ? state.readySide : sticks[ROLL];
+		state.readyYaw = sticks[YAW];
+	}
+
 	/** Tick input without polling hardware, so ground actions and flight controls share the same routing. */
 	static final class Controls {
 		int aloft;
@@ -230,6 +239,7 @@ public final class SkiRadio {
 			float throttle = sticks[THROTTLE];
 			float pitch = channels[PITCH] == channels[THROTTLE] ? 0 : sticks[PITCH];
 			if (flying) flight(state, sticks, channels);
+			if (held || let) ready(state, sticks, channels);
 			if (state.airborne) {
 				charging = false;
 			} else {

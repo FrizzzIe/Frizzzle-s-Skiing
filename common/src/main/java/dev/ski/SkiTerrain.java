@@ -5,15 +5,20 @@ import java.util.Arrays;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.tags.FluidTags;
 import net.minecraft.tags.TagKey;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BooleanProperty;
 import net.minecraft.world.level.block.state.properties.Property;
+import net.minecraft.world.level.material.FluidState;
+import net.minecraft.world.level.material.Fluids;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.shapes.Shapes;
 import net.minecraft.world.phys.shapes.VoxelShape;
 
@@ -45,6 +50,12 @@ public final class SkiTerrain {
 	/** Whose the blocks of the octant mod are, what they are called that have snow lying on them, and how thick it is drawn there. */
 	private static final String OCTANT = "octant", LYING = "snow";
 	private static final double SHEET = 0.125;
+	/** How near the top of water or lava the feet of a skier are who rides on it, in blocks: they are not in it, nor over it. */
+	private static final double AFLOAT = 0.02;
+	/** How far over a skier's feet the top of water or lava may be for them to be taken up on to it, as on to a step, and not let into the side of it. */
+	private static final double TAKEN_UP = 0.95;
+	/** As much of a block as water or lava fills, for each of the heights that those of the game come to, which are ninths of a block. */
+	private static final VoxelShape[] FILLED = new VoxelShape[10];
 
 	private SkiTerrain() {
 	}
@@ -67,7 +78,16 @@ public final class SkiTerrain {
 		/** Slides, on enough of a slope. */
 		GRASS(0.003, 1.4, 1, 0.17, 0),
 		/** Anything else, which skis grind to a halt on. */
-		NONE(0.03, 1, 1, 0.2, 0);
+		NONE(0.03, 1, 1, 0.2, 0),
+		/**
+		 * Water, which holds up only skis that go fast enough over it, and takes their speed all the while: see
+		 * {@link SkiPhysics#SKIM}. There is something in it for an edge to push on, though less than in snow, and
+		 * nothing for a pole. No map has it for a surface, nor any way down: it is only ever what a skier is seen
+		 * to be on.
+		 */
+		WATER(0.01, 0.4, 0.6, 0, 0),
+		/** Lava, which does as water does, and is thicker: it takes more, and gives an edge less. */
+		LAVA(0.015, 0.4, 0.45, 0, 0);
 
 		/** Speed lost to friction each tick. */
 		public final double friction;
@@ -83,6 +103,12 @@ public final class SkiTerrain {
 		 */
 		public final double stroke;
 
+		/**
+		 * How many of them there are that a block can be, which are all but the two that are not ground. A map
+		 * has no others in it, and what is kept of one, and what a server sends of it, is written by this count.
+		 */
+		public static final int LAND = NONE.ordinal() + 1;
+
 		Surface(double friction, double drag, double grip, double push, double stroke) {
 			this.friction = friction;
 			this.drag = drag;
@@ -94,6 +120,11 @@ public final class SkiTerrain {
 		public boolean skiable() {
 			return this != NONE;
 		}
+
+		/** Whether it is water or lava, which a skier is on for only as long as they keep their speed up. */
+		public boolean fluid() {
+			return this == WATER || this == LAVA;
+		}
 	}
 
 	public static Surface surface(Player player) {
@@ -101,7 +132,54 @@ public final class SkiTerrain {
 		BlockPos pos = player.getOnPos();
 		// Whatever lies on the block stood on decides, if it is anything: snow on grass is snow.
 		Surface lying = surface(level.getBlockState(pos.above()));
-		return lying != Surface.NONE ? lying : surface(level.getBlockState(pos));
+		if (lying != Surface.NONE) {
+			return lying;
+		}
+		Surface on = surface(level.getBlockState(pos));
+		return on != Surface.NONE ? on : afloat(level, pos, player.getY());
+	}
+
+	/**
+	 * Water or lava in a block, if the top of it is where a skier's feet are, and neither if not. Nobody stands
+	 * so who is not held up on it by their speed, and so this is how one who is held up is known for it, by the
+	 * server and by whoever watches them as much as by themselves.
+	 */
+	public static Surface afloat(BlockGetter level, BlockPos pos, double feet) {
+		FluidState fluid = level.getFluidState(pos);
+		if (fluid.isEmpty() || Math.abs(pos.getY() + fluid.getHeight(level, pos) - feet) > AFLOAT) {
+			return Surface.NONE;
+		}
+		// The game's own lava is lava whatever it is called, and so is whatever else is called so.
+		return fluid.getType().isSame(Fluids.LAVA) || fluid.is(FluidTags.LAVA) ? Surface.LAVA : Surface.WATER;
+	}
+
+	/**
+	 * What is in the way of a skier who goes fast enough to ride on water and lava, of a block that has one of
+	 * them in it up to {@code high}: all of it that is filled, as if that were ground. Not for one who is in it
+	 * already, who is to sink or to swim; nor for one whom it stands too far over to be stepped up on to, as a
+	 * fall of water does, who goes into the side of it.
+	 *
+	 * @param shape what is in the way of anyone else
+	 * @param box   where the skier is
+	 */
+	public static VoxelShape filled(VoxelShape shape, double high, BlockPos pos, AABB box) {
+		double top = pos.getY() + high;
+		if (box.minY < top - 1.0E-5 && (box.minY <= top - TAKEN_UP
+				|| box.maxX > pos.getX() + 1.0E-5 && box.minX < pos.getX() + 1 - 1.0E-5 && box.maxZ > pos.getZ() + 1.0E-5 && box.minZ < pos.getZ() + 1 - 1.0E-5)) {
+			return shape;
+		}
+		int ninths = (int) Math.round(high * 9);
+		VoxelShape filled;
+		if (ninths < 1 || ninths >= FILLED.length || Math.abs(high * 9 - ninths) > 1.0E-4) {
+			filled = Shapes.box(0, 0, 0, 1, Math.min(1, high), 1);
+		} else {
+			filled = FILLED[ninths];
+			if (filled == null) {
+				filled = FILLED[ninths] = Shapes.box(0, 0, 0, 1, Math.min(1, high), 1);
+			}
+		}
+		// Something that stands in it and out of it is in the way as it was, and what it stands in is too.
+		return shape.isEmpty() || shape.max(Direction.Axis.Y) <= high ? filled : Shapes.or(shape, filled);
 	}
 
 	public static Surface surface(BlockState state) {
@@ -139,15 +217,17 @@ public final class SkiTerrain {
 	 * The height of the ground at a point: the top of a block there with room above it, the one nearest to
 	 * {@code y} of those no further than {@code up} above and {@code down} below it. NaN if there is none, as
 	 * inside a wall or over a drop.
+	 *
+	 * @param wet whether water and lava are ground, as they are to a skier who goes fast enough: see {@link SkiPhysics#SKIM}
 	 */
-	public static double height(Level level, double x, double y, double z, double up, double down, BlockPos.MutableBlockPos pos) {
+	public static double height(BlockGetter level, double x, double y, double z, double up, double down, BlockPos.MutableBlockPos pos, boolean wet) {
 		int blockX = Mth.floor(x), blockZ = Mth.floor(z);
 		double localX = x - blockX, localZ = z - blockZ;
 		int top = Mth.floor(y + up), bottom = Mth.floor(y - down);
-		boolean covered = !Double.isInfinite(top(level, pos.set(blockX, top + 1, blockZ), localX, localZ));
+		boolean covered = !Double.isInfinite(top(level, pos.set(blockX, top + 1, blockZ), localX, localZ, wet));
 		double best = Double.NaN, off = Double.POSITIVE_INFINITY;
 		for (int blockY = top; blockY >= bottom; blockY--) {
-			double height = top(level, pos.set(blockX, blockY, blockZ), localX, localZ);
+			double height = top(level, pos.set(blockX, blockY, blockZ), localX, localZ, wet);
 			if (Double.isInfinite(height)) {
 				covered = false;
 				continue;
@@ -169,14 +249,22 @@ public final class SkiTerrain {
 	}
 
 	/** How high a block reaches at a point within it, or negative infinity if it is not in the way there. */
-	private static double top(Level level, BlockPos pos, double localX, double localZ) {
+	private static double top(BlockGetter level, BlockPos pos, double localX, double localZ, boolean wet) {
 		BlockState state = level.getBlockState(pos);
 		if (state.isAir()) {
 			return Double.NEGATIVE_INFINITY;
 		}
 		// Skis ride on powder snow, which otherwise only holds up what stands on it.
 		VoxelShape shape = state.is(Blocks.POWDER_SNOW) ? Shapes.block() : state.getCollisionShape(level, pos);
-		return shape.isEmpty() ? Double.NEGATIVE_INFINITY : shape.max(Direction.Axis.Y, localZ, localX);
+		double top = shape.isEmpty() ? Double.NEGATIVE_INFINITY : shape.max(Direction.Axis.Y, localZ, localX);
+		if (wet) {
+			// And on water and lava, as high as they stand in the block, whatever else is in it.
+			FluidState fluid = state.getFluidState();
+			if (!fluid.isEmpty()) {
+				top = Math.max(top, fluid.getHeight(level, pos));
+			}
+		}
+		return top;
 	}
 
 	/**
@@ -188,8 +276,10 @@ public final class SkiTerrain {
 	 *
 	 * <p>What counts as the ground is what can be got to from under the point without a step of more than
 	 * {@link #STEP} from one sample to the next. A wall, a tree or the foot of a cliff is not part of the slope.
+	 *
+	 * @param wet whether water and lava are ground, as they are to a skier who goes fast enough: see {@link SkiPhysics#SKIM}
 	 */
-	public static Fit fit(Level level, double x, double y, double z) {
+	public static Fit fit(BlockGetter level, double x, double y, double z, boolean wet) {
 		BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
 		int fromI = Mth.floor((x - RADIUS) / SPACING - 0.5) + 1, toI = Mth.floor((x + RADIUS) / SPACING - 0.5);
 		int fromJ = Mth.floor((z - RADIUS) / SPACING - 0.5) + 1, toJ = Mth.floor((z + RADIUS) / SPACING - 0.5);
@@ -206,7 +296,7 @@ public final class SkiTerrain {
 			if (i < 0 || i >= width || j < 0 || j >= depth) {
 				continue;
 			}
-			double height = height(level, (fromI + i + 0.5) * SPACING, y, (fromJ + j + 0.5) * SPACING, REACH_UP, REACH_DOWN, pos);
+			double height = height(level, (fromI + i + 0.5) * SPACING, y, (fromJ + j + 0.5) * SPACING, REACH_UP, REACH_DOWN, pos, wet);
 			if (!Double.isNaN(height)) {
 				heights[i * depth + j] = height;
 				reached[count++] = i * depth + j;
@@ -224,7 +314,7 @@ public final class SkiTerrain {
 				if ((sampleX - x) * (sampleX - x) + (sampleZ - z) * (sampleZ - z) >= RADIUS * RADIUS) {
 					continue;
 				}
-				double height = height(level, sampleX, from, sampleZ, STEP, STEP, pos);
+				double height = height(level, sampleX, from, sampleZ, STEP, STEP, pos, wet);
 				if (!Double.isNaN(height)) {
 					heights[besideI * depth + besideJ] = height;
 					reached[count++] = besideI * depth + besideJ;

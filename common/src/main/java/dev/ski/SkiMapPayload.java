@@ -103,7 +103,7 @@ public record SkiMapPayload(int fromX, int fromZ, int scale, int side, short[] h
 			map.height[cell] = country.kind[cell] != SkiRoute.UNSEEN ? (short) Math.round(country.height[cell] * 2)
 					: cell % map.side != 0 ? map.height[cell - 1] : cell >= map.side ? map.height[cell - map.side] : 0;
 			// Adding one complete set of surfaces preserves surface() even for older clients.
-			map.land[cell] = (byte) (country.kind[cell] | (country.surface[cell] + (observed == null || observed[cell] ? SURFACES.length : 0)) << SURFACE);
+			map.land[cell] = (byte) (country.kind[cell] | (country.surface[cell] + (observed == null || observed[cell] ? SkiTerrain.Surface.LAND : 0)) << SURFACE);
 			if (cached != null && cached[cell]) map.land[cell] |= (byte) CACHED;
 		}
 		return map;
@@ -129,8 +129,21 @@ public record SkiMapPayload(int fromX, int fromZ, int scale, int side, short[] h
 					Arrays.fill(map.land, (byte) SkiRoute.UNSEEN);
 				}
 				map.height[cell] = (short) Math.round(country.height[source] * 2);
-				map.land[cell] = (byte) (country.kind[source] | (country.surface[source] + SURFACES.length) << SURFACE);
+				map.land[cell] = (byte) (country.kind[source] | (country.surface[source] + SkiTerrain.Surface.LAND) << SURFACE);
 			}
+		}
+		return map;
+	}
+
+	/** Copies only a completed rectangle; square padding remains unknown. */
+	static SkiMapPayload ofRegion(SkiRoute.Ground ground, boolean[] observed, int x0, int z0, int width, int height) {
+		int side = Math.max(width, height);
+		SkiMapPayload map = new SkiMapPayload(ground.fromX + x0 * ground.scale, ground.fromZ + z0 * ground.scale, ground.scale, side);
+		Arrays.fill(map.land, (byte) SkiRoute.UNSEEN);
+		for (int z = 0; z < height; z++) for (int x = 0; x < width; x++) {
+			int source = x0 + x + (z0 + z) * ground.side, cell = x + z * side;
+			map.height[cell] = (short) Math.round(ground.height[source] * 2);
+			map.land[cell] = (byte) (ground.kind[source] | (ground.surface[source] + (observed[source] ? SkiTerrain.Surface.LAND : 0)) << SURFACE);
 		}
 		return map;
 	}
@@ -147,7 +160,7 @@ public record SkiMapPayload(int fromX, int fromZ, int scale, int side, short[] h
 
 	/** Whether this cell was sampled from real blocks, rather than predicted from world generation. */
 	public boolean observed(int cell) {
-		return seen(cell) && ((land[cell] & 0x7F) >> SURFACE) >= SURFACES.length;
+		return seen(cell) && ((land[cell] & 0x7F) >> SURFACE) >= SkiTerrain.Surface.LAND;
 	}
 
 	public boolean cached(int cell) { return seen(cell) && (land[cell] & CACHED) != 0; }
@@ -165,7 +178,7 @@ public record SkiMapPayload(int fromX, int fromZ, int scale, int side, short[] h
 
 	/** What skis would be on there. */
 	public SkiTerrain.Surface surface(int cell) {
-		return SURFACES[((land[cell] & 0x7F) >> SURFACE) % SURFACES.length];
+		return SURFACES[((land[cell] & 0x7F) >> SURFACE) % SkiTerrain.Surface.LAND];
 	}
 
 	@Override

@@ -55,6 +55,18 @@ public record SkiMapAskPayload(int x, int z, int scale, int half) implements Cus
 				&& map.scale() == scale && map.side() == 2 * half + 1;
 	}
 
+	/** Patch padding may extend past an edge, but no known cell may do so. */
+	public boolean contains(SkiMapPayload map) {
+		long dx = (long) map.fromX() - ((long) x - half * scale - scale / 2);
+		long dz = (long) map.fromZ() - ((long) z - half * scale - scale / 2);
+		int side = 2 * half + 1;
+		if (map.scale() != scale || dx < 0 || dz < 0 || dx % scale != 0 || dz % scale != 0
+				|| dx / scale >= side || dz / scale >= side || map.side() > side) return false;
+		for (int cell = 0; cell < map.land().length; cell++) if (map.seen(cell)
+				&& (dx / scale + cell % map.side() >= side || dz / scale + cell / map.side() >= side)) return false;
+		return true;
+	}
+
 	/** Had by a server from a player, who is answered in a while with the map. */
 	public void answer(ServerPlayer player, Consumer<SkiMapPayload> reply) {
 		MinecraftServer server = player.server;
