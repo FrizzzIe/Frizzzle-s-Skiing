@@ -89,6 +89,23 @@ class SkiRouteTest {
 		return HexFormat.of().formatHex(digest.digest());
 	}
 
+	@Test
+	void theCountryIsLookedAtForLongerAtATimeBehindAnOpenMapAndNoLongerOnceItIsShut() {
+		try {
+			for (long asked : new long[] {0, 1_500_000, 2_000_000, 3_000_000, 8_000_000}) {
+				SkiRoute.hurried = false;
+				assertEquals(asked, SkiRoute.slice(asked));
+				SkiRoute.hurried = true;
+				// Most of a tick, and not all of one.
+				assertEquals(30_000_000, SkiRoute.slice(asked));
+			}
+			// What was to be looked at for longer than that still is.
+			assertEquals(1_000_000_000L, SkiRoute.slice(1_000_000_000L));
+		} finally {
+			SkiRoute.hurried = false;
+		}
+	}
+
 	/** A way over level ground through these places, on one kind of ground. */
 	static SkiRoute through(SkiTerrain.Surface surface, double... places) {
 		double[] x = new double[places.length / 2], z = new double[x.length];

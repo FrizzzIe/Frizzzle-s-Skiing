@@ -1,6 +1,6 @@
 """
-Makes the snow that skis throw up, a few pixels of it at a time, and the tracks that they leave in it, and
-writes them where the game looks for them.
+Makes the snow that skis throw up, a few pixels of it at a time, and the tracks that they and a board leave in
+it, and writes them where the game looks for them.
 
     python tools/make_particles.py
 
@@ -77,6 +77,32 @@ def track(rng, size=8):
 	return picture
 
 
+def board(rng, size=8):
+	"""
+	What a board leaves that runs straight: all that it is wide pressed flat and no deeper than that, and a
+	line at either side where its edges were.
+	"""
+	picture = np.zeros((size, size, 4), np.uint8)
+	for row in range(size):
+		for column in range(size):
+			edge = column in (0, size - 1)
+			picture[row, column] = (*PRESSED, (110 if rng.random() < 0.85 else 85) if edge else (55 if rng.random() < 0.8 else 75))
+	return picture
+
+
+def edge(rng, wide=4, size=8):
+	"""
+	What a board leaves that is leant over on its edge: the one line that the edge cut, deep in the middle of
+	it and less so at either side, where the snow gave.
+	"""
+	picture = np.zeros((size, wide, 4), np.uint8)
+	for row in range(size):
+		for column in range(wide):
+			side = column in (0, wide - 1)
+			picture[row, column] = (*PRESSED, (70 if rng.random() < 0.8 else 45) if side else (150 if rng.random() < 0.85 else 125))
+	return picture
+
+
 def scrape(rng, wide=16, size=8):
 	"""
 	What skis leave that are slid on sideways, or run in deep snow: all of the width of them scraped, in
@@ -103,7 +129,7 @@ def main():
 			Image.fromarray(make(rng), "RGBA").save(OUT / f"{name}_{i}.png", optimize=True)
 			print(f"{name}_{i}.png")
 	# After the others, which are as they were whatever is made here.
-	for name, make in (("snow_track", track), ("snow_scrape", scrape)):
+	for name, make in (("snow_track", track), ("snow_scrape", scrape), ("snow_board", board), ("snow_edge", edge)):
 		Image.fromarray(make(rng), "RGBA").save(OUT / f"{name}.png", optimize=True)
 		print(f"{name}.png")
 

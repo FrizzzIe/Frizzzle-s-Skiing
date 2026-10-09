@@ -28,7 +28,10 @@ public class SkiFabric implements ModInitializer {
 	@Override
 	public void onInitialize() {
 		SkiItems.register();
-		ItemGroupEvents.modifyEntriesEvent(CreativeModeTabs.TOOLS_AND_UTILITIES).register(entries -> entries.accept(SkiItems.SKIS));
+		ItemGroupEvents.modifyEntriesEvent(CreativeModeTabs.TOOLS_AND_UTILITIES).register(entries -> {
+			entries.accept(SkiItems.SKIS);
+			entries.accept(SkiItems.SNOWBOARD);
+		});
 		PayloadTypeRegistry.playC2S().register(SkiStowPayload.TYPE, SkiStowPayload.CODEC);
 		ServerPlayNetworking.registerGlobalReceiver(SkiStowPayload.TYPE, (payload, context) -> SkisItem.toggle(context.player()));
 		PayloadTypeRegistry.playC2S().register(SkiAttitudePayload.TYPE, SkiAttitudePayload.CODEC);

@@ -88,12 +88,24 @@ public final class SkiPhysics {
 	 * it is across the skis that the edges push, which is across the way the skier goes only while the two are
 	 * the same way. With the skis right across there is no turning in it at all, and all of it is stopping.
 	 *
-	 * <p>Slipping faster than {@link #LOOSE} times what the edges hold, they let go, and take off only
+	 * <p>Slipping faster than {@link SkiGear#loose} times what the edges hold, they let go, and take off only
 	 * {@link #DRIFT} of it until the slip is no more than that. So skis that have been thrown out slide for a
 	 * good while, and are had back by pointing them the way the skier goes, or by going slower. Braking sets
 	 * them as hard as they go, which with the skis across is how to stop.
 	 */
-	private static final double GRIP = 0.1, LOOSE = 2.5, DRIFT = 0.55;
+	private static final double GRIP = 0.1, DRIFT = 0.55;
+	/**
+	 * A board is stopped by being put across the way it goes, on the edge that the heels are over, with the
+	 * rider's chest to where they are going: it is swung there this many degrees in a tick for as long as they
+	 * hold back, and back to where they look when they let go. So a touch puts it a part of the way, and takes
+	 * a little off the speed. It is not turned by its edge then as one that is ridden is. The edge scrapes, and
+	 * what scrapes holds back against the way that is gone and not against the way the board points: by all
+	 * that the edge holds with the board right across, and by the less the less of it there is across. Going
+	 * slower than {@link #STILL} there is no way gone to put it across, and it is put across the hill, if that
+	 * is steeper than {@link #FLAT}: where it stands, as skis do, for as long as it is held there.
+	 */
+	static final float SWING = 15;
+	private static final double STILL = 0.03, FLAT = 0.02;
 	/**
 	 * A tick is a long time in a turn, and what the skis are turned by in one is across them all at once, where
 	 * on snow it never would be. So of what that takes out of the speed this much is put back, and what is not
@@ -101,9 +113,7 @@ public final class SkiPhysics {
 	 */
 	private static final double CARVE = 0.9;
 
-	/** Pushing off with the poles: the speed it adds each tick. */
-	private static final double PUSH = 0.02;
-	/** Below this speed a sidestep can be taken. */
+	/** Below this speed a sidestep can be taken. What a push adds each tick is {@link SkiGear#shove}. */
 	private static final double PUSH_SPEED = 0.2;
 	/** Below this speed a push also holds against the slope, so that hills can be climbed. */
 	private static final double CLIMB_SPEED = 0.1;
@@ -151,10 +161,82 @@ public final class SkiPhysics {
 	/** How much of the way to where the player looks the skis turn in a tick, on the ground and in the air. */
 	private static final float FOLLOW = 0.35F, FOLLOW_AIR = 0.5F;
 
+	/**
+	 * A board has two ends, and whichever of them is nearer to where it goes when it comes down is its nose from
+	 * there on: one that comes down pointing further than a right angle from that, by more than an angle of
+	 * this sine, is turned about, and is ridden with the chest to the other side. That much more, for a board
+	 * that was only across its way not to be. On the ground none is turned about, however it goes.
+	 */
+	static final double TAIL_FIRST = 0.26;
+	/**
+	 * Its rider was looking at what is now the tail, and looks round to where they go as a head is turned,
+	 * slowly at first and at the last: in a tick for each so many degrees that there are of it, and in no fewer
+	 * ticks than {@link #LOOK_LEAST} nor more than {@link #LOOK_MOST}.
+	 */
+	private static final float LOOK = 18;
+	private static final int LOOK_LEAST = 4, LOOK_MOST = 12;
+
+	/** Whether a board that goes as given points the wrong way for it: see {@link #TAIL_FIRST}. */
+	static boolean tailFirst(SkiState state, double vx, double vz) {
+		float yaw = state.heading * Mth.DEG_TO_RAD;
+		double going = Math.sqrt(vx * vx + vz * vz);
+		return going >= STILL && -vx * Mth.sin(yaw) + vz * Mth.cos(yaw) < -TAIL_FIRST * going;
+	}
+
+	/**
+	 * How far a rider has to turn their eyes to look along a board that is turned about under them, in degrees
+	 * to the right. They turn them by way of their chest, as a head is turned: but for one who was looking
+	 * round behind their back already, by more than a right angle, for whom it is the shorter way on.
+	 *
+	 * @param looked how far to the right of where the board pointed they looked
+	 * @param chest  which side of that their chest was to, as {@link SkiState#chest} has it
+	 */
+	static float lookRound(float looked, int chest) {
+		looked = Mth.wrapDegrees(looked);
+		return looked * chest < -90 ? Mth.wrapDegrees(180 - looked) : 180 * chest - looked;
+	}
+
+	/** How much of a look round of so many degrees is done when it has been so many ticks on the way. */
+	static float looked(float whole, int ticks) {
+		float done = Mth.clamp(ticks / (float) Mth.clamp(Mth.ceil(Math.abs(whole) / LOOK), LOOK_LEAST, LOOK_MOST), 0, 1);
+		return whole * done * done * (3 - 2 * done);
+	}
+
 	/** How far a skier turns their skis in a tick that point {@code off} degrees from where they look: towards it if positive. */
 	static float turn(float off, boolean airborne) {
 		float limit = airborne ? TURN_AIR : TURN;
 		return Mth.clamp(Mth.wrapDegrees(off) * (airborne ? FOLLOW_AIR : FOLLOW), -limit, limit);
+	}
+
+	/**
+	 * How far a board that is held back is swung in a tick, to be across the way it goes or the hill it stands
+	 * on: see {@link #SWING}. How far across is by how hard it is held back, which the sticks of a radio say,
+	 * and it is to the side that has the rider's chest to where they go, whichever way about they ride it.
+	 */
+	static float swing(SkiState state, double vx, double vz) {
+		double wayX = vx, wayZ = vz;
+		if (vx * vx + vz * vz < STILL * STILL) {
+			wayX = -state.gradX;
+			wayZ = -state.gradZ;
+			if (!state.contact || wayX * wayX + wayZ * wayZ < FLAT * FLAT) {
+				return 0;
+			}
+		}
+		float way = (float) Math.atan2(-wayX, wayZ) * Mth.RAD_TO_DEG;
+		return Mth.clamp(Mth.wrapDegrees(way - 90 * state.chest * Mth.clamp(state.plough, 0, 1) - state.heading), -SWING, SWING);
+	}
+
+	/**
+	 * The speed that the edge of a board takes off in a tick, which is put so far across the way it goes to
+	 * stop: see {@link #SWING}.
+	 *
+	 * @param along  the speed the way the board points
+	 * @param across the speed across it
+	 * @param grip   the most that its edge holds in a tick, on what it is on
+	 */
+	static double scrape(double along, double across, double grip) {
+		double going = Math.sqrt(along * along + across * across);
+		return going > 0 ? Math.min(going, grip * Math.abs(across) / going) : 0;
 	}
 
 	/**
@@ -257,6 +339,7 @@ public final class SkiPhysics {
 			state.rolled = flipped(state.wheel);
 			state.spun = spun(state.twist);
 			state.corked = Math.abs(state.askew) < CORKED ? 0 : state.askew > 0 ? 1 : -1;
+			state.rode = state.gear.across ? state.chest : 0;
 		}
 		state.flip = state.wheel = state.twist = 0;
 		state.spin = state.wheeling = state.yawing = 0;
@@ -310,7 +393,8 @@ public final class SkiPhysics {
 		Vec3 velocity = player.getDeltaMovement();
 		double vx = velocity.x, vz = velocity.z;
 		// As fast as they go into the tick, they are held up on water for all of it, or for none.
-		state.floats = vx * vx + vz * vz >= SKIM * SKIM;
+		SkiGear gear = state.wear(player);
+		state.floats = vx * vx + vz * vz >= gear.skim * gear.skim;
 
 		if (!state.running) {
 			state.heading = player.getYRot();
@@ -328,6 +412,8 @@ public final class SkiPhysics {
 			state.twist = state.yawing = 0;
 			state.levelYaw = 0;
 			state.attitude.set(SkiAttitude.upright(state.heading));
+			state.chest = 1;
+			state.lookRound = 0;
 			state.askew = 0;
 			state.gather = 0;
 			state.aloft = 0;
@@ -373,11 +459,20 @@ public final class SkiPhysics {
 		}
 
 		// The skis turn towards where the player looks, as fast as the skier can turn them. They were slipping
-		// sideways this fast before that.
+		// sideways this fast before that. A board that is held back is put across instead, wherever its rider looks.
+		boolean forward = input.z > 1.0E-3, back = input.z < -1.0E-3, stopping = gear.across && back && !state.airborne;
 		double speed = Math.sqrt(vx * vx + vz * vz);
 		float was = state.heading * Mth.DEG_TO_RAD;
 		double carried = Math.abs(vx * Mth.cos(was) + vz * Mth.sin(was));
-		float turn = turn(player.getYRot() - state.heading, state.airborne);
+		// One whose board was turned about under them looks round to where it goes, and it waits for them there.
+		if (state.lookRound != 0) {
+			float left = state.lookWhole - looked(state.lookWhole, ++state.lookTicks), look = state.lookRound - left;
+			state.lookRound = left;
+			player.setYRot(player.getYRot() + look);
+			player.yHeadRot += look;
+			state.looked(player, look);
+		}
+		float turn = stopping ? swing(state, vx, vz) : turn(player.getYRot() + state.lookRound - state.heading, state.airborne);
 		state.heading += turn;
 		state.turn = turn;
 		float yaw = state.heading * Mth.DEG_TO_RAD;
@@ -396,7 +491,6 @@ public final class SkiPhysics {
 			state.askew = 0;
 		}
 
-		boolean forward = input.z > 1.0E-3, back = input.z < -1.0E-3;
 		SkiTerrain.Surface surface = state.surface;
 		boolean poled = state.poling;
 		state.poling = false;
@@ -438,10 +532,17 @@ public final class SkiPhysics {
 			double weight = 1 / Math.sqrt(1 + state.gradX * state.gradX + state.gradZ * state.gradZ);
 			double slipping = Math.abs(across), grip = GRIP * surface.grip * weight;
 			state.skid = slipping;
-			state.drifting |= slipping > LOOSE * grip;
+			state.drifting |= slipping > gear.loose * grip;
 			double holds = state.drifting && !back ? DRIFT * grip : grip;
 			state.drifting &= slipping > holds;
 			double took = Math.min(slipping, holds), carved = 0;
+			if (stopping) {
+				// Put across to stop, the edge scrapes: see SWING.
+				double going = Math.sqrt(along * along + across * across), off = scrape(along, across, grip);
+				took = going > 0 ? off * slipping / going : 0;
+				along -= going > 0 ? off * along / going : 0;
+				state.braking = going > 0.05;
+			}
 			// What the hill put across the skis the skier stands to as they stand on a hill, and leans against the rest.
 			state.held = across - turned - Math.copySign(took, across);
 			across -= Math.copySign(took, across);
@@ -455,11 +556,13 @@ public final class SkiPhysics {
 
 			if (forward) {
 				// A stroke of the poles takes the arms that a tuck folds away, and hands with a pole in them.
-				int poles = state.tucking ? 0 : (SkiState.pole(player, InteractionHand.MAIN_HAND) ? 1 : 0) + (SkiState.pole(player, InteractionHand.OFF_HAND) ? 1 : 0);
+				int poles = state.tucking || !gear.poles ? 0 : (SkiState.pole(player, InteractionHand.MAIN_HAND) ? 1 : 0) + (SkiState.pole(player, InteractionHand.OFF_HAND) ? 1 : 0);
 				boolean strokes = surface.stroke > 0 && poles > 0 && along < (poled ? POLE_SPEED : POLE_SPEED - POLE_SLACK);
-				if (surface.push > 0 && along < surface.push) {
-					along = Math.min(surface.push, along + PUSH + (along < CLIMB_SPEED ? Math.max(0, -pull) * Math.min(1, surface.grip) : 0));
-					state.poling = !state.tucking;
+				// With poles, or with a foot out of its binding: as fast as that gets anybody, and no faster.
+				double most = surface.push * gear.push;
+				if (most > 0 && along < most) {
+					along = Math.min(most, along + gear.shove + (gear.climbs && along < CLIMB_SPEED ? Math.max(0, -pull) * Math.min(1, surface.grip) : 0));
+					state.poling = gear.poles && !state.tucking;
 				}
 				if (strokes) {
 					// Pushed on for as long as the poles are in the ground, which is the less of a tick the faster it goes by.
@@ -469,13 +572,13 @@ public final class SkiPhysics {
 					// On water a skier stands back to keep the tips of their skis up, and tucks only if they say so.
 					if (!state.radioControlled && !surface.fluid()) state.tucking |= along > TUCK_SPEED;
 				}
-			} else if (back) {
+			} else if (back && !gear.across) {
 				// A snowplough: it holds back as hard as there is for it to bite on, and has the hill to hold back with that.
 				double fast = Math.abs(along), bite = Math.min(1, surface.grip) * weight;
 				state.braking = fast > 0.05;
 				along -= Math.copySign(Math.min(fast, (BRAKE + BRAKE_SHARE * fast) * bite * Mth.clamp(state.plough, 0, 1)), along);
 			}
-			if (Math.abs(input.x) > 1.0E-3 && Math.abs(along) < PUSH_SPEED && Math.abs(across) < SIDESTEP) {
+			if (gear.sidesteps && Math.abs(input.x) > 1.0E-3 && Math.abs(along) < PUSH_SPEED && Math.abs(across) < SIDESTEP) {
 				across = -Math.signum(input.x) * SIDESTEP;
 			}
 
@@ -484,7 +587,7 @@ public final class SkiPhysics {
 			speed = Math.sqrt(vx * vx + vz * vz);
 			if (speed > 0) {
 				double slowed = Math.max(0, speed - surface.friction);
-				slowed -= (state.tucking ? DRAG_TUCK : DRAG) * surface.drag * slowed * slowed * slowed;
+				slowed -= (state.tucking ? gear.tuck : DRAG) * gear.drag(surface) * slowed * slowed * slowed;
 				double fall = (pullX * vx + pullZ * vz) / speed, lost = speed - slowed;
 				if (fall > 0 && lost > fall) {
 					slowed = speed - fall - (lost - fall) * (1 - EASE * Math.min(1, fall / GENTLE));
@@ -642,6 +745,11 @@ public final class SkiPhysics {
 			if (state.airborne) {
 				land(state);
 				state.landFacing(player);
+				if (gear.across && tailFirst(state, vx, vz)) {
+					state.lookRound = state.lookWhole = lookRound(player.getYRot() - state.heading, state.chest);
+					state.lookTicks = 0;
+					state.turnAbout(player);
+				}
 				if (state.crashed) {
 					// Down on anything but the skis: a fall, and the skier picks themselves up out of it.
 					state.impact = Math.max(state.impact, 0.8F);

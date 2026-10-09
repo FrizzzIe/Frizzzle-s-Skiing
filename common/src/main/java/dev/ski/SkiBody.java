@@ -119,6 +119,23 @@ public final class SkiBody {
 		aloft = 0;
 	}
 
+	/**
+	 * Has the body be seen from the other end of what it stands on, without moving any of it: what was forward
+	 * and to the right of that is back and to the left of it now.
+	 */
+	public void reverse() {
+		for (Spring spring : new Spring[] {upper, fore, bank, windOver, windSide}) {
+			spring.at = -spring.at;
+			spring.was = -spring.was;
+			spring.speed = -spring.speed;
+		}
+		lean = -lean;
+		leanO = -leanO;
+		pitching = -pitching;
+		pitchingO = -pitchingO;
+		rolling = -rolling;
+	}
+
 	/** Moves the body a tick on. */
 	public void tick(Seen seen) {
 		boolean air = seen.skiing && seen.airborne, snow = seen.skiing && !seen.airborne;

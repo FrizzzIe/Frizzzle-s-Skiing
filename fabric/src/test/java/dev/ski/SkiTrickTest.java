@@ -83,6 +83,31 @@ class SkiTrickTest {
 	}
 
 	@Test
+	void attitudePayloadSaysWhichWayAboutABoardIsRiddenAndOneFromBeforeThereWereBoardsIsStillRead() {
+		FriendlyByteBuf buffer = new FriendlyByteBuf(Unpooled.buffer());
+		try {
+			Quaternionf attitude = SkiAttitude.upright(-40);
+			for (boolean switched : new boolean[] {true, false}) {
+				SkiAttitudePayload.CODEC.encode(buffer, new SkiAttitudePayload(7, attitude, switched));
+				SkiAttitudePayload decoded = SkiAttitudePayload.CODEC.decode(buffer);
+				assertEquals(switched, decoded.switched());
+				assertEquals(0, SkiAttitude.difference(attitude, decoded.rotation()), EXACT);
+				assertEquals(0, buffer.readableBytes());
+			}
+			assertFalse(new SkiAttitudePayload(7, attitude).switched());
+			buffer.writeVarInt(7);
+			buffer.writeFloat(attitude.x).writeFloat(attitude.y).writeFloat(attitude.z).writeFloat(attitude.w);
+			SkiAttitudePayload old = SkiAttitudePayload.CODEC.decode(buffer);
+			assertEquals(7, old.skier());
+			assertFalse(old.switched());
+			assertEquals(0, SkiAttitude.difference(attitude, old.rotation()), EXACT);
+			assertEquals(0, buffer.readableBytes());
+		} finally {
+			buffer.release();
+		}
+	}
+
+	@Test
 	void attitudePayloadCarriesTheWholeRotation() {
 		FriendlyByteBuf buffer = new FriendlyByteBuf(Unpooled.buffer());
 		try {

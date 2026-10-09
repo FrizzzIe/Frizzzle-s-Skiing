@@ -58,7 +58,7 @@ public class SkiNeoForge {
 	}
 
 	private static void registerPayloads(RegisterPayloadHandlersEvent event) {
-		PayloadRegistrar registrar = event.registrar("2");
+		PayloadRegistrar registrar = event.registrar("3");
 		registrar.playToServer(SkiStowPayload.TYPE, SkiStowPayload.CODEC, (payload, context) -> SkisItem.toggle(context.player()));
 		registrar.playBidirectional(SkiAttitudePayload.TYPE, SkiAttitudePayload.CODEC, new DirectionalPayloadHandler<>(
 				(payload, context) -> payload.seen(context.player().level()),
@@ -100,6 +100,7 @@ public class SkiNeoForge {
 	private static void fillTabs(BuildCreativeModeTabContentsEvent event) {
 		if (event.getTabKey() == CreativeModeTabs.TOOLS_AND_UTILITIES) {
 			event.accept(SkiItems.SKIS);
+			event.accept(SkiItems.SNOWBOARD);
 		}
 	}
 }

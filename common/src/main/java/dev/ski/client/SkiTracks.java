@@ -7,6 +7,7 @@ import java.util.WeakHashMap;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 
 import dev.ski.Ski;
+import dev.ski.SkiGear;
 import dev.ski.SkiState;
 import dev.ski.SkiTerrain;
 import net.minecraft.client.Camera;
@@ -29,7 +30,9 @@ import net.minecraft.world.phys.shapes.VoxelShape;
 
 /**
  * The tracks that skis leave in snow: two lines where they ran straight, and all of the width that they
- * scraped where they were slid on sideways, or braked with, or ran deep.
+ * scraped where they were slid on sideways, or braked with, or ran deep. A board leaves the one band that it
+ * is wide, the line that its edge cuts where it was leant over on that, and all of its length where it was put
+ * across.
  *
  * <p>A track is laid a stretch at a time behind the skier, each stretch joined to the last, and lies flat on
  * the snow that is seen there. Where that is not all of a height, the stretch is cut along the sides of the
@@ -40,7 +43,7 @@ import net.minecraft.world.phys.shapes.VoxelShape;
  * that is thrown, it is this client's own, and there is less of it the less the player wants of particles.
  */
 final class SkiTracks {
-	private static final ResourceLocation RUN = Ski.id("snow_track"), SCRAPED = Ski.id("snow_scrape");
+	private static final ResourceLocation RUN = Ski.id("snow_track"), SCRAPED = Ski.id("snow_scrape"), BOARD_RUN = Ski.id("snow_board"), BOARD_CUT = Ski.id("snow_edge");
 
 	/** A stretch of track is this long at the least, in blocks: a skier who goes slowly lays one in several ticks. */
 	private static final double STRETCH = 0.6;
@@ -51,6 +54,14 @@ final class SkiTracks {
 	 * altogether; how wide a snowplough is and a trench in deep snow; and the widest that a track gets.
 	 */
 	private static final double PAIR = 0.5, SKIS = 1.5, PLOUGHED = 1.2, TRENCH = 0.7, WIDEST = 1.8;
+	/** How wide a board is, and how long, and how wide the trench is that it leaves in deep snow. */
+	private static final double BOARD = 0.42, BOARD_LONG = 1.7, BOARD_TRENCH = 0.6;
+	/**
+	 * A board that is leant over runs on the one edge of it, and what that cuts is no wider than this: all of
+	 * the way there from {@link #CARVED} degrees of lean on, and none of it up to {@link #FLAT}.
+	 */
+	private static final double CUT = 0.1;
+	private static final float FLAT = 5, CARVED = 22;
 	/** Skis that go sideways by less than this much of the way that they go leave two clean lines. */
 	private static final double CLEAN = 0.12;
 	/** How far over the snow a track is drawn, not to be in it: as far as the game draws a shadow. */
@@ -112,6 +123,16 @@ final class SkiTracks {
 		}
 		Trail trail = TRAILS.computeIfAbsent(player, whose -> new Trail());
 		double stepX = x - player.xo, stepZ = z - player.zo, step = Math.sqrt(stepX * stepX + stepZ * stepZ);
+		float yaw = state.heading * Mth.DEG_TO_RAD;
+		boolean board = state.gear == SkiGear.BOARD;
+		// What a board is on the snow with is the less of it the further it is leant over, and is to that side of its rider.
+		float leant = board ? state.roll(1) : 0;
+		double runs = board ? Mth.lerp(Mth.clamp((Math.abs(leant) - FLAT) / (CARVED - FLAT), 0, 1), BOARD, CUT) : PAIR;
+		if (board && runs < BOARD) {
+			double aside = Math.signum(leant) * (BOARD - runs) / 2;
+			x -= Mth.cos(yaw) * aside;
+			z -= Mth.sin(yaw) * aside;
+		}
 		// A track goes on from where it was only if the skier has been on the snow since.
 		boolean goes = trail.tick == player.tickCount - 1 && step < PUT;
 		trail.tick = player.tickCount;
@@ -122,7 +143,6 @@ final class SkiTracks {
 			trail.braked = false;
 			return;
 		}
-		float yaw = state.heading * Mth.DEG_TO_RAD;
 		trail.slid += Math.abs(stepX * Mth.cos(yaw) + stepZ * Mth.sin(yaw));
 		trail.braked |= state.braking;
 		double alongX = x - trail.x, alongZ = z - trail.z, length = Math.sqrt(alongX * alongX + alongZ * alongZ);
@@ -132,9 +152,11 @@ final class SkiTracks {
 
 		// Skis that go sideways scrape as much of their length as they go so.
 		boolean deep = surface == SkiTerrain.Surface.POWDER;
-		double slips = Math.min(1, trail.slid / length);
-		double wide = Math.max(slips < CLEAN ? PAIR : Math.min(WIDEST, PAIR + SKIS * slips), Math.max(trail.braked ? PLOUGHED : 0, deep ? TRENCH : 0));
-		boolean clean = wide <= PAIR && trail.wide <= PAIR;
+		double slips = Math.min(1, trail.slid / length), narrow = board ? BOARD : PAIR;
+		// A board has no snowplough: it brakes by going sideways, which is seen in how far it went so.
+		double wide = board ? Math.max(Math.min(BOARD_LONG, runs + BOARD_LONG * Math.max(0, slips - CLEAN)), deep ? BOARD_TRENCH : 0)
+				: Math.max(slips < CLEAN ? PAIR : Math.min(WIDEST, PAIR + SKIS * slips), Math.max(trail.braked ? PLOUGHED : 0, deep ? TRENCH : 0));
+		boolean clean = wide <= narrow && trail.wide <= narrow;
 		// It ends across the way that the skier goes now, and begins where the last stretch ended.
 		double half = wide / 2, acrossX = step > 1.0E-4 ? -stepZ / step * half : -alongZ / length * half, acrossZ = step > 1.0E-4 ? stepX / step * half : alongX / length * half;
 		double leftX = x + acrossX, leftZ = z + acrossZ, rightX = x - acrossX, rightZ = z - acrossZ;
@@ -148,7 +170,7 @@ final class SkiTracks {
 			rightZ = z - acrossZ;
 			whole(trail.x + acrossX, trail.z + acrossZ, leftX, leftZ, rightX, rightZ, trail.x - acrossX, trail.z - acrossZ);
 		}
-		TextureAtlasSprite sprite = sheet.getSprite(clean ? RUN : SCRAPED);
+		TextureAtlasSprite sprite = sheet.getSprite(!clean ? SCRAPED : !board ? RUN : Math.max(wide, trail.wide) * 2 <= BOARD ? BOARD_CUT : BOARD_RUN);
 		// Without its picture there is nothing that would pass for a track.
 		if (!sprite.contents().name().equals(MissingTextureAtlasSprite.getLocation())) {
 			lay(level, sprite, y, deep ? THICK_DEEP : THICK, Math.max(1, (int) (STAYS * share)));

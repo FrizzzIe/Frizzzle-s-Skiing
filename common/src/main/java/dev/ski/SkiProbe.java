@@ -366,7 +366,7 @@ public final class SkiProbe {
 			throw new IllegalStateException("Attitude relay did not replace sender ID and normalize rotation");
 		}
 		state.skiing = true;
-		state.acceptAttitude(relayed.rotation());
+		state.acceptAttitude(relayed.rotation(), relayed.switched());
 		state.tick(player);
 		if (SkiAttitude.difference(original, state.attitude(1)) > 0.01F) {
 			throw new IllegalStateException("Remote player did not draw its received attitude");

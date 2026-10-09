@@ -48,6 +48,12 @@ public abstract class HumanoidModelMixin<T extends LivingEntity> extends Ageable
 	public HumanoidModel.ArmPose rightArmPose;
 	@Shadow
 	public HumanoidModel.ArmPose leftArmPose;
+	/**
+	 * How far the head of one who stands across a board turns from their chest, in radians: over the shoulder
+	 * that is to the nose, which is where they go and a little past it, and the other way.
+	 */
+	@Unique
+	private static final float OVER_SHOULDER = 1.9F, ACROSS_CHEST = 1;
 	/** Whether the body and head were last put where nothing but this puts them, and so are there still. */
 	@Unique
 	private boolean ski$leant;
@@ -78,9 +84,19 @@ public abstract class HumanoidModelMixin<T extends LivingEntity> extends Ageable
 		body.x = head.x = stance.neckX();
 		body.y = Mth.lerp(amount, body.y, stance.neckY());
 		head.y = Mth.lerp(amount, head.y, stance.neckY());
-		// The eyes stay on where the skier is going, whichever way the body under them leans and points.
-		head.xRot = Mth.clamp(head.xRot - SkiPose.lean(player, partialTick) * Mth.DEG_TO_RAD + stance.headX(), -1.5F, 1.5F);
-		head.yRot = Mth.lerp(amount, head.yRot, Mth.clamp(head.yRot + stance.headY(), -1.3F, 1.3F));
+		// The eyes stay on where the skier is going, whichever way the body under them leans and points. On a board
+		// that is off to one side of them, and they look over that shoulder: it is from where the eyes are turned to
+		// that they are nodded, and so it is by what there is of each lean that way that they are held up against it.
+		float sideways = SkiPose.sideways(player, partialTick), under = SkiPose.lean(player, partialTick);
+		if (sideways != 0) {
+			under = under * Mth.cos(head.yRot) + SkiPose.roll(player, partialTick) * Mth.sin(head.yRot);
+		}
+		head.xRot = Mth.clamp(head.xRot - under * Mth.DEG_TO_RAD + stance.headX(), -1.5F, 1.5F);
+		// Which shoulder that is goes by which end of the board leads, and after that was turned about it is on its way from the one to the other.
+		float nose = (1 + SkiState.of(player).lead(partialTick)) / 2;
+		head.yRot = sideways != 0 ? Mth.clamp(Mth.wrapDegrees((head.yRot + stance.headY() + sideways) * Mth.RAD_TO_DEG) * Mth.DEG_TO_RAD,
+				-Mth.lerp(nose, ACROSS_CHEST, OVER_SHOULDER), Mth.lerp(nose, OVER_SHOULDER, ACROSS_CHEST))
+				: Mth.lerp(amount, head.yRot, Mth.clamp(head.yRot + stance.headY(), -1.3F, 1.3F));
 		head.zRot = stance.headZ();
 		hat.copyFrom(head);
 		ski$leant = true;
@@ -88,11 +104,11 @@ public abstract class HumanoidModelMixin<T extends LivingEntity> extends Ageable
 		ski$leg(rightLeg, stance, 1, stance.hipRight(), stance.kneeRight());
 		ski$leg(leftLeg, stance, -1, stance.hipLeft(), stance.kneeLeft());
 		boolean busy = attackTime > 0 || player.isUsingItem();
-		boolean right = player.getMainArm() == HumanoidArm.RIGHT;
+		boolean right = player.getMainArm() == HumanoidArm.RIGHT, poles = SkiState.of(player).gear.poles;
 		ski$arm(rightArm, stance, 1, busy || rightArmPose != HumanoidModel.ArmPose.EMPTY && rightArmPose != HumanoidModel.ArmPose.ITEM,
-				SkiState.pole(player, right ? InteractionHand.MAIN_HAND : InteractionHand.OFF_HAND));
+				poles && SkiState.pole(player, right ? InteractionHand.MAIN_HAND : InteractionHand.OFF_HAND));
 		ski$arm(leftArm, stance, -1, busy || leftArmPose != HumanoidModel.ArmPose.EMPTY && leftArmPose != HumanoidModel.ArmPose.ITEM,
-				SkiState.pole(player, right ? InteractionHand.OFF_HAND : InteractionHand.MAIN_HAND));
+				poles && SkiState.pole(player, right ? InteractionHand.OFF_HAND : InteractionHand.MAIN_HAND));
 	}
 
 	@Unique

@@ -436,6 +436,25 @@ class SkiRadioTest {
 		assertEquals("message.ski.and", key(SkiClient.trick(0, 1, 360, -1)));
 	}
 
+	@Test
+	void aBoardIsTurnedRoundFrontsideOrBacksideByWhereTheChestIsAndSwitchByOneWhoRodeItSo() {
+		// With the chest to the right, it is turning to the left that has it face down the hill first.
+		assertEquals("message.ski.frontside", key(SkiClient.trick(0, 0, -180, 0, 1)));
+		assertEquals("message.ski.backside", key(SkiClient.trick(0, 0, 360, 0, 1)));
+		for (int spun : new int[] {-540, 180}) {
+			Component told = SkiClient.trick(0, 0, spun, 0, -1);
+			assertEquals("message.ski.switch", key(told));
+			Component turned = (Component) ((TranslatableContents) told.getContents()).getArgs()[0];
+			assertEquals(spun > 0 ? "message.ski.frontside" : "message.ski.backside", key(turned));
+		}
+		assertEquals("message.ski.switch", key(SkiClient.trick(1, 0, 0, 1, -1)));
+		assertEquals("message.ski.front_flip", key(SkiClient.trick(1, 0, 0, 1, 1)));
+		assertEquals("message.ski.misty", key(SkiClient.trick(1, 0, 540, 1, 1)));
+		// Nothing is not made something by having been ridden into switch, and skis are turned round as ever.
+		assertNull(SkiClient.trick(0, 0, 0, 0, -1));
+		assertEquals("message.ski.spin", key(SkiClient.trick(0, 0, 180, 0, 0)));
+	}
+
 	private static String key(Component told) {
 		assertNotNull(told);
 		return ((TranslatableContents) told.getContents()).getKey();

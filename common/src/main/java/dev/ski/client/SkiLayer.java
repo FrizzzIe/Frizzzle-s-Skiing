@@ -3,6 +3,7 @@ package dev.ski.client;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 
+import dev.ski.SkiGear;
 import dev.ski.SkiState;
 import dev.ski.SkisItem;
 import net.minecraft.client.model.PlayerModel;
@@ -14,7 +15,7 @@ import net.minecraft.client.renderer.entity.layers.RenderLayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.HumanoidArm;
 
-/** The skis on a player's feet, and the poles in their hands. */
+/** The skis on a player's feet, and the poles in their hands; or the board under both feet, which has no poles to it. */
 public class SkiLayer extends RenderLayer<AbstractClientPlayer, PlayerModel<AbstractClientPlayer>> {
 	public SkiLayer(RenderLayerParent<AbstractClientPlayer, PlayerModel<AbstractClientPlayer>> parent) {
 		super(parent);
@@ -27,8 +28,13 @@ public class SkiLayer extends RenderLayer<AbstractClientPlayer, PlayerModel<Abst
 			return;
 		}
 		SkiPose stance = SkiPose.of(player, partialTick);
-		VertexConsumer consumer = buffers.getBuffer(SkiModel.renderType());
 		PlayerModel<AbstractClientPlayer> model = getParentModel();
+		if (SkiGear.of(player) == SkiGear.BOARD) {
+			SkiModel.renderBoard(pose, buffers.getBuffer(SkiModel.boardRenderType()), light, model.rightLeg, model.leftLeg, stance.skiPitch());
+			SkiModel.playerDrawn(player);
+			return;
+		}
+		VertexConsumer consumer = buffers.getBuffer(SkiModel.renderType());
 		render(pose, consumer, light, model.rightLeg, -stance.toeIn(), stance.skiPitch());
 		render(pose, consumer, light, model.leftLeg, stance.toeIn(), stance.skiPitch());
 		SkiModel.playerDrawn(player);

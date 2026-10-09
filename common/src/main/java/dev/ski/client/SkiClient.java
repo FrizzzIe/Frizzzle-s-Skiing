@@ -51,6 +51,7 @@ public final class SkiClient {
 	public static Consumer<SkiAttitudePayload> tell;
 	private static final Quaternionf told = new Quaternionf();
 	private static SkiState toldBy;
+	private static int toldChest;
 	/** Resend periodically so a player newly tracking us gets our current attitude even when it is held still. */
 	private static final float CHANGED = 0.1F;
 	private static final int RESEND = 20;
@@ -118,6 +119,25 @@ public final class SkiClient {
 	 */
 	@Nullable
 	static Component trick(int flips, int rolls, int spun, int corked) {
+		return trick(flips, rolls, spun, corked, 0);
+	}
+
+	/**
+	 * What the rider of a board is told that they landed, and a skier too. A board is turned round frontside or
+	 * backside, which is with the chest or the back the first to face down the way gone: and so by which side
+	 * of the board the chest is to, as much as by which way it was turned. One who rode into it the other way
+	 * about than they set off did it switch.
+	 *
+	 * @param rode which side of the board the chest was to: 1 for the right of where it went, -1 for the left, and 0 on skis
+	 */
+	@Nullable
+	static Component trick(int flips, int rolls, int spun, int corked, int rode) {
+		Component told = named(flips, rolls, spun, corked, rode);
+		return told == null || rode >= 0 ? told : Component.translatable("message.ski.switch", told);
+	}
+
+	@Nullable
+	private static Component named(int flips, int rolls, int spun, int corked, int rode) {
 		int round = Math.abs(spun);
 		if (flips != 0 && rolls == 0 && round > 0) {
 			// Over and round at once.
@@ -137,7 +157,7 @@ public final class SkiClient {
 			told = told == null ? rolled : Component.translatable("message.ski.and", told, rolled);
 		}
 		if (round > 0) {
-			Component turned = Component.translatable("message.ski.spin", round);
+			Component turned = Component.translatable(rode == 0 ? "message.ski.spin" : spun * rode < 0 ? "message.ski.frontside" : "message.ski.backside", round);
 			told = told == null ? turned : Component.translatable("message.ski.and", told, turned);
 		}
 		return told;
@@ -157,10 +177,11 @@ public final class SkiClient {
 	/** Called at the end of each tick of a player seen skiing. */
 	private static void tick(Player player, SkiState state) {
 		if (player.isLocalPlayer() && tell != null) {
-			if (toldBy != state || player.tickCount % RESEND == 0 || SkiAttitude.difference(state.attitude, told) >= CHANGED) {
-				tell.accept(new SkiAttitudePayload(player.getId(), state.attitude));
+			if (toldBy != state || toldChest != state.chest || player.tickCount % RESEND == 0 || SkiAttitude.difference(state.attitude, told) >= CHANGED) {
+				tell.accept(new SkiAttitudePayload(player.getId(), state.attitude, state.chest < 0));
 				told.set(state.attitude);
 				toldBy = state;
+				toldChest = state.chest;
 			}
 		}
 		if (player.isLocalPlayer() && SkiSounds.over(wind)) {
@@ -198,7 +219,7 @@ public final class SkiClient {
 			level.playLocalSound(x, y, z, SoundEvents.PLAYER_BIG_FALL, SoundSource.PLAYERS, 0.8F, 0.8F + random.nextFloat() * 0.2F, false);
 		}
 		if (player.isLocalPlayer()) {
-			Component did = state.crashed ? Component.translatable("message.ski.crashed") : trick(state.landed, state.rolled, state.spun, state.corked);
+			Component did = state.crashed ? Component.translatable("message.ski.crashed") : trick(state.landed, state.rolled, state.spun, state.corked, state.rode);
 			if (did != null) {
 				player.displayClientMessage(did, true);
 			}

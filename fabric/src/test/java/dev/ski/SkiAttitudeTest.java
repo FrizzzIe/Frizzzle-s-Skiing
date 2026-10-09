@@ -243,10 +243,10 @@ class SkiAttitudeTest {
 
 	@Test
 	void incomingAttitudesAreFiniteAndNormalized() {
-		rotation(new Quaternionf(), new SkiAttitudePayload(1, Float.NaN, 0, 0, 1).rotation());
-		rotation(new Quaternionf(), new SkiAttitudePayload(1, 0, Float.POSITIVE_INFINITY, 0, 1).rotation());
-		rotation(new Quaternionf(), new SkiAttitudePayload(1, 0, 0, 0, 0).rotation());
-		Quaternionf large = new SkiAttitudePayload(1, Float.MAX_VALUE, -Float.MAX_VALUE, Float.MAX_VALUE, Float.MAX_VALUE).rotation();
+		rotation(new Quaternionf(), new SkiAttitudePayload(1, Float.NaN, 0, 0, 1, false).rotation());
+		rotation(new Quaternionf(), new SkiAttitudePayload(1, 0, Float.POSITIVE_INFINITY, 0, 1, false).rotation());
+		rotation(new Quaternionf(), new SkiAttitudePayload(1, 0, 0, 0, 0, false).rotation());
+		Quaternionf large = new SkiAttitudePayload(1, Float.MAX_VALUE, -Float.MAX_VALUE, Float.MAX_VALUE, Float.MAX_VALUE, false).rotation();
 		assertEquals(1, large.lengthSquared(), EXACT);
 		assertTrue(Float.isFinite(SkiAttitude.tilt(large)));
 		Quaternionf expected = SkiAttitude.upright(47);

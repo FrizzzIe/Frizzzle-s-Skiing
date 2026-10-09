@@ -122,6 +122,18 @@ public final class SkiRoute {
 	private static final int SETTLES = 64;
 	/** For how long at a time, in nanoseconds, a server looks at the country for a plan. */
 	private static final long SLICE = 3_000_000;
+	/**
+	 * Whether whoever plays here has the map open to look over, and would sooner have it drawn than have the
+	 * game run smoothly behind it: the country is looked at then for {@link #HURRIED} at a time, however little
+	 * was asked for. It is the game that is played here that says so, to itself and to a server that it runs;
+	 * one that runs for others is never told, and keeps to what it was asked.
+	 */
+	public static volatile boolean hurried;
+	/**
+	 * For how long at a time, in nanoseconds, the country is looked at behind an open map: most of a tick,
+	 * and not all of one, or ticks would fall behind each other and the map itself could not be closed.
+	 */
+	private static final long HURRIED = 30_000_000;
 	/** A way from one place to another is planned in the country between them and this far to every side of them at the least, in blocks. */
 	private static final int AROUND = 96;
 	/**
@@ -456,13 +468,18 @@ public final class SkiRoute {
 	 * @param later runs what it is given on the thread that the world belongs to, some time after this
 	 * @return what will be the country, when all that can be told of it has been
 	 */
+	/** For how long, in nanoseconds, the country is looked at when it is asked to be for this long. */
+	static long slice(long nanos) {
+		return hurried ? Math.max(nanos, HURRIED) : nanos;
+	}
+
 	static CompletableFuture<Ground> made(ServerLevel level, Ground country, Executor later) {
 		Guess guess = Guess.of(level);
 		CompletableFuture<Ground> made = new CompletableFuture<>();
 		new Runnable() {
 			@Override
 			public void run() {
-				if (!country.survey(level, System.nanoTime() + SLICE)) {
+				if (!country.survey(level, System.nanoTime() + slice(SLICE))) {
 					later.execute(this);
 					return;
 				}
@@ -511,10 +528,13 @@ public final class SkiRoute {
 			this.wish = wish;
 		}
 
-		/** Goes on with it, looking at the country for no longer than this many nanoseconds, and says whether it is done. */
+		/**
+		 * Goes on with it, looking at the country for no longer than this many nanoseconds, or than it may be
+		 * behind an open {@linkplain SkiRoute#hurried map}, and says whether it is done.
+		 */
 		public boolean look(Level level, long nanos) {
 			if (found == null) {
-				if (!country.survey(level, System.nanoTime() + Math.min(nanos, 1_000_000_000L))) {
+				if (!country.survey(level, System.nanoTime() + slice(Math.min(nanos, 1_000_000_000L)))) {
 					return false;
 				}
 				found = CompletableFuture.supplyAsync(() -> find(country, x, y, z, speed, plan, wish), Util.backgroundExecutor());
@@ -558,7 +578,7 @@ public final class SkiRoute {
 		/** Waiting only affects the fallback; disk reading and live sampling proceed meanwhile. */
 		public boolean look(Level level, long nanos, boolean waiting) {
 			if (sampled == null) {
-				if (!country.survey(level, System.nanoTime() + Math.min(nanos, 1_500_000L))) return false;
+				if (!country.survey(level, System.nanoTime() + slice(Math.min(nanos, 1_500_000L)))) return false;
 				sampled = CompletableFuture.runAsync(() -> {
 					try (source) {
 						saved = country.cached(source, cancelled::get);

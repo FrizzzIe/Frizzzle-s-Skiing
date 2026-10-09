@@ -326,6 +326,8 @@ public final class SkiMap {
 				minecraft.setScreen(new SkiMapScreen());
 			}
 		}
+		// With the map open there is nothing behind it to be kept smooth, and the country is looked at as fast as it can be.
+		SkiRoute.hurried = minecraft.screen instanceof SkiMapScreen;
 		collect(player);
 		NEAR.age++;
 		WIDE.age++;
@@ -390,6 +392,7 @@ public final class SkiMap {
 		cancelRequest();
 		NEAR.clear();
 		WIDE.clear();
+		SkiRoute.hurried = false;
 		if (session != null) { session.active = false; saving = session.flush(); }
 		session = null;
 		level = null;

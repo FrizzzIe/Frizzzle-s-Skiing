@@ -9,6 +9,7 @@ import com.mojang.math.Axis;
 
 import dev.ski.SkiAttitude;
 import dev.ski.SkiBody;
+import dev.ski.SkiGear;
 import dev.ski.SkiState;
 import net.minecraft.client.Minecraft;
 import net.minecraft.util.Mth;
@@ -41,7 +42,7 @@ import net.minecraft.world.phys.Vec3;
  * @param hipZ      how far back they begin
  * @param spread    how far the right leg is swung outward, in radians
  * @param toeIn     how far each ski is turned inward, in radians
- * @param skiPitch  how far the tips of the skis point down against the body's own lean, in radians
+ * @param skiPitch  how far the tips of the skis point down against the body's own lean, in radians: of a board, the end that is to its rider's left foot
  * @param headX     how far the head is nodded on top of where it looks, in radians, chin down if positive
  * @param headY     how far it is turned on top of that, to the right if positive
  * @param headZ     how far it is tipped to the side, to the left if positive: nearer to level than the body is
@@ -96,12 +97,33 @@ public record SkiPose(float amount, float knee, float kneeRight, float kneeLeft,
 	 * forward to stay over the skis so.
 	 */
 	private static final float SKIM_SAT = 0.14F, SKIM_UPRIGHT = 0.22F, SKIM_ARMS_OUT = 0.3F, SKIM_ARMS_ON = 0.25F;
+	/**
+	 * On a board a rider stands across it, their left foot to its nose and their chest to its right: the whole of
+	 * them is turned so far from where it points, in radians, and from the hips up they are turned
+	 * {@link #OPEN} of the way back, the head doing the rest of looking where they go. Their feet are apart by
+	 * legs swung out {@link #ASTRIDE}, and they stand {@link #UPRIGHT} as far down as on skis, not sitting back
+	 * over nothing but with the board under all of them. Riding it switch they stand on it as ever, and it is
+	 * the board that goes the other way: their chest is to the left of that, and all else follows from it.
+	 */
+	public static final float SIDEWAYS = Mth.HALF_PI;
+	private static final float OPEN = 0.35F, ASTRIDE = 0.25F, UPRIGHT = 0.6F;
+	/**
+	 * A board is turned on one edge or the other, and its rider does not stand to both alike. On the one under
+	 * their heels they sit back over it as on a chair, bent forward over the knees to stay there, with the hands
+	 * out in front: how much further the legs are bent for that when all of {@link #EDGED} is leant, and how far
+	 * the arms are brought forward. On the one under their toes they are leant out over it with the legs nearly
+	 * straight under them and the body taken up out of its bend: by how much less the legs are bent, and how
+	 * far the body is taken up, in radians.
+	 */
+	private static final float HEEL_SAT = 0.35F, HEEL_ARMS = 0.5F, TOE_STRAIGHT = 0.2F, TOE_UP = 0.4F;
 	/** How much of a skier's weight is in the head, in the body, in both arms and in both legs. */
 	private static final float HEAD = 0.08F, BODY = 0.5F, ARMS = 0.1F, LEGS = 0.32F;
 
 	public static SkiPose of(Player player, float partialTick) {
 		SkiState state = SkiState.of(player);
 		SkiBody weight = state.body();
+		boolean board = state.gear == SkiGear.BOARD;
+		int chest = state.chest;
 		float amount = state.amount(partialTick);
 		// How much the body does of its own weight, and how far it goes of what it can only do or not.
 		float motion = amount * SkiConfig.body / 100F, share = Math.min(1, motion);
@@ -114,33 +136,54 @@ public record SkiPose(float amount, float knee, float kneeRight, float kneeLeft,
 		// Sliding sideways, a skier sits down to it, with the feet apart and the arms out to stay over them.
 		// The weight of a turn bends the legs. In the air they are drawn up, the more for turning over, and put out again to meet the ground.
 		float stow = share * weight.stow(partialTick), pull = share * weight.pull(partialTick);
+		float roll = roll(player, partialTick), planted = share * (1 - air);
+		float edge = board ? edge(chest * roll, planted) : 0, heel = Math.max(0, -edge), toe = Math.max(0, edge);
 		float stood = 0.5F + 0.4F * tuck - 0.1F * air + 0.06F * crunch + 0.2F * slide + motion * (2 * weight.load(partialTick) - 0.15F * air * weight.reach(partialTick))
 				+ 0.55F * stow + SKIM_SAT * skim;
-		float most = 1.1F + 0.2F * stow, given = Mth.clamp(stood + state.compress(partialTick) * 2, 0.2F, most);
+		if (board) {
+			stood = stood * UPRIGHT + HEEL_SAT * heel - TOE_STRAIGHT * toe;
+		}
+		float least = board ? 0.1F : 0.2F, most = 1.1F + 0.2F * stow, given = Mth.clamp(stood + state.compress(partialTick) * 2, least, most);
 		float knee = amount * given;
 		// What a landing presses out of the legs comes to the body after them, and more of it.
-		float late = Mth.clamp(stood + SkiBody.FOLD * weight.fold(partialTick) * 2, 0.2F, most + 0.2F);
+		float late = Mth.clamp(stood + SkiBody.FOLD * weight.fold(partialTick) * 2, least, most + 0.2F);
 		// Down for a jump that they mean to turn over off, a skier is wound up the other way, and thrown into it as they go.
 		float ahead = motion * weight.thrownOver(partialTick), aside = motion * weight.thrownSide(partialTick), round = motion * weight.thrownRound(partialTick);
-		float body = Mth.clamp(amount * Mth.lerp(share, given, late) * 1.1F + 0.3F * crunch + motion * weight.fore(partialTick) * Mth.DEG_TO_RAD + 0.15F * stow
-				+ THROWN_OVER * ahead - SKIM_UPRIGHT * skim, -0.2F, 1.55F);
-		float roll = roll(player, partialTick), planted = share * (1 - air);
-		float tilt = Mth.clamp(motion * (weight.lean(partialTick) + weight.bank(partialTick)) * Mth.DEG_TO_RAD + THROWN_SIDE * aside, -0.6F, 0.6F);
-		float twist = Mth.clamp(motion * weight.twist(partialTick) * Mth.DEG_TO_RAD + THROWN_ROUND * round, -0.8F, 0.8F);
-		float spread = amount * (0.05F + 0.15F * brake + 0.08F * slide) + planted * APART * Math.min(1, Math.abs(roll) / EDGED);
-		// The legs are as long as ever, so the hips come down as the feet go forward.
-		Legs legs = legs(knee, spread, roll * Mth.DEG_TO_RAD, tilt, planted);
+		float fore = motion * weight.fore(partialTick) * Mth.DEG_TO_RAD, sway = motion * (weight.lean(partialTick) + weight.bank(partialTick)) * Mth.DEG_TO_RAD;
+		if (board) {
+			// What is to the side of the way that a board goes is in front of its rider or behind them, by where their
+			// chest is, and what is ahead on it is to the one side of them or the other.
+			float across = chest * sway, over = chest * aside;
+			sway = -chest * fore;
+			aside = -chest * ahead;
+			fore = across;
+			ahead = over;
+		}
+		float body = Mth.clamp(amount * Mth.lerp(share, given, late) * 1.1F + 0.3F * crunch + fore + 0.15F * stow
+				+ THROWN_OVER * ahead - SKIM_UPRIGHT * skim - TOE_UP * toe, board ? -0.4F : -0.2F, 1.55F);
+		float tilt = Mth.clamp(sway + THROWN_SIDE * aside, -0.6F, 0.6F);
+		float twist = Mth.clamp(motion * weight.twist(partialTick) * Mth.DEG_TO_RAD + THROWN_ROUND * round - (board ? state.lead(partialTick) * amount * OPEN : 0), -0.8F, 0.8F);
+		float spread = board ? amount * (ASTRIDE + 0.04F * slide) : amount * (0.05F + 0.15F * brake + 0.08F * slide) + planted * APART * Math.min(1, Math.abs(roll) / EDGED);
+		// The end of a board that is to the left foot is its tail to one who rides it switch, and is up when its nose is down.
+		float skiPitch = (board ? chest : 1) * (state.pitch(partialTick) * amount - lean(player, partialTick)) * Mth.DEG_TO_RAD;
+		// The legs are as long as ever, so the hips come down as the feet go forward. A board goes on its edge with
+		// all of its rider, and it is where its nose points down from them that the snow is nearer to one foot.
+		Legs legs = legs(knee, spread, board ? skiPitch : roll * Mth.DEG_TO_RAD, tilt, planted);
 		float hipY = legs.hip();
 		float hipZ = LEG * Mth.sin(body);
 		Vector3f turned = torso(body, tilt, twist);
 		float neckX = -LEG * Mth.cos(body) * Mth.sin(tilt), neckY = hipY - LEG * Mth.cos(body) * Mth.cos(tilt);
-		float skiPitch = (state.pitch(partialTick) * amount - lean(player, partialTick)) * Mth.DEG_TO_RAD;
 		// The eyes stay nearer to level than the body, look round ahead of a turning in the air, and for the ground when turning over.
 		float over = Mth.clamp(weight.pitching(partialTick) / 8, -1, 1);
 		float headX = stow * over * (over > 0 ? 0.4F : 0.5F), headY = motion * air * weight.twist(partialTick) * Mth.DEG_TO_RAD * 0.6F;
-		float headZ = planted * LEVEL * roll * Mth.DEG_TO_RAD - air * tilt / 2;
+		float headZ = board ? 0 : planted * LEVEL * roll * Mth.DEG_TO_RAD - air * tilt / 2;
 		float armX = Mth.lerp(air, Mth.lerp(tuck, -0.75F, -1.5F), -0.9F) - SKIM_ARMS_ON * skim * (1 - tuck);
 		float armZ = Mth.lerp(air, Mth.lerp(tuck, 0.3F, -0.15F), 0.9F) + 0.15F * brake + 0.45F * slide + SKIM_ARMS_OUT * skim * (1 - tuck);
+		if (board) {
+			// With no poles to hold, the arms hang out over the nose and the tail, and are put out further to stay over a slide.
+			armX = Mth.lerp(air, Mth.lerp(tuck, -0.3F, -0.7F), -0.5F) - HEEL_ARMS * heel;
+			armZ = Mth.lerp(air, Mth.lerp(tuck, 0.8F, 0.3F), 1) + 0.3F * slide + SKIM_ARMS_OUT * skim * (1 - tuck);
+		}
 		// Folded up, the hands go to the shins; turning round fast, the arms are pulled in. What the body gives to a
 		// landing the arms give after it, and they are thrown about by one that was not tidy.
 		armX = Mth.lerp(pull, Mth.lerp(stow, armX, -1.1F), -0.5F);
@@ -180,7 +223,19 @@ public record SkiPose(float amount, float knee, float kneeRight, float kneeLeft,
 			poleZ = Mth.lerp(drive, poleZ, 0.04F);
 		}
 		return new SkiPose(amount, knee, legs.kneeRight(), legs.kneeLeft(), body, turned.x, turned.y, turned.z, neckX, neckY, hipY, legs.hipRight(), legs.hipLeft(), hipZ,
-				spread, 0.22F * brake, skiPitch, headX, headY, headZ, armX, armZ, poleArmX, poleArmZ, armSwing, poleX + skiPitch, poleZ);
+				spread, board ? 0 : 0.22F * brake, skiPitch, headX, headY, headZ, armX, armZ, poleArmX, poleArmZ, armSwing, poleX + skiPitch, poleZ);
+	}
+
+	/**
+	 * How far a rider is over the edge of their board that is under their toes, of as far as they get to be:
+	 * which is to the right of where it points, their chest being there. Over the one under their heels, if it is
+	 * less than nothing.
+	 *
+	 * @param roll    how far they lean, in degrees, to the right if positive
+	 * @param planted how much the board is held to the snow, from 0 to 1: in the air it is on neither edge
+	 */
+	static float edge(float roll, float planted) {
+		return planted * Mth.clamp(roll / EDGED, -1, 1);
 	}
 
 	/** Where the legs begin, between them and each of them, and how far each is swung forward: see {@link #legs}. */
@@ -298,12 +353,23 @@ public record SkiPose(float amount, float knee, float kneeRight, float kneeLeft,
 		if (share <= 0) {
 			return pivot;
 		}
-		return pivot.lerp(stance.middle().rotateX(-lean(player, partialTick) * Mth.DEG_TO_RAD).rotateZ(-roll(player, partialTick) * Mth.DEG_TO_RAD), share);
+		return pivot.lerp(stance.middle().rotateY(sideways(player, partialTick)).rotateX(-lean(player, partialTick) * Mth.DEG_TO_RAD)
+				.rotateZ(-roll(player, partialTick) * Mth.DEG_TO_RAD), share);
+	}
+
+	/**
+	 * How far a player is turned from the way that they go, about their own height and in radians, to the left
+	 * if more than nothing: on skis not at all, and on a board by {@link #SIDEWAYS} to the right, or to the left
+	 * if that is where their chest is.
+	 */
+	public static float sideways(Player player, float partialTick) {
+		SkiState state = SkiState.of(player);
+		return state.gear == SkiGear.BOARD ? -SIDEWAYS * state.chest * state.amount(partialTick) : 0;
 	}
 
 	/**
 	 * Leans a player about their feet: into the turn, and down the hill. One turning over in the air does that
-	 * about their middle. To be done before the model is flipped.
+	 * about their middle. One on a board is turned to stand across it. To be done before the model is flipped.
 	 */
 	public static void lean(PoseStack pose, Player player, float partialTick) {
 		lean(pose, player, partialTick, pivot(player, partialTick));
@@ -322,6 +388,11 @@ public record SkiPose(float amount, float knee, float kneeRight, float kneeLeft,
 		pose.translate(-middle.x, -middle.y, -middle.z);
 		pose.mulPose(Axis.ZP.rotationDegrees(-roll(player, partialTick)));
 		pose.mulPose(Axis.XP.rotationDegrees(-lean(player, partialTick)));
+		// Innermost, so that it is still the way they go that they lean along and across.
+		float sideways = sideways(player, partialTick);
+		if (sideways != 0) {
+			pose.mulPose(Axis.YP.rotation(sideways));
+		}
 	}
 
 	/**

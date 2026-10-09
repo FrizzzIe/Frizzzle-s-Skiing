@@ -18,13 +18,17 @@ import net.minecraft.world.item.TooltipFlag;
 import net.minecraft.world.item.component.CustomData;
 import net.minecraft.world.level.Level;
 
-/** Skis, worn on the feet. They are not armour, so the armour layer does not try to draw them. */
+/** Skis or a snowboard, worn on the feet. They are not armour, so the armour layer does not try to draw them. */
 public class SkisItem extends Item implements Equipable {
 	/** Set on skis that are carried rather than stood on, though they are in the place for boots. */
 	private static final String STOWED = "ski_stowed";
 
-	public SkisItem(Properties properties) {
+	/** Which of them this is. */
+	public final SkiGear gear;
+
+	public SkisItem(SkiGear gear, Properties properties) {
 		super(properties);
+		this.gear = gear;
 	}
 
 	@Override
@@ -42,7 +46,7 @@ public class SkisItem extends Item implements Equipable {
 	@Override
 	public void appendHoverText(ItemStack stack, TooltipContext context, List<Component> tooltip, TooltipFlag flag) {
 		if (stowed(stack)) {
-			tooltip.add(Component.translatable("item.ski.skis.stowed").withStyle(ChatFormatting.GRAY));
+			tooltip.add(Component.translatable(getDescriptionId() + ".stowed").withStyle(ChatFormatting.GRAY));
 		}
 	}
 
@@ -81,7 +85,8 @@ public class SkisItem extends Item implements Equipable {
 		}
 		boolean stowed = !stowed(stack);
 		stow(stack, stowed);
-		player.displayClientMessage(Component.translatable(stowed ? "message.ski.stowed" : "message.ski.worn"), true);
+		String what = ((SkisItem) stack.getItem()).gear == SkiGear.BOARD ? "message.ski.board." : "message.ski.";
+		player.displayClientMessage(Component.translatable(what + (stowed ? "stowed" : "worn")), true);
 		player.level().playSound(null, player.getX(), player.getY(), player.getZ(), SoundEvents.ARMOR_EQUIP_GENERIC.value(), SoundSource.PLAYERS, 1, stowed ? 0.8F : 1.1F);
 	}
 }

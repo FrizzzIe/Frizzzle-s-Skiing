@@ -5,6 +5,7 @@ import org.jetbrains.annotations.Nullable;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 
 import dev.ski.Ski;
+import dev.ski.SkiGear;
 import dev.ski.SkiState;
 import dev.ski.SkiTerrain;
 import net.minecraft.client.Camera;
@@ -29,8 +30,9 @@ import net.minecraft.world.phys.shapes.VoxelShape;
 
 /**
  * The snow that skis throw up. Skis that are slid on sideways push it off the way they slide, in a sheet that
- * goes up and out and comes down again; skis in a snowplough push it ahead and to either side; and in deep
- * snow it flies whatever they do. The finest of it hangs in the air behind.
+ * goes up and out and comes down again, and one that is slid on fast shovels it on before it; skis in a
+ * snowplough push it ahead and to either side; and in deep snow it flies whatever they do. The finest of it
+ * hangs in the air behind.
  *
  * <p>All of it is this client's own, made and moved here: nothing of it is known to the server or to the
  * game's list of particles, and it is drawn with pictures that are asked for by name. There is less of it
@@ -163,7 +165,7 @@ final class SkiSnow {
 		if (!ready(player, x, y, z)) {
 			return;
 		}
-		boolean powder = surface == SkiTerrain.Surface.POWDER, ice = surface == SkiTerrain.Surface.ICE;
+		boolean powder = surface == SkiTerrain.Surface.POWDER, ice = surface == SkiTerrain.Surface.ICE, board = state.gear == SkiGear.BOARD;
 		float yaw = state.heading * Mth.DEG_TO_RAD;
 		double headX = -Mth.sin(yaw), headZ = Mth.cos(yaw), rightX = -headZ, rightZ = headX;
 		double speed = Math.min(FAST, state.speed);
@@ -175,15 +177,20 @@ final class SkiSnow {
 		double loose = powder ? 1.5 : ice ? 0.4 : 1;
 		float size = ice ? 0.7F : 1;
 		// Skis that go sideways are no snowplough, though they brake: they push with their edges, and all to the one side.
-		double carve = out == 0 ? 0 : slip * 8 + Math.abs(state.turn) / 14 * speed * 2, plough = state.braking ? Math.max(0, speed - slip) * 4 : 0;
+		// Nor has a board one at all.
+		double carve = out == 0 ? 0 : slip * 8 + Math.abs(state.turn) / 14 * speed * 2, plough = state.braking && !board ? Math.max(0, speed - slip) * 4 : 0;
 
-		// Off the edge of the skis, all along them: as fast as they slip, and the faster the higher.
-		double push = Mth.clamp(slip, 0.05 + Math.abs(state.turn) / 14 * speed * 0.1, THROWN_MOST);
+		// Off the edge of the skis, all along them: as fast as they slip, and the faster the higher. An edge that is
+		// slid on faster than snow is thrown has what is before it to take along, which is shovelled, and goes on
+		// ahead of it for as long as the air lets it: it is not left behind where it lay.
+		double push = Mth.clamp(slip, 0.05 + Math.abs(state.turn) / 14 * speed * 0.1, THROWN_MOST), shoved = Math.max(0, slip - push);
 		for (int i = count(Math.min(SIDE_MOST, carve * 2.5 * loose) * grains); i > 0; i--) {
-			double along = random.nextDouble() * 1.5 - 0.5, off = out * 0.15 + (random.nextDouble() - 0.5) * 0.25;
-			double far = out * push * (0.4 + random.nextDouble() * 0.7), on = speed * random.nextDouble() * 0.15;
+			// Skis reach further ahead of a skier than behind them, and a board as far either way.
+			double along = board ? (random.nextDouble() - 0.5) * 1.6 : random.nextDouble() * 1.5 - 0.5, off = out * 0.15 + (random.nextDouble() - 0.5) * 0.25;
+			double far = out * (push * (0.4 + random.nextDouble() * 0.7) + shoved * (0.6 + random.nextDouble() * 0.7)), on = speed * random.nextDouble() * 0.15;
 			grain(x + headX * along + rightX * off, y + 0.03 + random.nextDouble() * 0.08, z + headZ * along + rightZ * off,
-					rightX * far + headX * on + jitter(), 0.05 + push * (0.25 + random.nextDouble() * 0.5), rightZ * far + headZ * on + jitter(), size);
+					rightX * far + headX * on + jitter(), 0.05 + push * (0.25 + random.nextDouble() * 0.5) + shoved * random.nextDouble() * 0.15,
+					rightZ * far + headZ * on + jitter(), size);
 		}
 		// Off the two skis of a snowplough, which have their tips together and their tails apart: ahead, and out to either side.
 		for (int i = count(Math.min(AHEAD_MOST, plough * 2 * loose) * grains); i > 0; i--) {
@@ -211,9 +218,11 @@ final class SkiSnow {
 		double run = powder ? Math.min(0.5, speed * 0.6) : Math.max(0, speed - 0.3) * 0.2;
 		double less = dust * Math.min(1, DUST_MOST / (thrown + pushed + run + 1.0E-9));
 		for (int i = count(thrown * less); i > 0; i--) {
-			double along = random.nextDouble() * 1.2 - 0.4, off = out * (0.2 + random.nextDouble() * 0.2), far = out * push * (0.3 + random.nextDouble() * 0.3);
+			double along = board ? (random.nextDouble() - 0.5) * 1.4 : random.nextDouble() * 1.2 - 0.4, off = out * (0.2 + random.nextDouble() * 0.2);
+			// What is shovelled rolls up before the edge, about as fast as that comes on.
+			double far = out * (push * (0.3 + random.nextDouble() * 0.3) + shoved * (0.9 + random.nextDouble() * 0.4));
 			dust(x + headX * along + rightX * off, y + 0.2 + random.nextDouble() * 0.2, z + headZ * along + rightZ * off,
-					rightX * far + jitter(), 0.02 + push * random.nextDouble() * 0.15, rightZ * far + jitter(),
+					rightX * far + jitter(), 0.02 + push * random.nextDouble() * 0.15 + shoved * random.nextDouble() * 0.08, rightZ * far + jitter(),
 					(float) (0.28 + push * 0.6 + random.nextDouble() * 0.12), 0.4F + random.nextFloat() * 0.15F, DUST_LIFE + random.nextInt(DUST_LONGER));
 		}
 		for (int i = count(pushed * less); i > 0; i--) {

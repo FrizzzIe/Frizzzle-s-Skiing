@@ -166,4 +166,16 @@ class SkiPoseTest {
 		assertTrue(bent.x > 0.03F);
 		assertEquals(-bent.x, stance(0.5F, 0.55F, -0.4F, 0, -0.75F, 0.3F).middle().x, 1.0E-3F);
 	}
+
+	@Test
+	void aRiderIsOverTheToeEdgeLeaningToTheRightOfTheirBoardAndOverNeitherInTheAir() {
+		assertEquals(0, SkiPose.edge(0, 1), 1.0E-6F);
+		assertEquals(0.5F, SkiPose.edge(20, 1), 1.0E-6F);
+		assertEquals(-0.5F, SkiPose.edge(-20, 1), 1.0E-6F);
+		// No further than all the way, however far they lean.
+		assertEquals(1, SkiPose.edge(70, 1), 1.0E-6F);
+		assertEquals(-1, SkiPose.edge(-70, 1), 1.0E-6F);
+		assertEquals(0, SkiPose.edge(40, 0), 1.0E-6F);
+		assertEquals(-0.25F, SkiPose.edge(-40, 0.25F), 1.0E-6F);
+	}
 }

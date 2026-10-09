@@ -5,6 +5,8 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
+import com.llamalad7.mixinextras.injector.ModifyReturnValue;
+
 import dev.ski.SkiState;
 import dev.ski.client.SkiClient;
 import net.minecraft.client.player.LocalPlayer;
@@ -12,7 +14,8 @@ import net.minecraft.client.player.LocalPlayer;
 /**
  * Skis go up a step by themselves, and a jump that the game throws in on top would send the skier flying.
  * And it is here that the keys of the skier are read, before they are moved, and their sticks, if they have
- * any, when the keys that the game moves them by have been.
+ * any, when the keys that the game moves them by have been. And one whose eyes are turned for them is seen
+ * to look where they have got to between two ticks, and not where they will have by the end of them.
  */
 @Mixin(LocalPlayer.class)
 public abstract class LocalPlayerMixin {
@@ -24,6 +27,12 @@ public abstract class LocalPlayerMixin {
 	@Inject(method = "aiStep", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/player/Input;tick(ZF)V", shift = At.Shift.AFTER))
 	private void ski$sticks(CallbackInfo ci) {
 		SkiClient.sticks((LocalPlayer) (Object) this);
+	}
+
+	@ModifyReturnValue(method = "getViewYRot", at = @At("RETURN"))
+	private float ski$looksRound(float yaw, float partialTick) {
+		LocalPlayer player = (LocalPlayer) (Object) this;
+		return yaw - SkiState.of(player).lookAhead(player, partialTick);
 	}
 
 	@Inject(method = "updateAutoJump", at = @At("HEAD"), cancellable = true)

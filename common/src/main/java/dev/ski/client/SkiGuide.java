@@ -39,7 +39,10 @@ public final class SkiGuide {
 	/** Shows the way down from where the player is, and stops showing it. */
 	public static final KeyMapping ROUTE = new KeyMapping("key.ski.route", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_R, SkiClient.KEYS);
 
-	/** For how long in a tick, in nanoseconds, the country is looked at for a way that was asked for, and for one that is only kept up. */
+	/**
+	 * For how long in a tick, in nanoseconds, the country is looked at for a way that was asked for, and for
+	 * one that is only kept up; which is longer behind an open {@linkplain SkiRoute#hurried map}.
+	 */
 	private static final long ASKED = 8_000_000, KEPT = 2_000_000;
 	/** How many ticks there are at the least from looking for a way to looking for another. */
 	private static final int AGAIN = 20;

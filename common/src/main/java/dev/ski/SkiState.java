@@ -26,8 +26,6 @@ public final class SkiState {
 	 * for the first and the last of a flight, when the skier is already or still above them.
 	 */
 	private static final double SINK = 1.25, RISE = 1.6;
-	/** How deep a skier is shown to run in powder snow, in blocks. They are held up by it all the same. */
-	private static final float POWDER = 0.4F;
 	/**
 	 * On water and lava the skis ride in the top of it, this deep; and deeper by up to {@link #SETTLE} as the
 	 * speed that holds them up runs out, over the last {@link #SETTLING} of it, for the skier to see that it does.
@@ -69,6 +67,8 @@ public final class SkiState {
 
 	/** Whether the player moves as a skier: set on reaching snow, ice or grass on skis, cleared on coming to rest off them. */
 	public boolean skiing;
+	/** What they stand on, or last stood on. */
+	public SkiGear gear = SkiGear.SKIS;
 	public boolean airborne;
 	public boolean braking;
 	public boolean tucking;
@@ -96,6 +96,12 @@ public final class SkiState {
 	/** The way the skis point, in degrees like a yaw but not wrapped, and how much that changed this tick. */
 	public float heading;
 	public float turn;
+	/**
+	 * Which side of where a board goes its rider's chest is to: 1 for the right, which is how they set off, the
+	 * left foot leading, and -1 for the left, which is the same board ridden the other way about. It is turned
+	 * about by coming down with the tail leading and by nothing else: see {@link SkiPhysics#tailFirst}.
+	 */
+	public int chest = 1;
 	/** How hard the skier came down or ran into something this tick, as a speed. */
 	public float impact;
 	/** The impact of the last tick, left for the client hook. */
@@ -122,7 +128,10 @@ public final class SkiState {
 	public boolean radioControlled;
 	/** Whether the skier lets their legs up slowly, having bent them for a jump, and so does not make it. Set as {@link #weight} is. */
 	public boolean eased;
-	/** How far the skis are turned in when the skier brakes, and so how hard they do, from 0 to 1. Set as {@link #weight} is. */
+	/**
+	 * How far the skis are turned in when the skier brakes, and so how hard they do, from 0 to 1; and how far a
+	 * board is put across, which is the same to it. Set as {@link #weight} is.
+	 */
 	public float plough = 1;
 	/** Integrated body-axis pitch and roll in this flight, in degrees, and their rates in degrees per tick. */
 	public float flip, spin;
@@ -135,12 +144,14 @@ public final class SkiState {
 	public final Quaternionf attitude = new Quaternionf();
 	private final Quaternionf toldAttitude = new Quaternionf();
 	private boolean attitudeTold;
+	private int toldChest = 1;
 	/**
 	 * What was landed this tick: the turns head over heels, forwards if positive; the turns over sideways, to
 	 * the right if positive; how far round the skis were turned, in degrees and to the nearest half turn, to the
-	 * right if positive; and whether that was done leaning well over, forwards if 1 and any other way if -1.
+	 * right if positive; whether that was done leaning well over, forwards if 1 and any other way if -1; and
+	 * which way about a board was ridden into it, as {@link #chest} was then, which on skis is neither and 0.
 	 */
-	public int landed, rolled, spun, corked;
+	public int landed, rolled, spun, corked, rode;
 	/** Whether it was not the skis that landed. */
 	public boolean crashed;
 
@@ -176,6 +187,15 @@ public final class SkiState {
 	boolean sprung;
 	/** The furthest from upright that the skier has been in this flight, in degrees: more than none if that was mostly forwards, less if not. */
 	float askew;
+	/**
+	 * How far the rider of a board that was turned about has yet to turn their eyes to where it goes now, in
+	 * degrees to the right; how far they had to in all, and for how many ticks they have been at it.
+	 */
+	float lookRound, lookWhole;
+	int lookTicks;
+	/** How far they turned them in a tick of theirs, and which tick that was. */
+	private float lookedBy;
+	private int lookedIn;
 
 	// What is drawn, with the values of the tick before to interpolate from.
 
@@ -186,6 +206,7 @@ public final class SkiState {
 	private float brake, brakeO;
 	private float slid, slidO;
 	private float air, airO;
+	private float lead, leadO;
 	private final Quaternionf shownAttitude = new Quaternionf(), shownAttitudeO = new Quaternionf();
 	private float shownHeading, shownHeadingO;
 	private float shownLevelYaw, shownLevelYawO;
@@ -215,6 +236,12 @@ public final class SkiState {
 		return ((SkiPlayer) player).ski$state();
 	}
 
+	/** Takes note of what a player stands on, and says what that is: what they last stood on, if it is their own feet now. */
+	SkiGear wear(Player player) {
+		SkiGear worn = SkiGear.of(player);
+		return worn == null ? gear : (gear = worn);
+	}
+
 	/** Whether a player is in a state to ski at all. */
 	public static boolean able(Player player) {
 		return SkisItem.wornBy(player) && player.isAlive() && !player.isSpectator() && !player.getAbilities().flying && !player.isPassenger()
@@ -241,17 +268,24 @@ public final class SkiState {
 		boolean physics = ran;
 		running = ran;
 		ran = false;
+		wear(player);
 		if (physics) {
 			face(player);
 		} else {
 			speed = Math.sqrt(dx * dx + dz * dz);
-			floats = speed >= SkiPhysics.SKIM;
+			floats = speed >= gear.skim;
 			airborne = !player.onGround();
 			slide = 0;
 			if (skiing && !moved && player.level().isClientSide) {
+				if (attitudeTold && toldChest != chest) {
+					// They came down tail first, which is no turning of the board: it is its other end that leads.
+					turnAbout(player);
+				}
 				// Nobody says which way their skis point. They turn after the eyes, as the physics has them do, and
-				// what the skier is then seen to go across them is a slide.
-				turn = SkiPhysics.turn(player.getYRot() - heading, airborne);
+				// what the skier is then seen to go across them is a slide. A board is put across to stop, wherever
+				// its rider looks: but how they stand is told, and it is on the board that they stand.
+				turn = gear.across && attitudeTold && !airborne ? Mth.wrapDegrees(SkiAttitude.heading(toldAttitude, heading) - heading)
+						: SkiPhysics.turn(player.getYRot() - heading, airborne);
 				heading += turn;
 				face(player);
 				float yaw = heading * Mth.DEG_TO_RAD;
@@ -304,7 +338,7 @@ public final class SkiState {
 					// Nobody says whether they are pushing. Whoever keeps up a speed that poles could have given them, on
 					// ground that is not giving it to them, is taken to be.
 					SkiTerrain.Surface on = SkiTerrain.surface(player);
-					poling = !tucking && kept > 0 && pace > 0.03 && climb > -0.1 * speed && pace < (on.stroke > 0 ? SkiPhysics.POLE_SPEED : on.push + 0.02);
+					poling = gear.poles && !tucking && kept > 0 && pace > 0.03 && climb > -0.1 * speed && pace < (on.stroke > 0 ? SkiPhysics.POLE_SPEED : on.push + 0.02);
 				}
 			}
 		}
@@ -338,7 +372,7 @@ public final class SkiState {
 			}
 		}
 		impact = 0;
-		landed = rolled = spun = corked = 0;
+		landed = rolled = spun = corked = rode = 0;
 		crashed = false;
 
 		System.arraycopy(pastX, 0, pastX, 1, HISTORY - 1);
@@ -370,8 +404,63 @@ public final class SkiState {
 		player.yHeadRotO += change;
 	}
 
-	public void acceptAttitude(Quaternionfc rotation) {
+	/**
+	 * Has the other end of a board for the one that leads, with nothing of its rider moved by it: where it
+	 * points is turned half way round, and their chest is to the other side of that. All that is kept of them
+	 * by where the board points is turned about with it, and what is drawn between this tick and the last.
+	 */
+	/** Puts down that a player's eyes were turned so far to the right in this tick of theirs, for it to be drawn as done in the course of it. */
+	void looked(Player player, float by) {
+		lookedBy = by;
+		lookedIn = player.tickCount;
+	}
+
+	/**
+	 * How far to the right of where a player is seen to look they look already, in degrees. The game draws its
+	 * own player looking where they look now and not on the way there from where they looked a tick ago, since
+	 * it is the mouse that turns them and that is read more often than a tick: so that eyes which are turned
+	 * tick by tick would be seen to jump, were they not held back by this much.
+	 */
+	public float lookAhead(Player player, float partialTick) {
+		return lookedIn == player.tickCount ? lookedBy * (1 - partialTick) : 0;
+	}
+
+	/**
+	 * Which way the rider of a board sees themselves lean who leans to the right of where it goes: to their
+	 * right if this is 1, as one does who looks that way, and to their left if it is -1, as one does whose board
+	 * was just turned about under them. It comes round with their eyes.
+	 */
+	public float lookAlong(Player player, float partialTick) {
+		float left = lookRound + lookAhead(player, partialTick);
+		return left == 0 || lookWhole == 0 ? 1 : Mth.cos(Mth.PI * Mth.clamp(left / lookWhole, 0, 1));
+	}
+
+	void turnAbout(Player player) {
+		player.yBodyRotO += 180;
+		turnAbout();
+	}
+
+	void turnAbout() {
+		chest = -chest;
+		heading += 180;
+		shownHeading += 180;
+		shownHeadingO += 180;
+		attitude.rotateY(Mth.PI);
+		shownAttitude.rotateY(Mth.PI);
+		shownAttitudeO.rotateY(Mth.PI);
+		held = -held;
+		slide = -slide;
+		roll = -roll;
+		rollO = -rollO;
+		pitch = -pitch;
+		pitchO = -pitchO;
+		body.reverse();
+	}
+
+	/** @param switched whether they ride a board with their chest to the left of where it goes: see {@link #chest} */
+	public void acceptAttitude(Quaternionfc rotation, boolean switched) {
 		toldAttitude.set(SkiAttitude.normalized(rotation.x(), rotation.y(), rotation.z(), rotation.w()));
+		toldChest = switched ? -1 : 1;
 		attitudeTold = true;
 	}
 
@@ -441,6 +530,7 @@ public final class SkiState {
 		brakeO = brake;
 		slidO = slid;
 		airO = air;
+		leadO = lead;
 		rushO = rush;
 		compressO = compress;
 		phaseO = phase;
@@ -454,6 +544,7 @@ public final class SkiState {
 		if (amount <= 0 && amountO <= 0) {
 			roll = pitch = tuck = brake = slid = air = rush = compress = compressSpeed = sunk = skim = stored = 0;
 			shown = shownO = y;
+			lead = leadO = chest;
 			body.rest();
 			return;
 		}
@@ -493,8 +584,10 @@ public final class SkiState {
 		slid += (slides - slid) * 0.3F;
 		brake = Mth.approach(brake, skiing && braking && !airborne ? (1 - slides) * Mth.clamp(running ? plough : 1, 0, 1) : 0, 0.2F);
 		air = Mth.approach(air, skiing && airborne ? 1 : 0, 0.2F);
+		// A rider whose board was turned about under them takes as long to open up to its other end as to look there.
+		lead = Mth.approach(lead, chest, 0.25F);
 		skim = Mth.approach(skim, on.fluid() ? 1 : 0, 0.15F);
-		float deep = on == SkiTerrain.Surface.POWDER ? POWDER : on.fluid() ? WASH + SETTLE * (float) Mth.clamp(1 - (speed - SkiPhysics.SKIM) / SETTLING, 0, 1) : 0;
+		float deep = on == SkiTerrain.Surface.POWDER ? gear.sink : on.fluid() ? WASH + SETTLE * (float) Mth.clamp(1 - (speed - gear.skim) / SETTLING, 0, 1) : 0;
 		sunk += (deep - sunk) * 0.3F;
 		rush += ((float) speed - rush) * 0.3F;
 		// Only the client that moves a skier knows what they have kept.
@@ -607,6 +700,11 @@ public final class SkiState {
 
 	public float air(float partialTick) {
 		return Mth.lerp(partialTick, airO, air);
+	}
+
+	/** Which end of a board its rider is opened up to: as {@link #chest} is, and on the way from the one to the other after that was turned about. */
+	public float lead(float partialTick) {
+		return Mth.lerp(partialTick, leadO, lead);
 	}
 
 	/**

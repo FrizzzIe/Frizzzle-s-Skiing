@@ -93,8 +93,8 @@ public abstract class CameraMixin implements SkiCamera {
 		double headX = -Mth.sin(yaw), headZ = Mth.cos(yaw);
 		ski$shift(new Vec3(headX * ahead - headZ * side, lift - down, headZ * ahead + headX * side));
 
-		// Leaning right turns the view clockwise; landing nods the head.
-		rotation.rotateZ(-(roll * ROLL + shake * 0.25F) * Mth.DEG_TO_RAD);
+		// Leaning right turns the view clockwise, for one who looks the way they go; landing nods the head.
+		rotation.rotateZ(-(roll * ROLL * state.lookAlong(player, partialTick) + shake * 0.25F) * Mth.DEG_TO_RAD);
 		rotation.rotateX(-compress * 0.15F);
 		// The same world attitude as the model, about the same point of it; the optional level view takes only horizontal radio yaw.
 		Quaternionf over = state.viewRotation(partialTick, SkiConfig.level);

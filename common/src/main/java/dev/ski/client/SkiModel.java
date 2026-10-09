@@ -8,6 +8,7 @@ import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.math.Axis;
 
 import dev.ski.Ski;
+import dev.ski.SkiGear;
 import dev.ski.SkiState;
 import dev.ski.SkisItem;
 import net.minecraft.client.Camera;
@@ -18,7 +19,6 @@ import net.minecraft.client.model.geom.builders.CubeDeformation;
 import net.minecraft.client.model.geom.builders.CubeListBuilder;
 import net.minecraft.client.model.geom.builders.LayerDefinition;
 import net.minecraft.client.model.geom.builders.MeshDefinition;
-import net.minecraft.client.model.geom.builders.PartDefinition;
 import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.MultiBufferSource;
@@ -29,11 +29,16 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
 import net.minecraft.world.phys.Vec3;
 
-/** A ski, drawn under each foot of a player model, or where the feet would be when the player is not drawn; and a pole, for each hand. */
+/**
+ * A ski, drawn under each foot of a player model, or where the feet would be when the player is not drawn; and a pole, for each hand.
+ * Or one board, under both feet.
+ */
 public final class SkiModel {
-	public static final ResourceLocation TEXTURE = Ski.id("textures/entity/skis.png");
+	public static final ResourceLocation TEXTURE = Ski.id("textures/entity/skis.png"), BOARD = Ski.id("textures/entity/snowboard.png");
+	/** How far from the middle of a board each binding is: where the feet of one who stands astride it are. */
+	static final float BINDING = 4.9F;
 
-	private static ModelPart ski, pole;
+	private static ModelPart ski, pole, board;
 	private static final SkiRenderPass renderPass = new SkiRenderPass();
 
 	private SkiModel() {
@@ -41,7 +46,8 @@ public final class SkiModel {
 
 	/**
 	 * One ski, its top where the sole of the foot is, with its binding near the middle and its tip in front. One pole, hanging from
-	 * where the hand has it, with a grip above that and a basket short of the tip.
+	 * where the hand has it, with a grip above that and a basket short of the tip. One board, as a ski is but for both feet: wider
+	 * and shorter, turned up at both ends, since it is ridden either end first, and with a binding for each foot across it.
 	 */
 	private static void create() {
 		MeshDefinition mesh = new MeshDefinition();
@@ -49,18 +55,28 @@ public final class SkiModel {
 				.texOffs(24, 32).addBox(-0.5F, -2, -0.5F, 1, SkiPose.POLE + 2, 1, new CubeDeformation(-0.2F, 0, -0.2F))
 				.texOffs(32, 32).addBox(-0.5F, -2, -0.5F, 1, 5, 1, new CubeDeformation(0.15F))
 				.texOffs(40, 32).addBox(-1.5F, SkiPose.POLE - 3, -1.5F, 3, 1, 3, new CubeDeformation(0, -0.3F, 0)), PartPose.ZERO);
-		PartDefinition ski = mesh.getRoot().addOrReplaceChild("ski", CubeListBuilder.create()
-				.texOffs(0, 0).addBox(-1.5F, 0, -13, 3, 1, 26)
+		mesh.getRoot().addOrReplaceChild("ski", CubeListBuilder.create()
 				.texOffs(0, 40).addBox(-2, -1, -3, 4, 1, 6, new CubeDeformation(0.25F, 0, 0)), PartPose.ZERO);
-		ski.addOrReplaceChild("tip", CubeListBuilder.create().texOffs(0, 32).addBox(-1.5F, 0, -4, 3, 1, 4),
-				PartPose.offsetAndRotation(0, 0, -13, -0.5F, 0, 0));
+		mesh.getRoot().addOrReplaceChild("board", CubeListBuilder.create()
+				.texOffs(0, 36).addBox(-4, -1, -BINDING - 1.5F, 8, 1, 3)
+				.texOffs(0, 36).addBox(-4, -1, BINDING - 1.5F, 8, 1, 3), PartPose.ZERO);
 		ModelPart root = LayerDefinition.create(mesh, 64, 64).bakeRoot();
 		SkiModel.ski = root.getChild("ski");
 		pole = root.getChild("pole");
+		SkiModel.board = root.getChild("board");
 	}
 
 	public static RenderType renderType() {
 		return RenderType.entityCutoutNoCull(TEXTURE);
+	}
+
+	public static RenderType boardRenderType() {
+		return RenderType.entityCutoutNoCull(BOARD);
+	}
+
+	/** Where the sole of the foot is of a leg that begins at a place and is turned as given: one swung forward stands on its front edge. */
+	private static Vector3f foot(float hipX, float hipY, float hipZ, float xRot, float yRot, float zRot) {
+		return new Vector3f(0, SkiPose.LEG, 0).rotate(new Quaternionf().rotationZYX(zRot, yRot, xRot)).add(hipX, hipY + SkiPose.HALF_FOOT * Math.abs(Mth.sin(xRot)), hipZ);
 	}
 
 	/** Starts the entity pass after any earlier shader shadow rendering. */
@@ -83,14 +99,44 @@ public final class SkiModel {
 		if (ski == null) {
 			create();
 		}
-		Vector3f foot = new Vector3f(0, SkiPose.LEG, 0).rotate(new Quaternionf().rotationZYX(zRot, yRot, xRot)).add(hipX, hipY, hipZ);
+		Vector3f foot = foot(hipX, hipY, hipZ, xRot, yRot, zRot);
 		pose.pushPose();
-		// A leg swung forward stands on its front edge.
-		pose.translate(foot.x / 16, (foot.y + SkiPose.HALF_FOOT * Math.abs(Mth.sin(xRot))) / 16, foot.z / 16);
+		pose.translate(foot.x / 16, foot.y / 16, foot.z / 16);
 		pose.mulPose(Axis.YP.rotation(yaw));
 		pose.mulPose(Axis.XP.rotation(pitch));
+		SkiDeck.SKI.render(pose, consumer, light);
 		ski.render(pose, consumer, light, OverlayTexture.NO_OVERLAY);
 		pose.popPose();
+	}
+
+	/**
+	 * Draws the board under two feet, midway between them, with its nose to the left one: which is the way
+	 * that its rider goes, turned to the right of that as they are. It lies flat whatever the legs do, but for
+	 * {@code pitch}, as a ski does.
+	 */
+	public static void renderBoard(PoseStack pose, VertexConsumer consumer, int light, Vector3f right, Vector3f left, float pitch) {
+		if (board == null) {
+			create();
+		}
+		pose.pushPose();
+		pose.translate((right.x + left.x) / 32, (right.y + left.y) / 32, (right.z + left.z) / 32);
+		pose.mulPose(Axis.YP.rotation(-Mth.HALF_PI));
+		pose.mulPose(Axis.XP.rotation(pitch));
+		SkiDeck.BOARD.render(pose, consumer, light);
+		board.render(pose, consumer, light, OverlayTexture.NO_OVERLAY);
+		pose.popPose();
+	}
+
+	/** Draws the board under the feet of two legs that begin at {@code hipX} to either side and are turned as given, the right one first. */
+	public static void renderBoard(PoseStack pose, VertexConsumer consumer, int light, float hipX, float hipRight, float hipLeft, float hipZ, float kneeRight,
+			float kneeLeft, float spread, float pitch) {
+		renderBoard(pose, consumer, light, foot(hipX, hipRight, hipZ, -kneeRight, 0, spread), foot(-hipX, hipLeft, hipZ, -kneeLeft, 0, -spread), pitch);
+	}
+
+	/** Draws the board under the feet of two legs of a model. */
+	public static void renderBoard(PoseStack pose, VertexConsumer consumer, int light, ModelPart right, ModelPart left, float pitch) {
+		renderBoard(pose, consumer, light, foot(right.x, right.y, right.z, right.xRot, right.yRot, right.zRot),
+				foot(left.x, left.y, left.z, left.xRot, left.yRot, left.zRot), pitch);
 	}
 
 	/**
@@ -115,8 +161,8 @@ public final class SkiModel {
 	}
 
 	/**
-	 * Draws the skis of the player whose eyes the camera is in. The game draws nothing of that player, and
-	 * skis that are not there when looking down are a strange thing to stand on.
+	 * Draws the skis of the player whose eyes the camera is in, or their board. The game draws nothing of that
+	 * player, and skis that are not there when looking down are a strange thing to stand on.
 	 */
 	public static void renderFirstPerson(Camera camera, float partialTick) {
 		if (!renderPass.needsFirstPerson() || camera.isDetached() || !(camera.getEntity() instanceof AbstractClientPlayer player) || player.isSpectator() || player.isInvisible()
@@ -142,6 +188,12 @@ public final class SkiModel {
 
 		int light = LevelRenderer.getLightColor(player.level(), BlockPos.containing(player.getEyePosition(partialTick)));
 		MultiBufferSource.BufferSource buffers = Minecraft.getInstance().renderBuffers().bufferSource();
+		if (state.gear == SkiGear.BOARD) {
+			renderBoard(pose, buffers.getBuffer(boardRenderType()), light, SkiPose.HIP_X, stance.hipRight(), stance.hipLeft(), stance.hipZ(), stance.kneeRight(),
+					stance.kneeLeft(), stance.spread(), stance.skiPitch());
+			buffers.endBatch(boardRenderType());
+			return;
+		}
 		VertexConsumer consumer = buffers.getBuffer(renderType());
 		render(pose, consumer, light, SkiPose.HIP_X, stance.hipRight(), stance.hipZ(), -stance.kneeRight(), 0, stance.spread(), -stance.toeIn(), stance.skiPitch());
 		render(pose, consumer, light, -SkiPose.HIP_X, stance.hipLeft(), stance.hipZ(), -stance.kneeLeft(), 0, -stance.spread(), stance.toeIn(), stance.skiPitch());

@@ -13,7 +13,7 @@ import net.minecraft.Util;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.Level;
 
-/** Samples loaded chunks only, on their owning thread, in short resumable slices. */
+/** Samples loaded chunks only, on their owning thread, in resumable slices: short ones, unless the map is {@linkplain SkiRoute#hurried open}. */
 public final class SkiMapSurvey {
 	private final SkiRoute.Ground country;
 	private final int[] order;
@@ -25,7 +25,7 @@ public final class SkiMapSurvey {
 	}
 
 	public boolean look(Level level, long nanos) {
-		return country.survey(level, System.nanoTime() + Math.max(0, Math.min(nanos, 2_000_000L)), order);
+		return country.survey(level, System.nanoTime() + SkiRoute.slice(Math.max(0, Math.min(nanos, 2_000_000L))), order);
 	}
 
 	static int[] chunkOrder(SkiRoute.Ground country, int centreX, int centreZ) {
