@@ -13,6 +13,7 @@
     "ServerGamePacketListenerImplMixin"
   ],
   "client": [
+	"client.BoardItemRendererMixin",
     "client.AbstractClientPlayerMixin",
     "client.CameraMixin",
     "client.GameRendererMixin",

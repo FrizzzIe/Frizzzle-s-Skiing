@@ -81,6 +81,7 @@ public final class SkiModel {
 
 	/** Starts the entity pass after any earlier shader shadow rendering. */
 	public static void beginWorldRender() {
+		BoardTextures.beginFrame();
 		var camera = Minecraft.getInstance().getCameraEntity();
 		renderPass.begin(camera == null ? -1 : camera.getId());
 	}
@@ -96,6 +97,11 @@ public final class SkiModel {
 	 */
 	public static void render(PoseStack pose, VertexConsumer consumer, int light, float hipX, float hipY, float hipZ, float xRot, float yRot, float zRot,
 			float yaw, float pitch) {
+		render(pose, consumer, light, hipX, hipY, hipZ, xRot, yRot, zRot, yaw, pitch, false);
+	}
+
+	public static void render(PoseStack pose, VertexConsumer consumer, int light, float hipX, float hipY, float hipZ, float xRot, float yRot, float zRot,
+			float yaw, float pitch, boolean custom) {
 		if (ski == null) {
 			create();
 		}
@@ -104,7 +110,7 @@ public final class SkiModel {
 		pose.translate(foot.x / 16, foot.y / 16, foot.z / 16);
 		pose.mulPose(Axis.YP.rotation(yaw));
 		pose.mulPose(Axis.XP.rotation(pitch));
-		SkiDeck.SKI.render(pose, consumer, light);
+		SkiDeck.SKI.render(pose, consumer, light, custom);
 		ski.render(pose, consumer, light, OverlayTexture.NO_OVERLAY);
 		pose.popPose();
 	}
@@ -115,6 +121,10 @@ public final class SkiModel {
 	 * {@code pitch}, as a ski does.
 	 */
 	public static void renderBoard(PoseStack pose, VertexConsumer consumer, int light, Vector3f right, Vector3f left, float pitch) {
+		renderBoard(pose, consumer, light, right, left, pitch, false);
+	}
+
+	public static void renderBoard(PoseStack pose, VertexConsumer consumer, int light, Vector3f right, Vector3f left, float pitch, boolean custom) {
 		if (board == null) {
 			create();
 		}
@@ -122,7 +132,7 @@ public final class SkiModel {
 		pose.translate((right.x + left.x) / 32, (right.y + left.y) / 32, (right.z + left.z) / 32);
 		pose.mulPose(Axis.YP.rotation(-Mth.HALF_PI));
 		pose.mulPose(Axis.XP.rotation(pitch));
-		SkiDeck.BOARD.render(pose, consumer, light);
+		SkiDeck.BOARD.render(pose, consumer, light, custom);
 		board.render(pose, consumer, light, OverlayTexture.NO_OVERLAY);
 		pose.popPose();
 	}
@@ -130,13 +140,34 @@ public final class SkiModel {
 	/** Draws the board under the feet of two legs that begin at {@code hipX} to either side and are turned as given, the right one first. */
 	public static void renderBoard(PoseStack pose, VertexConsumer consumer, int light, float hipX, float hipRight, float hipLeft, float hipZ, float kneeRight,
 			float kneeLeft, float spread, float pitch) {
-		renderBoard(pose, consumer, light, foot(hipX, hipRight, hipZ, -kneeRight, 0, spread), foot(-hipX, hipLeft, hipZ, -kneeLeft, 0, -spread), pitch);
+		renderBoard(pose, consumer, light, hipX, hipRight, hipLeft, hipZ, kneeRight, kneeLeft, spread, pitch, false);
+	}
+
+	public static void renderBoard(PoseStack pose, VertexConsumer consumer, int light, float hipX, float hipRight, float hipLeft, float hipZ, float kneeRight,
+			float kneeLeft, float spread, float pitch, boolean custom) {
+		renderBoard(pose, consumer, light, foot(hipX, hipRight, hipZ, -kneeRight, 0, spread), foot(-hipX, hipLeft, hipZ, -kneeLeft, 0, -spread), pitch, custom);
 	}
 
 	/** Draws the board under the feet of two legs of a model. */
 	public static void renderBoard(PoseStack pose, VertexConsumer consumer, int light, ModelPart right, ModelPart left, float pitch) {
+		renderBoard(pose, consumer, light, right, left, pitch, false);
+	}
+
+	public static void renderBoard(PoseStack pose, VertexConsumer consumer, int light, ModelPart right, ModelPart left, float pitch, boolean custom) {
 		renderBoard(pose, consumer, light, foot(right.x, right.y, right.z, right.xRot, right.yRot, right.zRot),
-				foot(left.x, left.y, left.z, left.xRot, left.yRot, left.zRot), pitch);
+				foot(left.x, left.y, left.z, left.xRot, left.yRot, left.zRot), pitch, custom);
+	}
+
+	public static void renderLooseBoard(PoseStack pose, VertexConsumer consumer, int light, boolean custom, boolean hideBindings) {
+		if (board == null) create();
+		SkiDeck.BOARD.render(pose, consumer, light, custom);
+		if (!hideBindings) board.render(pose, consumer, light, OverlayTexture.NO_OVERLAY);
+	}
+
+	public static void renderLooseSki(PoseStack pose, VertexConsumer consumer, int light, boolean custom, boolean hideBindings) {
+		if (ski == null) create();
+		SkiDeck.SKI.render(pose, consumer, light, custom);
+		if (!hideBindings) ski.render(pose, consumer, light, OverlayTexture.NO_OVERLAY);
 	}
 
 	/**
@@ -188,15 +219,19 @@ public final class SkiModel {
 
 		int light = LevelRenderer.getLightColor(player.level(), BlockPos.containing(player.getEyePosition(partialTick)));
 		MultiBufferSource.BufferSource buffers = Minecraft.getInstance().renderBuffers().bufferSource();
+		var stack = player.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.FEET);
+		boolean custom = BoardTextures.custom(stack);
 		if (state.gear == SkiGear.BOARD) {
-			renderBoard(pose, buffers.getBuffer(boardRenderType()), light, SkiPose.HIP_X, stance.hipRight(), stance.hipLeft(), stance.hipZ(), stance.kneeRight(),
-					stance.kneeLeft(), stance.spread(), stance.skiPitch());
-			buffers.endBatch(boardRenderType());
+			RenderType type = BoardTextures.type(stack, 0);
+			renderBoard(pose, buffers.getBuffer(type), light, SkiPose.HIP_X, stance.hipRight(), stance.hipLeft(), stance.hipZ(), stance.kneeRight(),
+					stance.kneeLeft(), stance.spread(), stance.skiPitch(), custom);
+			buffers.endBatch(type);
 			return;
 		}
-		VertexConsumer consumer = buffers.getBuffer(renderType());
-		render(pose, consumer, light, SkiPose.HIP_X, stance.hipRight(), stance.hipZ(), -stance.kneeRight(), 0, stance.spread(), -stance.toeIn(), stance.skiPitch());
-		render(pose, consumer, light, -SkiPose.HIP_X, stance.hipLeft(), stance.hipZ(), -stance.kneeLeft(), 0, -stance.spread(), stance.toeIn(), stance.skiPitch());
-		buffers.endBatch(renderType());
+		RenderType right = BoardTextures.type(stack, 0), left = BoardTextures.type(stack, 1);
+		render(pose, buffers.getBuffer(right), light, SkiPose.HIP_X, stance.hipRight(), stance.hipZ(), -stance.kneeRight(), 0, stance.spread(), -stance.toeIn(), stance.skiPitch(), custom);
+		render(pose, buffers.getBuffer(left), light, -SkiPose.HIP_X, stance.hipLeft(), stance.hipZ(), -stance.kneeLeft(), 0, -stance.spread(), stance.toeIn(), stance.skiPitch(), custom);
+		buffers.endBatch(right);
+		if (left != right) buffers.endBatch(left);
 	}
 }

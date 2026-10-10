@@ -27,11 +27,28 @@ import net.minecraft.world.item.CreativeModeTabs;
 public class SkiFabric implements ModInitializer {
 	@Override
 	public void onInitialize() {
+		dev.ski.paint.Workshop.blocks();
+		dev.ski.paint.Workshop.entities();
+		dev.ski.paint.Workshop.menus(new net.minecraft.world.inventory.MenuType<>(dev.ski.paint.WorkshopMenu::new, net.minecraft.world.flag.FeatureFlags.VANILLA_SET));
 		SkiItems.register();
+		dev.ski.paint.Workshop.items();
 		ItemGroupEvents.modifyEntriesEvent(CreativeModeTabs.TOOLS_AND_UTILITIES).register(entries -> {
 			entries.accept(SkiItems.SKIS);
 			entries.accept(SkiItems.SNOWBOARD);
+			entries.accept(dev.ski.paint.Workshop.BENCH_ITEM);
+			entries.accept(dev.ski.paint.Workshop.RACK_ITEM);
+			entries.accept(dev.ski.paint.Workshop.SPRAY);
+			entries.accept(dev.ski.paint.Workshop.BRUSH);
+			entries.accept(dev.ski.paint.Workshop.PIGMENT);
 		});
+		PayloadTypeRegistry.playC2S().register(dev.ski.paint.WorkshopPayload.TYPE, dev.ski.paint.WorkshopPayload.CODEC);
+		PayloadTypeRegistry.playS2C().register(dev.ski.paint.WorkshopResult.TYPE, dev.ski.paint.WorkshopResult.CODEC);
+		ServerPlayNetworking.registerGlobalReceiver(dev.ski.paint.WorkshopPayload.TYPE, (payload, context) -> {
+			if (context.player().containerMenu instanceof dev.ski.paint.WorkshopMenu menu)
+				menu.receive(context.player(), payload, result -> ServerPlayNetworking.send(context.player(), result));
+		});
+		PayloadTypeRegistry.playC2S().register(dev.ski.paint.ToolPayload.TYPE, dev.ski.paint.ToolPayload.CODEC);
+		ServerPlayNetworking.registerGlobalReceiver(dev.ski.paint.ToolPayload.TYPE, (payload, context) -> payload.apply(context.player()));
 		PayloadTypeRegistry.playC2S().register(SkiStowPayload.TYPE, SkiStowPayload.CODEC);
 		ServerPlayNetworking.registerGlobalReceiver(SkiStowPayload.TYPE, (payload, context) -> SkisItem.toggle(context.player()));
 		PayloadTypeRegistry.playC2S().register(SkiAttitudePayload.TYPE, SkiAttitudePayload.CODEC);
@@ -67,5 +84,7 @@ public class SkiFabric implements ModInitializer {
 		});
 		ServerPlayNetworking.registerGlobalReceiver(SkiMapAskPayload.TYPE, (payload, context) -> payload.answer(context.player(), map -> ServerPlayNetworking.send(context.player(), map)));
 		ServerLifecycleEvents.SERVER_STARTED.register(SkiProbe::onServerStarted);
+		ServerLifecycleEvents.SERVER_STARTED.register(dev.ski.paint.WorkshopProbe::start);
+		net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.END_SERVER_TICK.register(dev.ski.paint.WorkshopProbe::tick);
 	}
 }

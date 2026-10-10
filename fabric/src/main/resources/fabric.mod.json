@@ -3,7 +3,7 @@
 	"id": "ski",
 	"version": "${version}",
 	"name": "Ski",
-	"description": "Skis with downhill physics, jumps and a first-person view that leans, shakes and rushes with speed.",
+	"description": "Skis and snowboards with downhill physics, jumps, and an in-game painting workshop with spray cans, editable layers, lettering, and reusable blueprints.",
 	"license": "AGPL-3.0-only",
 	"environment": "*",
 	"entrypoints": {

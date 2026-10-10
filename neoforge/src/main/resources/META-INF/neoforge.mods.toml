@@ -6,7 +6,7 @@ license = "AGPL-3.0-only"
 modId = "ski"
 version = "${version}"
 displayName = "Ski"
-description = "Skis with downhill physics, jumps and a first-person view that leans, shakes and rushes with speed."
+description = "Skis and snowboards with downhill physics, jumps, and an in-game painting workshop with spray cans, editable layers, lettering, and reusable blueprints."
 
 [[mixins]]
 config = "ski.mixins.json"

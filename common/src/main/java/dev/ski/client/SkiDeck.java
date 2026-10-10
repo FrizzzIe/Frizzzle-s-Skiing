@@ -111,13 +111,26 @@ final class SkiDeck {
 	}
 
 	void render(PoseStack pose, VertexConsumer consumer, int light) {
+		render(pose, consumer, light, false);
+	}
+
+	void render(PoseStack pose, VertexConsumer consumer, int light, boolean custom) {
 		PoseStack.Pose transform = pose.last();
 		Vector3f position = new Vector3f(), normal = new Vector3f();
 		for (Corner corner : corners) {
 			transform.pose().transformPosition(corner.x, corner.y, corner.z, position);
 			transform.transformNormal(corner.normal, normal);
+			float u = corner.u, v = corner.v;
+			if (custom) {
+				if (Math.abs(corner.normal.y) < 0.01F) { u = 0.75F; v = 0.25F; }
+				else {
+					float across = 0.5F + corner.x * 16 / (2 * Math.max(noseWidth, tailWidth));
+					u = (corner.normal.y > 0 ? 0.25F : 0) + across * 0.25F;
+					v = (corner.z * 16 - start) / (end - start) * 0.5F;
+				}
+			}
 			consumer.addVertex(position.x, position.y, position.z).setColor(255, 255, 255, 255)
-					.setUv(corner.u, corner.v).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light)
+					.setUv(u, v).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light)
 					.setNormal(normal.x, normal.y, normal.z);
 		}
 	}

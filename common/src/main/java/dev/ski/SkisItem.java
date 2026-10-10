@@ -45,6 +45,11 @@ public class SkisItem extends Item implements Equipable {
 
 	@Override
 	public void appendHoverText(ItemStack stack, TooltipContext context, List<Component> tooltip, TooltipFlag flag) {
+		if (dev.ski.paint.DesignData.bytes(stack).length != 0) {
+			var design = dev.ski.paint.DesignData.read(stack);
+			if (!design.title.isEmpty()) tooltip.add(Component.literal(design.title).withStyle(ChatFormatting.AQUA));
+			if (!design.author.isEmpty()) tooltip.add(Component.translatable("workshop.ski.author", design.author).withStyle(ChatFormatting.GRAY));
+		}
 		if (stowed(stack)) {
 			tooltip.add(Component.translatable(getDescriptionId() + ".stowed").withStyle(ChatFormatting.GRAY));
 		}

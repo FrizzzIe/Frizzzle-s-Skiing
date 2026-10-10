@@ -14,6 +14,15 @@ neoForge {
 	runs {
 		client {
 			client()
+			if (project.hasProperty('skiWorkshopProbe') || project.hasProperty('skiWorkshopWatcher')) {
+				systemProperty 'ski.workshop.probe', 'true'
+				gameDirectory = file(project.hasProperty('skiWorkshopWatcher') ? 'build/run-workshop-watcher' : 'build/run-workshop-client')
+				if (project.hasProperty('skiWorkshopWatcher')) {
+					systemProperty 'ski.workshop.watcher', 'true'
+					programArguments.addAll '--username', 'WorkshopObserver'
+				}
+				programArguments.addAll '--quickPlayMultiplayer', '127.0.0.1:25579', '--width', '1280', '--height', '720'
+			}
 		}
 		// gradlew :neoforge:runData, which makes no data but loads every class that a mixin is for: see dev.ski.SkiProbe
 		data {
@@ -23,6 +32,10 @@ neoForge {
 		}
 		server {
 			server()
+			if (project.hasProperty('skiWorkshopProbe')) {
+				systemProperty 'ski.workshop.probe', 'true'
+				gameDirectory = file('build/run-workshop-server')
+			}
 			programArgument "--nogui"
 			// gradlew :neoforge:runServer -PskiProbe, see dev.ski.SkiProbe
 			if (project.hasProperty("skiProbe")) {

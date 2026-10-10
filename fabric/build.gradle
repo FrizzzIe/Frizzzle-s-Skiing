@@ -4,7 +4,22 @@ plugins {
 
 loom {
 	runs {
+		client {
+			if (project.hasProperty('skiWorkshopProbe') || project.hasProperty('skiWorkshopWatcher')) {
+				vmArg '-Dski.workshop.probe=true'
+				runDir project.hasProperty('skiWorkshopWatcher') ? 'build/run-workshop-watcher' : 'build/run-workshop-client'
+				if (project.hasProperty('skiWorkshopWatcher')) {
+					vmArg '-Dski.workshop.watcher=true'
+					programArgs '--username', 'WorkshopObserver'
+				}
+				programArgs '--quickPlayMultiplayer', '127.0.0.1:25579', '--width', '1280', '--height', '720'
+			}
+		}
 		server {
+			if (project.hasProperty('skiWorkshopProbe')) {
+				vmArg '-Dski.workshop.probe=true'
+				runDir 'build/run-workshop-server'
+			}
 			if (project.hasProperty('skiTellus')) {
 				vmArg '-Dski.tellus.probe=true'
 				runDir 'build/run-tellus'

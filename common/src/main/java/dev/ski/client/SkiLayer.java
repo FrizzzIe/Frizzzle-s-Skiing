@@ -29,14 +29,16 @@ public class SkiLayer extends RenderLayer<AbstractClientPlayer, PlayerModel<Abst
 		}
 		SkiPose stance = SkiPose.of(player, partialTick);
 		PlayerModel<AbstractClientPlayer> model = getParentModel();
+		var stack = player.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.FEET);
+		boolean custom = BoardTextures.custom(stack);
 		if (SkiGear.of(player) == SkiGear.BOARD) {
-			SkiModel.renderBoard(pose, buffers.getBuffer(SkiModel.boardRenderType()), light, model.rightLeg, model.leftLeg, stance.skiPitch());
+			SkiModel.renderBoard(pose, buffers.getBuffer(BoardTextures.type(stack, 0)), light, model.rightLeg, model.leftLeg, stance.skiPitch(), custom);
 			SkiModel.playerDrawn(player);
 			return;
 		}
 		VertexConsumer consumer = buffers.getBuffer(SkiModel.renderType());
-		render(pose, consumer, light, model.rightLeg, -stance.toeIn(), stance.skiPitch());
-		render(pose, consumer, light, model.leftLeg, stance.toeIn(), stance.skiPitch());
+		render(pose, buffers.getBuffer(BoardTextures.type(stack, 0)), light, model.rightLeg, -stance.toeIn(), stance.skiPitch(), custom);
+		render(pose, buffers.getBuffer(BoardTextures.type(stack, 1)), light, model.leftLeg, stance.toeIn(), stance.skiPitch(), custom);
 		SkiModel.playerDrawn(player);
 		// Poles are for standing up with. Lying down, sitting, in the water or on wings, they are wherever the skier left them.
 		if (!player.isSleeping() && !player.isVisuallySwimming() && !player.isFallFlying() && !player.isPassenger()) {
@@ -53,7 +55,7 @@ public class SkiLayer extends RenderLayer<AbstractClientPlayer, PlayerModel<Abst
 		}
 	}
 
-	private static void render(PoseStack pose, VertexConsumer consumer, int light, ModelPart leg, float yaw, float pitch) {
-		SkiModel.render(pose, consumer, light, leg.x, leg.y, leg.z, leg.xRot, leg.yRot, leg.zRot, yaw, pitch);
+	private static void render(PoseStack pose, VertexConsumer consumer, int light, ModelPart leg, float yaw, float pitch, boolean custom) {
+		SkiModel.render(pose, consumer, light, leg.x, leg.y, leg.z, leg.xRot, leg.yRot, leg.zRot, yaw, pitch, custom);
 	}
 }

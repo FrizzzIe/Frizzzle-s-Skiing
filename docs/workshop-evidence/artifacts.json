@@ -1,0 +1,12 @@
+{
+  "neoforge": {
+    "sha256": "ae6df3a2192e1c252e1c12e528d310fb13753ba4ba609dbdf184825b79c639ea",
+    "bytes": 1031400,
+    "file": "ski-neoforge-1.21.1-0.2.0.jar"
+  },
+  "fabric": {
+    "sha256": "a301bc709c3bb9de3a4be80ebe02308df1d35245e17bb160330e8e719ce2708d",
+    "bytes": 1033938,
+    "file": "ski-fabric-1.21.1-0.2.0.jar"
+  }
+}

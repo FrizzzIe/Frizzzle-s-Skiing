@@ -34,6 +34,15 @@ import net.neoforged.neoforge.network.PacketDistributor;
 public class SkiNeoForgeClient {
 	public SkiNeoForgeClient(IEventBus modBus, ModContainer container) {
 		SkiClient.init();
+		dev.ski.client.WorkshopClient.init();
+		NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.client.event.ClientTickEvent.Post event) -> dev.ski.client.WorkshopPreview.tick(Minecraft.getInstance()));
+		dev.ski.client.WorkshopClient.send = PacketDistributor::sendToServer;
+		dev.ski.client.WorkshopClient.tool = PacketDistributor::sendToServer;
+		SkiNeoForge.workshop = dev.ski.client.WorkshopClient::result;
+		modBus.addListener((net.neoforged.neoforge.client.event.RegisterMenuScreensEvent event) -> event.register(dev.ski.paint.Workshop.MENU, dev.ski.client.WorkshopScreen::new));
+		modBus.addListener((net.neoforged.neoforge.client.event.EntityRenderersEvent.RegisterRenderers event) -> event.registerBlockEntityRenderer(dev.ski.paint.Workshop.ENTITY, dev.ski.client.WorkshopRenderer::new));
+		modBus.addListener((net.neoforged.neoforge.client.event.RegisterClientReloadListenersEvent event) -> event.registerReloadListener((net.minecraft.server.packs.resources.ResourceManagerReloadListener) manager -> dev.ski.client.BoardTextures.clear()));
+		NeoForge.EVENT_BUS.addListener((ClientPlayerNetworkEvent.LoggingOut event) -> dev.ski.client.BoardTextures.clear());
 		SkiLodTerrain.init(ModList.get()::isLoaded);
 		SkiConfig.load(FMLPaths.CONFIGDIR.get());
 		container.registerExtensionPoint(IConfigScreenFactory.class, (mod, parent) -> new SkiConfigScreen(parent));
