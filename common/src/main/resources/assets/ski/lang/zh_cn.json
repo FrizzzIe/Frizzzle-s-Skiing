@@ -222,8 +222,8 @@
   "workshop.ski.close.hint": "返回世界，未保存的编辑保留为本机草稿。",
   "workshop.ski.cost": "保存需 %s 份颜料",
   "workshop.ski.cost.hint": "保存需 %s 份颜料",
-  "workshop.ski.canvas_hint": "滚轮缩放 · 右键平移",
-  "workshop.ski.canvas_hint.hint": "滚轮缩放 · 右键平移",
+  "workshop.ski.canvas_hint": "滚轮缩放 · 右键平移 · R 旋转",
+  "workshop.ski.canvas_hint.hint": "滚轮缩放 · 右键平移 · R 旋转",
   "workshop.ski.preview_hint": "拖动旋转 · 翻面查看",
   "workshop.ski.preview_hint.hint": "拖动旋转 · 翻面查看",
   "workshop.ski.ready": "按住绘画 · Ctrl 吸色 · Ctrl+S 保存",
@@ -334,5 +334,13 @@
   "screen.ski.paint_tool": "调色与喷幅",
   "tag.item.ski.dyes": "调色用染料",
   "workshop.ski.bindings_hint": "显示或隐藏固定器遮挡，方便绘制其下方的图案。",
-  "workshop.ski.bindings_hint.hint": "显示或隐藏固定器遮挡，方便绘制其下方的图案。"
+  "workshop.ski.bindings_hint.hint": "显示或隐藏固定器遮挡，方便绘制其下方的图案。",
+  "workshop.ski.rotate_left": "↶",
+  "workshop.ski.rotate_left.hint": "逆时针旋转画布 90°，自动适配窗口。快捷键：Shift+R。",
+  "workshop.ski.rotate_right": "↷",
+  "workshop.ski.rotate_right.hint": "顺时针旋转画布 90°，横过来画。快捷键：R。",
+  "workshop.ski.reset_view": "复位",
+  "workshop.ski.reset_view.hint": "恢复竖向画布，并重置缩放和平移。快捷键：Home。",
+  "workshop.ski.canvas_hint_short": "R 旋转",
+  "workshop.ski.canvas_hint_short.hint": "R 旋转"
 }

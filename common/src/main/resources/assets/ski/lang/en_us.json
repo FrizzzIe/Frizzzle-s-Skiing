@@ -222,8 +222,8 @@
   "workshop.ski.close.hint": "Return to the world, retaining unfinished edits in a local draft.",
   "workshop.ski.cost": "%s pigment to save",
   "workshop.ski.cost.hint": "%s pigment to save",
-  "workshop.ski.canvas_hint": "Scroll to zoom · Right-drag to pan",
-  "workshop.ski.canvas_hint.hint": "Scroll to zoom · Right-drag to pan",
+  "workshop.ski.canvas_hint": "Scroll zoom · Right-drag pan · R rotate",
+  "workshop.ski.canvas_hint.hint": "Scroll zoom · Right-drag pan · R rotate",
   "workshop.ski.preview_hint": "Drag to rotate · Flip to inspect",
   "workshop.ski.preview_hint.hint": "Drag to rotate · Flip to inspect",
   "workshop.ski.ready": "Hold to paint · Ctrl eyedropper · Ctrl+S save",
@@ -334,5 +334,13 @@
   "screen.ski.paint_tool": "Mix Color & Set Flow",
   "tag.item.ski.dyes": "Paint mixing dyes",
   "workshop.ski.bindings_hint": "Show or hide bindings while painting beneath them.",
-  "workshop.ski.bindings_hint.hint": "Show or hide bindings while painting beneath them."
+  "workshop.ski.bindings_hint.hint": "Show or hide bindings while painting beneath them.",
+  "workshop.ski.rotate_left": "↶",
+  "workshop.ski.rotate_left.hint": "Rotate canvas 90° counterclockwise and fit to the window. Shift+R.",
+  "workshop.ski.rotate_right": "↷",
+  "workshop.ski.rotate_right.hint": "Rotate canvas 90° clockwise to paint horizontally. R.",
+  "workshop.ski.reset_view": "Fit",
+  "workshop.ski.reset_view.hint": "Restore the upright canvas and reset zoom and pan. Home.",
+  "workshop.ski.canvas_hint_short": "R rotate",
+  "workshop.ski.canvas_hint_short.hint": "R rotate"
 }

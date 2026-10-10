@@ -1,0 +1,18 @@
+[
+  {
+    "sha256": "4f78c18d9907f38b860df32ef899b81c0fa418f8e95d18316d17adb837be5429",
+    "canvas_class_present": true,
+    "rotation_translations_present": true,
+    "file": "ski-fabric-1.21.1-0.2.3.jar",
+    "bytes": 1049560,
+    "loader": "fabric"
+  },
+  {
+    "sha256": "f0246158b8643d36e4020e4502f0adac20410d9867b0290bc18b5937472049fb",
+    "canvas_class_present": true,
+    "rotation_translations_present": true,
+    "file": "ski-neoforge-1.21.1-0.2.3.jar",
+    "bytes": 1046810,
+    "loader": "neoforge"
+  }
+]

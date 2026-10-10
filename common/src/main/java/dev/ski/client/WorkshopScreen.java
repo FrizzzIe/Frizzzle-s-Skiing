@@ -57,6 +57,7 @@ public final class WorkshopScreen extends AbstractContainerScreen<WorkshopMenu> 
             opacity = 180,
             symmetry,
             angle,
+            canvasTurns,
             selected = -1;
     private Tool tool = Tool.SPRAY;
     private String stencil = "lightning", status = "loading";
@@ -215,6 +216,12 @@ public final class WorkshopScreen extends AbstractContainerScreen<WorkshopMenu> 
         else if (page == 1) layers();
         else decals();
         scrollPanels();
+        if (!threeD) {
+            button("rotate_left", panelLeft, 33, 24, 16, () -> rotateCanvas(-1));
+            button("rotate_right", panelLeft + 28, 33, 24, 16, () -> rotateCanvas(1));
+            if (panelRight - 8 - panelLeft >= 80)
+                button("reset_view", panelLeft + 56, 33, 24, 16, this::resetView);
+        }
         boolean compact = width < 400;
         int faceX = compact ? 8 : panelLeft;
         button(
@@ -992,27 +999,34 @@ public final class WorkshopScreen extends AbstractContainerScreen<WorkshopMenu> 
         }
     }
 
-    private double scale() {
-        return Math.max(
-                        0.05,
-                        Math.min(
-                                (panelRight - panelLeft - 32) / 128.0,
-                                (canvasBottom - canvasTop - 16) / 512.0))
-                * zoom;
+    private BoardCanvasView view() {
+        return BoardCanvasView.fit(
+                panelLeft, canvasTop, panelRight - 8, canvasBottom, canvasTurns, zoom, panX, panY);
     }
 
-    private double originX() {
-        return (panelLeft + panelRight - 8) / 2.0 - 64 * scale() + panX;
+    private void rotateCanvas(int turns) {
+        if (strokeHeld) endStroke();
+        canvasTurns = Math.floorMod(canvasTurns + turns, 4);
+        fitView();
     }
 
-    private double originY() {
-        return (canvasTop + canvasBottom) / 2.0 - 256 * scale() + panY;
+    private void resetView() {
+        if (strokeHeld) endStroke();
+        canvasTurns = 0;
+        fitView();
+    }
+
+    private void fitView() {
+        zoom = 1;
+        panX = panY = 0;
+        panning = false;
     }
 
     private int[] point(double mx, double my) {
+        BoardCanvasView.Point p = view().toDocument(mx, my);
         return new int[] {
-            BoardDesign.clamp((int) ((mx - originX()) / scale()), 0, 127),
-            BoardDesign.clamp((int) ((my - originY()) / scale()), 0, 511)
+            BoardDesign.clamp((int) Math.floor(p.x()), 0, 127),
+            BoardDesign.clamp((int) Math.floor(p.y()), 0, 511)
         };
     }
 
@@ -1021,15 +1035,18 @@ public final class WorkshopScreen extends AbstractContainerScreen<WorkshopMenu> 
     }
 
     private boolean onBoard(double mx, double my) {
-        double x = (mx - originX()) / scale(), y = (my - originY()) / scale();
+        BoardCanvasView.Point p = view().toDocument(mx, my);
         boolean board = source.getItem() instanceof SkisItem item && item.gear == SkiGear.BOARD;
-        return BoardRaster.inside((int) Math.floor(x), (int) Math.floor(y), board);
+        return BoardRaster.inside((int) Math.floor(p.x()), (int) Math.floor(p.y()), board);
     }
 
     private void canvas(GuiGraphics g, int mx, int my) {
+        BoardCanvasView view = view();
         g.pose().pushPose();
-        g.pose().translate(originX(), originY(), 0);
-        g.pose().scale((float) scale(), (float) scale(), 1);
+        g.pose().translate(view.centerX(), view.centerY(), 0);
+        g.pose().mulPose(Axis.ZP.rotationDegrees(canvasTurns * 90));
+        g.pose().scale((float) view.scale(), (float) view.scale(), 1);
+        g.pose().translate(-64, -256, 0);
         g.blit(canvasLocation, 0, 0, 0F, 0F, 128, 512, 128, 512);
         if (!hideBindings && surface % 2 == 0) {
             boolean board = source.getItem() instanceof SkisItem item && item.gear == SkiGear.BOARD;
@@ -1070,16 +1087,18 @@ public final class WorkshopScreen extends AbstractContainerScreen<WorkshopMenu> 
                     maxY - minY + margin * 2 + 1,
                     ACCENT);
         }
-        if (inPane(mx, my)) {
+        if (inPane(mx, my) && onBoard(mx, my)) {
             int[] p = point(mx, my);
             g.renderOutline(
                     p[0] - radius, p[1] - radius, radius * 2 + 1, radius * 2 + 1, 0xbbffffff);
         }
         g.pose().popPose();
+        Component hint = tr("canvas_hint");
+        if (font.width(hint) > panelRight - 8 - panelLeft) hint = tr("canvas_hint_short");
         g.drawString(
                 font,
-                tr("canvas_hint"),
-                (panelLeft + panelRight - 8 - font.width(tr("canvas_hint"))) / 2,
+                hint,
+                (panelLeft + panelRight - 8 - font.width(hint)) / 2,
                 canvasBottom - 12,
                 MUTED,
                 false);
@@ -1200,13 +1219,15 @@ public final class WorkshopScreen extends AbstractContainerScreen<WorkshopMenu> 
         if (!strokeHeld || design == null || pending)
             return super.mouseDragged(mx, my, button, dx, dy);
         if (moving) {
-            int deltaX = (int) Math.round((mx - lastMouseX) / scale()),
-                    deltaY = (int) Math.round((my - lastMouseY) / scale());
+            BoardCanvasView view = view();
+            BoardCanvasView.Point delta = view.toDocumentDelta(mx - lastMouseX, my - lastMouseY);
+            int deltaX = (int) Math.round(delta.x()), deltaY = (int) Math.round(delta.y());
             if (deltaX != 0 || deltaY != 0) {
                 Mark m = layer().marks.get(selected);
                 layer().marks.set(selected, m.moved(deltaX, deltaY, 1, 0));
-                lastMouseX = mx;
-                lastMouseY = my;
+                BoardCanvasView.Point applied = view.toScreenDelta(deltaX, deltaY);
+                lastMouseX += applied.x();
+                lastMouseY += applied.y();
                 changed();
             }
             return true;
@@ -1312,11 +1333,11 @@ public final class WorkshopScreen extends AbstractContainerScreen<WorkshopMenu> 
             return true;
         }
         if (!inPane(mx, my)) return super.mouseScrolled(mx, my, horizontal, vertical);
-        double old = scale(), x = (mx - originX()) / old, y = (my - originY()) / old;
+        BoardCanvasView old = view();
         zoom = Math.max(0.5, Math.min(12, zoom * Math.pow(1.2, vertical)));
-        double now = scale();
-        panX += (x - 64) * (old - now);
-        panY += (y - 256) * (old - now);
+        BoardCanvasView next = old.rescaleAt(view().scale(), mx, my);
+        panX += next.centerX() - old.centerX();
+        panY += next.centerY() - old.centerY();
         return true;
     }
 
@@ -1344,8 +1365,11 @@ public final class WorkshopScreen extends AbstractContainerScreen<WorkshopMenu> 
                 return true;
             }
             if (key == GLFW.GLFW_KEY_HOME) {
-                zoom = 1;
-                panX = panY = 0;
+                resetView();
+                return true;
+            }
+            if (!threeD && key == GLFW.GLFW_KEY_R && !hasControlDown() && !hasAltDown()) {
+                rotateCanvas(hasShiftDown() ? -1 : 1);
                 return true;
             }
         }
@@ -1408,23 +1432,33 @@ public final class WorkshopScreen extends AbstractContainerScreen<WorkshopMenu> 
             threeD = false;
             page = 2;
             build();
+            // Exercise the real rotate button, then paint through the transformed mouse input.
+            editingWidgets.stream()
+                    .filter(w -> w.getMessage().equals(tr("rotate_right")))
+                    .map(w -> (Button) w)
+                    .findFirst()
+                    .orElseThrow()
+                    .onPress();
             name.setValue("工坊验证 · 雪");
             text.setValue("滑雪");
             tool = Tool.TEXT;
             radius = 16;
             color = 0xfff3dc91;
-            double x = originX() + 64 * scale(), y = originY() + 110 * scale();
-            mouseClicked(x, y, 0);
-            mouseReleased(x, y, 0);
+            BoardCanvasView.Point at = view().toScreen(64.5, 110.5);
+            mouseClicked(at.x(), at.y(), 0);
+            mouseReleased(at.x(), at.y(), 0);
             tool = Tool.BRUSH;
             radius = 5;
             color = 0xffeff8ed;
-            x = originX() + 35 * scale();
-            y = originY() + 210 * scale();
-            mouseClicked(x, y, 0);
-            for (int i = 1; i <= 8; i++)
-                mouseDragged(x + i * 3 * scale(), y + i * 4 * scale(), 0, 3 * scale(), 4 * scale());
-            mouseReleased(x + 24 * scale(), y + 32 * scale(), 0);
+            at = view().toScreen(35.5, 210.5);
+            mouseClicked(at.x(), at.y(), 0);
+            for (int i = 1; i <= 8; i++) {
+                BoardCanvasView.Point next = view().toScreen(35.5 + i * 3, 210.5 + i * 4);
+                mouseDragged(next.x(), next.y(), 0, next.x() - at.x(), next.y() - at.y());
+                at = next;
+            }
+            mouseReleased(at.x(), at.y(), 0);
+            probeRotation();
         }
         if (phase == 3) save(true);
         if (phase == 4) {
@@ -1449,6 +1483,60 @@ public final class WorkshopScreen extends AbstractContainerScreen<WorkshopMenu> 
             } catch (IOException ex) {
                 dev.ski.Ski.LOGGER.error("Workshop client validation failed", ex);
             }
+        }
+    }
+
+    private void probeRotation() {
+        try {
+            byte[] original = design.encode();
+            int steps = undo.size();
+            for (int i = 0; i < 4; i++) rotateCanvas(1);
+            boolean viewOnly = Arrays.equals(original, design.encode()) && undo.size() == steps;
+            Mark stroke = layer().marks.getLast();
+            int[] expected = new int[18];
+            for (int i = 0; i <= 8; i++) {
+                expected[i * 2] = 35 + i * 3;
+                expected[i * 2 + 1] = 210 + i * 4;
+            }
+            boolean painted = Arrays.equals(expected, stroke.points());
+            BoardCanvasView.Point start = view().toScreen(35.5, 210.5);
+            BoardCanvasView.Point end = view().toScreen(39.5, 204.5);
+            moving = true;
+            mouseClicked(start.x(), start.y(), 0);
+            mouseDragged(end.x(), end.y(), 0, end.x() - start.x(), end.y() - start.y());
+            mouseReleased(end.x(), end.y(), 0);
+            boolean moved =
+                    Arrays.equals(
+                            stroke.moved(4, -6, 1, 0).points(), layer().marks.getLast().points());
+            history(false);
+            moving = false;
+            boolean restored = Arrays.equals(original, design.encode());
+            BoardCanvasView.Point cursor = view().toScreen(58.5, 240.5);
+            mouseScrolled(cursor.x(), cursor.y(), 0, 2);
+            BoardCanvasView.Point zoomed = view().toDocument(cursor.x(), cursor.y());
+            boolean anchored =
+                    Math.abs(zoomed.x() - 58.5) < 1.0E-8 && Math.abs(zoomed.y() - 240.5) < 1.0E-8;
+            mouseClicked(cursor.x(), cursor.y(), 1);
+            mouseDragged(cursor.x() + 12, cursor.y() - 7, 1, 12, -7);
+            mouseReleased(cursor.x() + 12, cursor.y() - 7, 1);
+            BoardCanvasView.Point panned = view().toDocument(cursor.x() + 12, cursor.y() - 7);
+            boolean pan =
+                    Math.abs(panned.x() - 58.5) < 1.0E-8 && Math.abs(panned.y() - 240.5) < 1.0E-8;
+            fitView();
+            var report = new com.google.gson.JsonObject();
+            report.addProperty("rotated_view_without_design_or_history_changes", viewOnly);
+            report.addProperty("horizontal_stroke_coordinates", painted);
+            report.addProperty("rotated_mark_drag", moved);
+            report.addProperty("undo_preserves_design", restored);
+            report.addProperty("zoom_keeps_cursor_anchor", anchored);
+            report.addProperty("pan_follows_mouse", pan);
+            var folder = minecraft.gameDirectory.toPath().resolve("workshop-evidence");
+            java.nio.file.Files.createDirectories(folder);
+            java.nio.file.Files.writeString(folder.resolve("rotation.json"), report.toString());
+            if (!viewOnly || !painted || !moved || !restored || !anchored || !pan)
+                throw new IOException("Canvas rotation validation failed");
+        } catch (IOException ex) {
+            Ski.LOGGER.error("Workshop rotation validation failed", ex);
         }
     }
 }

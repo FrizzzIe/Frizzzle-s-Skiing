@@ -1,0 +1,21 @@
+{
+  "server_loaded": true,
+  "menu_opened": true,
+  "blueprint_created": true,
+  "server_author": true,
+  "block_entity_nbt_roundtrip": true,
+  "item_nbt_roundtrip": true,
+  "concurrent_editor_blocked": true,
+  "stale_save_rejected": true,
+  "out_of_order_rejected": true,
+  "multipart_fixture": true,
+  "multipart_survival_rejected_atomically": true,
+  "multipart_survival_saved_with_exact_cost": true,
+  "saved_revision": 4,
+  "saved_marks": 7,
+  "world_painted": true,
+  "blueprint_replicated": true,
+  "complete": true,
+  "board_design_sha256": "6422f93767bcf506cc18571aebc033347b002737ea39289e5a26d8117fa8a549",
+  "rack_design_sha256": "ef27df35793fde7e8666cfab35c0015d330f912e85581029127b30cb74f3fc0a"
+}

@@ -83,6 +83,10 @@ def main():
     stencils = [("lightning", "闪电", "Bolt"), ("mountain", "山峰", "Mountain"), ("snowflake", "雪花", "Snow"), ("star", "星星", "Star"), ("checker", "棋盘", "Check"), ("stripes", "条纹", "Stripe"), ("wave", "波浪", "Wave"), ("heart", "爱心", "Heart")]
     zh["bindings_hint"] = "显示或隐藏固定器遮挡，方便绘制其下方的图案。"
     en["bindings_hint"] = "Show or hide bindings while painting beneath them."
+    zh.update({"rotate_left": "↶", "rotate_right": "↷", "reset_view": "复位",
+               "canvas_hint": "滚轮缩放 · 右键平移 · R 旋转", "canvas_hint_short": "R 旋转"})
+    en.update({"rotate_left": "↶", "rotate_right": "↷", "reset_view": "Fit",
+               "canvas_hint": "Scroll zoom · Right-drag pan · R rotate", "canvas_hint_short": "R rotate"})
     for key, chinese, english in tools:
         zh["tool." + key] = chinese; en["tool." + key] = english
     for key, chinese, english in stencils:
@@ -91,6 +95,12 @@ def main():
     en_hints = {"save": "Write all layers to this board. Survival consumes the pigment shown below.", "template": "Save and make a reusable blueprint with one paper.", "undo": "Ctrl+Z: undo a whole stroke.", "redo": "Ctrl+Y or Ctrl+Shift+Z: redo.", "tool.spray": "Soft particle spray. Hold still to build up color.", "tool.fill": "Fill a connected region of the visible painting.", "tool.gradient": "Drag a gradient from the active color to the second color.", "tool.tape": "Drag an area to protect it from later paint.", "untape": "Peel this layer's tape to reveal the protected design.", "move": "Pick and drag a mark. Rotate and scale buttons adjust the selection.", "copy_face": "Copy this face's base and layers to the opposite face.", "mirror_pair": "Mirror-copy to the other ski, or the opposite snowboard face.", "flip_world": "Flip the physical board to paint its base in the world.", "close": "Return to the world, retaining unfinished edits in a local draft."}
     zh_hints["finish.gloss"] = "纹理带有柔和高光，表现亮光质感。"
     en_hints["finish.gloss"] = "Soft highlights in the texture give the finish a glossy appearance."
+    zh_hints.update({"rotate_left": "逆时针旋转画布 90°，自动适配窗口。快捷键：Shift+R。",
+                     "rotate_right": "顺时针旋转画布 90°，横过来画。快捷键：R。",
+                     "reset_view": "恢复竖向画布，并重置缩放和平移。快捷键：Home。"})
+    en_hints.update({"rotate_left": "Rotate canvas 90° counterclockwise and fit to the window. Shift+R.",
+                     "rotate_right": "Rotate canvas 90° clockwise to paint horizontally. R.",
+                     "reset_view": "Restore the upright canvas and reset zoom and pan. Home."})
     for language, strings, hints in [("zh_cn", zh, zh_hints), ("en_us", en, en_hints)]:
         path = ASSETS / f"lang/{language}.json"
         data = json.loads(path.read_text(encoding="utf-8"))
