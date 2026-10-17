@@ -9,7 +9,7 @@ import dev.ski.SkiState;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.AbstractClientPlayer;
 
-/** Speed widens the view, as sprinting does but as far as the speed goes. */
+/** Speed widens the view, as sprinting does but as far as the speed goes; and falling through the air widens it more, for the ground coming up. */
 @Mixin(AbstractClientPlayer.class)
 public abstract class AbstractClientPlayerMixin {
 	@ModifyReturnValue(method = "getFieldOfViewModifier", at = @At("RETURN"))
@@ -20,6 +20,6 @@ public abstract class AbstractClientPlayerMixin {
 			return modifier;
 		}
 		float effects = Minecraft.getInstance().options.fovEffectScale().get().floatValue();
-		return modifier * (1 + Math.min(0.22F, state.rush(1) * 0.14F) * amount * effects);
+		return modifier * (1 + (Math.min(0.22F, state.rush(1) * 0.14F) + Math.min(0.08F, state.fall(1) * 0.06F)) * amount * effects);
 	}
 }

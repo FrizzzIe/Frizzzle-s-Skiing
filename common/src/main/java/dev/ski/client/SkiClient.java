@@ -169,6 +169,8 @@ public final class SkiClient {
 	 */
 	/** How many ticks apart water is heard to be run over, and lava to spit at what does. */
 	private static final int WASHES = 4, SPITS = 5;
+	/** A landing harder than this, as a speed into the ground, is heard to thud as well, and as loud as can be at this much harder. */
+	private static final float THUD = 0.45F, THUDDING = 0.5F;
 
 	static double edging(SkiState state) {
 		return state.skid * 8 + Math.abs(state.turn) / 14 * state.speed * 2 + (state.braking ? state.speed * 4 : 0);
@@ -209,6 +211,11 @@ public final class SkiClient {
 			float hard = Math.min(1, state.hit / 0.6F);
 			level.playLocalSound(x, y, z, fall, SoundSource.PLAYERS, 0.4F + hard * 0.6F,
 					0.7F + random.nextFloat() * 0.3F, false);
+			if (state.hit > THUD) {
+				// Come down from high enough, it is a weight that lands, and is heard low under the rest.
+				level.playLocalSound(x, y, z, fall, SoundSource.PLAYERS, Math.min(1, (state.hit - THUD) / THUDDING),
+						0.5F + random.nextFloat() * 0.1F, false);
+			}
 			if (snow) {
 				SkiSnow.landed(player, state, powder, x, y, z, hard);
 			} else if (surface.fluid()) {

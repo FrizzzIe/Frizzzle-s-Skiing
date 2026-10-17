@@ -41,6 +41,10 @@ public final class SkiConfig {
 	 * is held as stiff as it used to be. See {@link dev.ski.SkiBody}.
 	 */
 	public static int body = 100;
+	/** The most that {@link #fallLook} can be set to. */
+	public static final int FALL_LOOK_MOST = 100;
+	/** How much of the way to where a fall through the air is taking a skier their own view is drawn, in hundredths: not at all at 0. */
+	public static int fallLook = 30;
 	/** Whether the view from a skier's own eyes stays level when they turn over in the air, where it would go over with them. */
 	public static boolean level;
 	/** Maximum body-axis turn rate including a tuck, in degrees per second. */
@@ -109,6 +113,7 @@ public final class SkiConfig {
 			snow = Mth.clamp(Integer.parseInt(kept.getProperty("snow", String.valueOf(snow)).trim()), 0, SNOW_MOST);
 			body = Mth.clamp(Integer.parseInt(kept.getProperty("body_motion", String.valueOf(body)).trim()), 0, BODY_MOST);
 			level = Boolean.parseBoolean(kept.getProperty("view_level", String.valueOf(level)).trim());
+			fallLook = Mth.clamp(Integer.parseInt(kept.getProperty("view_fall", String.valueOf(fallLook)).trim()), 0, FALL_LOOK_MOST);
 			airRate = Mth.clamp(Integer.parseInt(kept.getProperty("air_rate", String.valueOf(airRate)).trim()), AIR_RATE_LEAST, AIR_RATE_MOST);
 			radio = Boolean.parseBoolean(kept.getProperty("radio", String.valueOf(radio)).trim());
 			radioName = kept.getProperty("radio_name", radioName).trim();
@@ -180,6 +185,7 @@ public final class SkiConfig {
 		kept.setProperty("snow", String.valueOf(snow));
 		kept.setProperty("body_motion", String.valueOf(body));
 		kept.setProperty("view_level", String.valueOf(level));
+		kept.setProperty("view_fall", String.valueOf(fallLook));
 		kept.setProperty("air_rate", String.valueOf(airRate));
 		kept.setProperty("radio", String.valueOf(radio));
 		kept.setProperty("radio_name", radioName);

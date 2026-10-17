@@ -40,10 +40,13 @@ public final class SkiPhysics {
 	private static final double AIR_DRAG = 0.004;
 	/**
 	 * A skier flying fast is held up by the air: the share of the speed downward that is taken off each tick,
-	 * at a speed forward of one, and the most that it gets to. It turns the second half of a long flight from
-	 * a drop into a glide, and leaves a hop or a fall off a cliff as it was.
+	 * at a speed forward of one, and the most that it gets to. Not at once: for the first {@link #FREE} ticks of
+	 * coming down there is nothing to it, which is the fall that is felt in the stomach, and it grows to all it
+	 * is over the {@link #CATCHING} after that. So a drop of some eight blocks is a fall all the way, and one off
+	 * a mountain goes on getting faster, to some one and a half blocks a tick, before it is a glide.
 	 */
-	private static final double LIFT = 0.08, LIFT_MOST = 0.1;
+	private static final double LIFT = 0.035, LIFT_MOST = 0.04;
+	static final int FREE = 16, CATCHING = 20;
 	/**
 	 * Down a slope too gentle to keep the speed up, this much of the slowing is let off, on a slope of
 	 * {@link #GENTLE} or more. Not what snow does, but it keeps what a mountain gave for the run below it.
@@ -301,6 +304,11 @@ public final class SkiPhysics {
 		return (int) ((Math.abs(round) + UPRIGHT) / 360) * (round < 0 ? -1 : 1);
 	}
 
+	/** The share of the speed downward that the air takes off a skier who has been coming down for {@code falling} ticks, going {@code forward}: see {@link #LIFT}. */
+	static double lift(int falling, double forward) {
+		return Mth.clamp((falling - FREE) / (double) CATCHING, 0, 1) * Math.min(LIFT_MOST, LIFT * forward);
+	}
+
 	/** Advances body rates and attitude for one airborne tick. Mouse motion stays about world up. */
 	static void turnInAir(SkiState state, float mouseTurn, boolean tucked) {
 		// Resolve world yaw onto the current body axes for trick counters, before applying that rotation.
@@ -417,6 +425,7 @@ public final class SkiPhysics {
 			state.askew = 0;
 			state.gather = 0;
 			state.aloft = 0;
+			state.falling = 0;
 			state.sprung = state.airborne;
 			state.store = 0;
 			state.drifting = false;
@@ -618,9 +627,12 @@ public final class SkiPhysics {
 		if (!state.contact) {
 			state.climb -= GRAVITY;
 			if (state.airborne && state.climb < 0) {
-				state.climb *= 1 - Math.min(LIFT_MOST, LIFT * Math.sqrt(vx * vx + vz * vz));
+				state.climb *= 1 - lift(state.falling++, Math.sqrt(vx * vx + vz * vz));
 			}
 			height += state.climb;
+		}
+		if (!state.airborne || state.climb >= 0) {
+			state.falling = 0;
 		}
 
 		// Move the entity: over the blocks while the skier is near the ground, and with the skier when not.

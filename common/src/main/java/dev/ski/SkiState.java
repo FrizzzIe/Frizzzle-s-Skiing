@@ -49,6 +49,10 @@ public final class SkiState {
 	private static final float REACHING = 1 / 4F, SWINGING = 1 / 6F;
 	/** How far the legs are bent for a jump, in blocks. */
 	private static final float GATHERED = 0.18F;
+	/** How hard the legs are let go of when the ground drops away from under them, as a speed of the spring that they are. */
+	private static final float FLOAT = 0.1F;
+	/** A landing harder than this, as a speed into the ground, is more than legs take, and the eyes have the rest of it by this much. */
+	private static final float SLAM_FROM = 0.3F, SLAM = 0.5F;
 	/**
 	 * Of a skier seen from outside: how much of their speed may be seen to go sideways without that being a
 	 * slide, the eyes that their skis turn after having been seen a little late; the slide from which their
@@ -185,6 +189,8 @@ public final class SkiState {
 	/** For how many ticks the skier has been in the air, and whether it was a jump that took them there. */
 	int aloft;
 	boolean sprung;
+	/** For how many ticks a skier in the air has been coming down, which is how much the air holds them up: see {@link SkiPhysics#lift}. */
+	int falling;
 	/** The furthest from upright that the skier has been in this flight, in degrees: more than none if that was mostly forwards, less if not. */
 	float askew;
 	/**
@@ -213,7 +219,10 @@ public final class SkiState {
 	private float sunk, sunkO;
 	private float skim, skimO;
 	private float rush, rushO;
+	private float fall, fallO;
+	private float dive, diveO;
 	private float compress, compressO, compressSpeed;
+	private float slam, slamO, slamSpeed;
 	private double phase, phaseO;
 	private double shown, shownO;
 	private float stroke, strokeO;
@@ -532,7 +541,10 @@ public final class SkiState {
 		airO = air;
 		leadO = lead;
 		rushO = rush;
+		fallO = fall;
+		diveO = dive;
 		compressO = compress;
+		slamO = slam;
 		phaseO = phase;
 		shownO = shown;
 		sunkO = sunk;
@@ -542,7 +554,7 @@ public final class SkiState {
 
 		amount = Mth.approach(amount, skiing ? 1 : 0, 0.15F);
 		if (amount <= 0 && amountO <= 0) {
-			roll = pitch = tuck = brake = slid = air = rush = compress = compressSpeed = sunk = skim = stored = 0;
+			roll = pitch = tuck = brake = slid = air = rush = fall = dive = compress = compressSpeed = slam = slamSpeed = sunk = skim = stored = 0;
 			shown = shownO = y;
 			lead = leadO = chest;
 			body.rest();
@@ -590,6 +602,10 @@ public final class SkiState {
 		float deep = on == SkiTerrain.Surface.POWDER ? gear.sink : on.fluid() ? WASH + SETTLE * (float) Mth.clamp(1 - (speed - gear.skim) / SETTLING, 0, 1) : 0;
 		sunk += (deep - sunk) * 0.3F;
 		rush += ((float) speed - rush) * 0.3F;
+		// How fast the skier comes down through the air, and how steeply: gone again as soon as the ground has them.
+		double down = skiing && airborne ? Math.max(0, -climb) : 0;
+		fall += ((float) down - fall) * 0.3F;
+		dive += ((float) Math.atan2(down, Math.max(speed, 0.2)) * Mth.RAD_TO_DEG - dive) * (airborne ? 0.15F : 0.25F);
 		// Only the client that moves a skier knows what they have kept.
 		stored += ((running ? (float) (store / SkiPhysics.STORE_MOST) : 0) - stored) * 0.3F;
 		if (!airborne) {
@@ -602,9 +618,17 @@ public final class SkiState {
 		if (!airborne && !wasAirborne && !moved) {
 			push += (float) Mth.clamp(climb - lastClimb, -0.3, 0.3) * 0.6F;
 		}
+		if (skiing && airborne && !wasAirborne && !sprung && !moved) {
+			// The ground went from under them: nothing is on the legs any more, and they reach down for it.
+			push -= FLOAT;
+		}
 		compressSpeed += push;
 		compressSpeed -= (compress - (float) gather * GATHERED) * 0.22F + compressSpeed * 0.3F;
 		compress = Mth.clamp(compress + compressSpeed, -0.12F, 0.4F);
+		// What a hard landing has of the eyes that the legs could not take: only the view has it.
+		slamSpeed += Math.max(0, impact - SLAM_FROM) * SLAM;
+		slamSpeed -= slam * 0.3F + slamSpeed * 0.35F;
+		slam = Mth.clamp(slam + slamSpeed, -0.1F, 0.5F);
 
 		// The rest of the body goes by what the legs do, and by how it is seen to turn over: see SkiBody.
 		if (moved) {
@@ -761,9 +785,24 @@ public final class SkiState {
 		return Mth.lerp(partialTick, rushO, rush);
 	}
 
+	/** Smoothed speed downward through the air, in blocks per tick: none on the ground, nor on the way up. */
+	public float fall(float partialTick) {
+		return Mth.lerp(partialTick, fallO, fall);
+	}
+
+	/** How steeply the skier comes down through the air, in degrees below level, smoothed. */
+	public float dive(float partialTick) {
+		return Mth.lerp(partialTick, diveO, dive);
+	}
+
 	/** How far the legs are pressed together, in blocks. */
 	public float compress(float partialTick) {
 		return Mth.lerp(partialTick, compressO, compress);
+	}
+
+	/** How far a landing too hard for the legs takes the eyes down past them, in blocks. */
+	public float slam(float partialTick) {
+		return Mth.lerp(partialTick, slamO, slam);
 	}
 
 	/** What the rest of the body does over the legs. */

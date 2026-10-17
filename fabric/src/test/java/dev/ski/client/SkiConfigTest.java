@@ -15,7 +15,7 @@ class SkiConfigTest {
 	private final int[] channels = SkiConfig.radioChannel.clone();
 	private final boolean[] backwards = SkiConfig.radioBackwards.clone();
 	private final float turn = SkiConfig.radioTurn;
-	private final int airRate = SkiConfig.airRate, jumpButton = SkiConfig.radioJumpButton, jumpChannel = SkiConfig.radioJumpChannel, body = SkiConfig.body;
+	private final int airRate = SkiConfig.airRate, jumpButton = SkiConfig.radioJumpButton, jumpChannel = SkiConfig.radioJumpChannel, body = SkiConfig.body, fallLook = SkiConfig.fallLook;
 	private final float jumpRest = SkiConfig.radioJumpRest, jumpActive = SkiConfig.radioJumpActive;
 	private final boolean grace = SkiConfig.radioGrace;
 	private final SkiRoute.Mode routeMode = SkiConfig.routeMode;
@@ -29,6 +29,7 @@ class SkiConfigTest {
 		SkiConfig.radioTurn = turn;
 		SkiConfig.airRate = airRate;
 		SkiConfig.body = body;
+		SkiConfig.fallLook = fallLook;
 		SkiConfig.radioJumpButton = jumpButton;
 		SkiConfig.radioJumpChannel = jumpChannel;
 		SkiConfig.radioJumpRest = jumpRest;
@@ -140,6 +141,27 @@ class SkiConfigTest {
 		Files.writeString(folder.resolve("ski.properties"), "body_motion=-40\n");
 		SkiConfig.load(folder);
 		assertEquals(0, SkiConfig.body);
+	}
+
+	@Test
+	void fallViewIsBoundedAndPersistsAndIsSomeIfNothingIsSaid() throws Exception {
+		assertEquals(30, SkiConfig.fallLook);
+		Files.writeString(folder.resolve("ski.properties"), "body_motion=150\n");
+		SkiConfig.load(folder);
+		assertEquals(30, SkiConfig.fallLook);
+		Files.writeString(folder.resolve("ski.properties"), "view_fall=70\n");
+		SkiConfig.load(folder);
+		assertEquals(70, SkiConfig.fallLook);
+		SkiConfig.save();
+		SkiConfig.fallLook = 30;
+		SkiConfig.load(folder);
+		assertEquals(70, SkiConfig.fallLook);
+		Files.writeString(folder.resolve("ski.properties"), "view_fall=9999\n");
+		SkiConfig.load(folder);
+		assertEquals(SkiConfig.FALL_LOOK_MOST, SkiConfig.fallLook);
+		Files.writeString(folder.resolve("ski.properties"), "view_fall=-5\n");
+		SkiConfig.load(folder);
+		assertEquals(0, SkiConfig.fallLook);
 	}
 
 	@Test

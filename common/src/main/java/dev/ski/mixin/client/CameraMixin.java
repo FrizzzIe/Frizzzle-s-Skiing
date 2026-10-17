@@ -22,7 +22,8 @@ import net.minecraft.world.phys.Vec3;
 
 /**
  * The skier's view: the head rides at the height of the smoothed ground rather than hopping from block to
- * block, sinks into the stance and on landing, leans into turns with the body, and shakes with the snow.
+ * block, sinks into the stance and on landing, leans into turns with the body, shakes with the snow, and is
+ * drawn down where a long fall is taking it.
  *
  * <p>All of it is done to the camera itself, so that whatever draws with it, shaders included, sees the same.
  */
@@ -37,6 +38,12 @@ public abstract class CameraMixin implements SkiCamera {
 	/** The eye is not brought closer to the feet than this, nor closer to a block than {@link #MARGIN}. */
 	@Unique
 	private static final double KNEES = 0.8, MARGIN = 0.25;
+	/** How far the head is nodded for each block that a hard landing takes the eyes down, in radians. */
+	@Unique
+	private static final float SLAM_NOD = 0.3F;
+	/** The steepest fall that the eyes are drawn to, in degrees below level: past it they are drawn no further. */
+	@Unique
+	private static final float DIVE_MOST = 60;
 
 	@Shadow
 	private BlockGetter level;
@@ -79,13 +86,13 @@ public abstract class CameraMixin implements SkiCamera {
 			return;
 		}
 
-		float roll = state.roll(partialTick), air = state.air(partialTick), compress = state.compress(partialTick);
+		float roll = state.roll(partialTick), air = state.air(partialTick), compress = state.compress(partialTick), slam = state.slam(partialTick);
 		// Two waves that never quite repeat, at a pace set by the distance covered.
 		double phase = state.phase(partialTick);
 		float shake = (float) (Math.sin(phase) * 0.6 + Math.sin(phase * 1.73 + 1.3) * 0.4) * amount * Math.min(1, state.rush(partialTick) / 0.5F) * (1 - air);
 
 		// Of what the body does of its own weight the eyes have only what the legs give under them: the rest is for whoever looks on.
-		double down = amount * STANCE * (1 - 0.5 * air) + state.tuck(partialTick) * (player.isCrouching() ? 0.05 : TUCK) + compress
+		double down = amount * STANCE * (1 - 0.5 * air) + state.tuck(partialTick) * (player.isCrouching() ? 0.05 : TUCK) + compress + slam
 				+ SkiConfig.body / 100F * state.body().load(partialTick) - shake * CHATTER;
 		down = Math.min(down, Math.max(0, player.getEyeHeight() - KNEES));
 		double side = Math.sin(roll * Mth.DEG_TO_RAD) * SkiPose.SWAY, ahead = Math.sin(state.lean(partialTick) * Mth.DEG_TO_RAD) * SkiPose.REACH;
@@ -93,9 +100,10 @@ public abstract class CameraMixin implements SkiCamera {
 		double headX = -Mth.sin(yaw), headZ = Mth.cos(yaw);
 		ski$shift(new Vec3(headX * ahead - headZ * side, lift - down, headZ * ahead + headX * side));
 
-		// Leaning right turns the view clockwise, for one who looks the way they go; landing nods the head.
+		// Leaning right turns the view clockwise, for one who looks the way they go; landing nods the head, and a
+		// hard one nods it hard. Coming down, the eyes go some of the way to where the fall is taking them.
 		rotation.rotateZ(-(roll * ROLL * state.lookAlong(player, partialTick) + shake * 0.25F) * Mth.DEG_TO_RAD);
-		rotation.rotateX(-compress * 0.15F);
+		rotation.rotateX(-compress * 0.15F - slam * SLAM_NOD - Math.min(state.dive(partialTick), DIVE_MOST) * SkiConfig.fallLook / 100F * Mth.DEG_TO_RAD);
 		// The same world attitude as the model, about the same point of it; the optional level view takes only horizontal radio yaw.
 		Quaternionf over = state.viewRotation(partialTick, SkiConfig.level);
 		Vector3f middle = SkiPose.pivot(player, partialTick).rotateY(Mth.PI - yaw);

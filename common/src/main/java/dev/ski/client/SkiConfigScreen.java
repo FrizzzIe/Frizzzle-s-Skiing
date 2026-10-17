@@ -24,6 +24,8 @@ public class SkiConfigScreen extends Screen {
 	private static final int SNOW_STEP = 25;
 	/** As much as a step is of how much the body can be set to do of its own weight. */
 	private static final int BODY_STEP = 10;
+	/** As much as a step is of how far the view can be set to be drawn down a fall. */
+	private static final int FALL_LOOK_STEP = 10;
 	private static final int WIDTH = 310, HALF = 150, WHITE = 0xFFFFFF, GREY = 0xA0A0A0;
 
 	@Nullable
@@ -44,7 +46,7 @@ public class SkiConfigScreen extends Screen {
 		int gentleY = 66 + note.getLineCount() * (font.lineHeight + 2) + 6;
 		gentleNoteY = gentleY + 26;
 		int y = gentleNoteY + gentleNote.getLineCount() * (font.lineHeight + 2) + 6;
-		if (y + 92 > height - 40) {
+		if (y + 116 > height - 40) {
 			// Keep every setting reachable at large GUI scales; the full notes remain in tooltips.
 			note = gentleNote = MultiLineLabel.EMPTY;
 			gentleY = 66;
@@ -70,6 +72,7 @@ public class SkiConfigScreen extends Screen {
 		}).bounds(width / 2 + WIDTH / 2 - HALF, y + 24, HALF, 20).build());
 		addRenderableWidget(new AirRate(width / 2 - WIDTH / 2, y + 48));
 		addRenderableWidget(new Body(width / 2 - WIDTH / 2, y + 72));
+		addRenderableWidget(new FallLook(width / 2 - WIDTH / 2, y + 96));
 		addRenderableWidget(Button.builder(CommonComponents.GUI_DONE, button -> onClose()).bounds(width / 2 - 100, height - 30, 200, 20).build());
 	}
 
@@ -167,6 +170,25 @@ public class SkiConfigScreen extends Screen {
 		@Override
 		protected void applyValue() {
 			SkiConfig.body = (int) Math.round(value * SkiConfig.BODY_MOST / BODY_STEP) * BODY_STEP;
+		}
+	}
+
+	/** Slides from a view that stays where it is put in a fall to one that goes all the way to where the fall is taking it. */
+	private static final class FallLook extends AbstractSliderButton {
+		FallLook(int x, int y) {
+			super(x, y, WIDTH, 20, CommonComponents.EMPTY, (double) SkiConfig.fallLook / SkiConfig.FALL_LOOK_MOST);
+			setTooltip(Tooltip.create(Component.translatable("option.ski.fall_look.note")));
+			updateMessage();
+		}
+
+		@Override
+		protected void updateMessage() {
+			setMessage(SkiConfig.fallLook == 0 ? Component.translatable("option.ski.fall_look.none") : Component.translatable("option.ski.fall_look", SkiConfig.fallLook));
+		}
+
+		@Override
+		protected void applyValue() {
+			SkiConfig.fallLook = (int) Math.round(value * SkiConfig.FALL_LOOK_MOST / FALL_LOOK_STEP) * FALL_LOOK_STEP;
 		}
 	}
 
