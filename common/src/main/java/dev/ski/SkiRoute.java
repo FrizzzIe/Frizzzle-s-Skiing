@@ -1287,6 +1287,7 @@ public final class SkiRoute {
 		static Guess of(ChunkGenerator generator, RandomState random, int bottom, int top, boolean ceiling) {
 			if (ceiling) return null;
 			if (SkiTellusPrediction.supports(generator)) return SkiTellusPrediction.of(generator, bottom, top);
+			if (SkiAlpinePrediction.supports(generator)) return SkiAlpinePrediction.of(generator, random, bottom, top);
 			if (!(generator instanceof NoiseBasedChunkGenerator)) return null;
 			DensityFunction depth = random.router().depth();
 			double shallower = (depth.compute(new DensityFunction.SinglePointContext(0, 0, 0)) - depth.compute(new DensityFunction.SinglePointContext(0, 128, 0))) / 128;

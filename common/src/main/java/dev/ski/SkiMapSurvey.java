@@ -91,7 +91,7 @@ public final class SkiMapSurvey {
 						later.execute(this);
 						return;
 					}
-					if (guess instanceof SkiTellusPrediction) {
+					if (guess instanceof SkiTellusPrediction || guess instanceof SkiAlpinePrediction) {
 						SkiMapStream.predict(survey.country, guess, Util.backgroundExecutor(), later, publish, cancelled)
 								.whenComplete((map, failure) -> {
 									if (failure != null) result.completeExceptionally(failure);

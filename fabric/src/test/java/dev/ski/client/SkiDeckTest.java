@@ -97,6 +97,26 @@ class SkiDeckTest {
 	}
 
 	@Test
+	void skisHaveEqualLengthWidthAndRiseAtBothEndsWithMatchingNormals() {
+		List<Vertex> vertices = draw(SkiDeck.SKI);
+		for (Vertex vertex : vertices) {
+			Vector3f reflectedPosition = new Vector3f(vertex.position.x, vertex.position.y, -vertex.position.z);
+			Vector3f reflectedNormal = new Vector3f(vertex.normal.x, vertex.normal.y, -vertex.normal.z);
+			assertTrue(vertices.stream().anyMatch(other -> other.position.distance(reflectedPosition) < 1.0E-6F
+					&& other.normal.distance(reflectedNormal) < 1.0E-4F), "every vertex and normal has a matching rear/front reflection");
+		}
+		for (int side : new int[] {-1, 1}) {
+			List<Vertex> half = vertices.stream().filter(v -> v.position.z * side >= 0).toList();
+			assertEquals(15F / 16, half.stream().mapToDouble(v -> v.position.z * side).max().orElseThrow(), 1.0E-6);
+			assertEquals(-1.7F / 16, half.stream().mapToDouble(v -> v.position.y).min().orElseThrow(), 1.0E-6);
+			assertTrue(half.stream().filter(v -> Math.abs(v.position.z) > 14.99F / 16)
+					.allMatch(v -> Math.abs(v.position.x) < 1.0E-6F), "both ends round to the centerline");
+		}
+		assertEquals(-0.12F / 16, vertices.stream().filter(v -> Math.abs(v.position.z) < 1.0E-6F)
+				.mapToDouble(v -> v.position.y).min().orElseThrow(), 1.0E-6);
+	}
+
+	@Test
 	void everyDeckUvSamplesAnOpaqueTexelIncludingTheRoundedTips() throws Exception {
 		for (boolean board : List.of(false, true)) {
 			try (var stream = getClass().getResourceAsStream("/assets/ski/textures/entity/" + (board ? "snowboard" : "skis") + ".png")) {

@@ -4,6 +4,14 @@
     {
       "id": "octant:snow_block",
       "required": false
+    },
+    {
+      "id": "octant:terrain_snow_block",
+      "required": false
+    },
+    {
+      "id": "octant:snow",
+      "required": false
     }
   ]
 }

@@ -5,12 +5,13 @@ stands for it in a hand or a chest, and writes them where the game looks for the
     python tools/make_snowboard.py
 
 Needs Pillow. The pictures come out the same each time. Either can be replaced by one drawn by hand under the
-same name: continuous deck and base strips for SkiDeck, plus the binding's cube UVs at row 36.
+same name: continuous deck and base strips for SkiDeck, plus binding material swatches at row 44.
 """
 
 import pathlib
 
 from PIL import Image
+from make_bindings import swatches
 
 OUT = pathlib.Path(__file__).resolve().parent.parent / "common/src/main/resources/assets/ski/textures"
 
@@ -56,10 +57,10 @@ def entity():
 		fill(picture, across, 10 + across // 3, 1, 2, STRIPE)
 	fill(picture, 18, 0, 1, 33, BASE_DARK)
 	fill(picture, 31, 0, 2, 33, BASE_DARK)
-	# A binding, which reaches a little over either edge.
+	# Retain the old cube region for resource compatibility; new bindings use the material swatches.
 	box(picture, 0, 36, 8, 1, 3, STRAP, STRAP, STRAP)
 	fill(picture, 3, 37, 8, 1, STRAP_LIT)
-	return picture
+	return swatches(picture)
 
 
 # The board as it leans in a corner, nose up and to the right: lit along one side and edged along the other.

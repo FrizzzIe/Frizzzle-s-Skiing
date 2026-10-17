@@ -94,7 +94,7 @@ public final class BoardTextures {
                     int c = atlas.getPixelRGBA(x, y),
                             brightness =
                                     Math.max(
-                                            85, ((c & 255) + (c >> 8 & 255) + (c >> 16 & 255)) / 3);
+                                            25, ((c & 255) + (c >> 8 & 255) + (c >> 16 & 255)) / 3);
                     int tint = d.binding;
                     int rgb =
                             0xff000000

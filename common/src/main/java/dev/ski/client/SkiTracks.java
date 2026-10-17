@@ -1,6 +1,5 @@
 package dev.ski.client;
 
-import java.util.Arrays;
 import java.util.Map;
 import java.util.WeakHashMap;
 
@@ -37,7 +36,7 @@ import net.minecraft.world.phys.shapes.VoxelShape;
  * <p>A track is laid a stretch at a time behind the skier, each stretch joined to the last, and lies flat on
  * the snow that is seen there. Where that is not all of a height, the stretch is cut along the sides of the
  * blocks under it, and each piece of it lies on its own; and where a block is not all of a height, as one of
- * the octant mod's may be in each of its four quarters, along the sides of those. A piece does nothing from
+ * the octant mod's may be in each of its sixteen quarter-block columns, along the sides of those. A piece does nothing from
  * then on but grow old: it is a picture drawn once to the tick it was laid in. It is gone when its time is up,
  * when the snow under it is no longer what it was, or when it is too far off to be seen; and like the snow
  * that is thrown, it is this client's own, and there is less of it the less the player wants of particles.
@@ -66,8 +65,6 @@ final class SkiTracks {
 	private static final double CLEAN = 0.12;
 	/** How far over the snow a track is drawn, not to be in it: as far as the game draws a shadow. */
 	private static final float OVER = 1 / 64F;
-	/** How far over and under where a skier is the snow is looked for that their track lies on. */
-	private static final double UP = 1, DOWN = 1.5;
 	/** The most blocks that a stretch may lie over. */
 	private static final int UNDER = 16;
 	/** Less of a block than this is not worth a piece of its own. */
@@ -91,10 +88,7 @@ final class SkiTracks {
 	 * corner, each where it is in the world and then where it is in the picture.
 	 */
 	private static final double[] WHOLE = new double[4 * 4], PIECE = new double[4 * 12], OTHER = new double[4 * 12];
-	/** For each quarter of each block under a stretch, how high the snow reaches there, and what it is and at what height. */
-	private static final double[] HIGH = new double[UNDER * 4];
-	private static final int[] LEVELS = new int[UNDER * 4];
-	private static final BlockState[] SNOW = new BlockState[UNDER * 4];
+	private static final SkiTrackSurface SURFACE = new SkiTrackSurface();
 
 	private SkiTracks() {
 	}
@@ -229,110 +223,14 @@ final class SkiTracks {
 		if (under > UNDER) {
 			return;
 		}
-		int first = -1;
-		boolean even = true;
 		for (int i = 0; i < under; i++) {
-			int blockX = fromX + i % acrossX, blockZ = fromZ + i / acrossX, quarters = i * 4;
-			Arrays.fill(HIGH, quarters, quarters + 4, Double.NaN);
-			if (cut(blockX, blockZ, blockX + 1, blockZ + 1) == 0) {
-				continue;
-			}
-			top(level, blockX, blockZ, y, quarters);
-			for (int quarter = quarters; quarter < quarters + 4; quarter++) {
-				if (Double.isNaN(HIGH[quarter])) {
-					even = false;
-				} else if (first < 0) {
-					first = quarter;
-				} else {
-					even &= HIGH[quarter] == HIGH[first];
-				}
-			}
-		}
-		if (first < 0) {
-			return;
-		}
-		if (even) {
-			piece(level, sprite, WHOLE, 4, fromX, fromZ, fromX + (first >> 2) % acrossX, fromZ + (first >> 2) / acrossX, first, thick, life);
-			return;
-		}
-		for (int i = first >> 2; i < under; i++) {
-			int blockX = fromX + i % acrossX, blockZ = fromZ + i / acrossX, west = i * 4, east = west + 1, south = west + 2;
-			// In as few pieces as the block has heights that lie side by side: all of it, its two halves either way, or its four quarters.
-			boolean rows = same(west, east) && same(south, south + 1), columns = same(west, south) && same(east, south + 1);
-			if (rows && columns) {
-				part(level, sprite, blockX, blockZ, 0, 0, 1, 1, west, thick, life);
-			} else if (rows) {
-				part(level, sprite, blockX, blockZ, 0, 0, 1, 0.5, west, thick, life);
-				part(level, sprite, blockX, blockZ, 0, 0.5, 1, 1, south, thick, life);
-			} else if (columns) {
-				part(level, sprite, blockX, blockZ, 0, 0, 0.5, 1, west, thick, life);
-				part(level, sprite, blockX, blockZ, 0.5, 0, 1, 1, east, thick, life);
-			} else {
-				for (int quarter = 0; quarter < 4; quarter++) {
-					double x = (quarter & 1) * 0.5, z = (quarter >> 1) * 0.5;
-					part(level, sprite, blockX, blockZ, x, z, x + 0.5, z + 0.5, west + quarter, thick, life);
-				}
-			}
-		}
-	}
-
-	/** Whether the snow is as high in one quarter that was looked at as in another, or there is none in either. */
-	private static boolean same(int one, int other) {
-		return Double.compare(HIGH[one], HIGH[other]) == 0;
-	}
-
-	/** Leaves what there is of the stretch over a part of a block, if there is snow there, which was looked at as {@code which}. */
-	private static void part(ClientLevel level, TextureAtlasSprite sprite, int blockX, int blockZ, double fromX, double fromZ, double toX, double toZ, int which, float thick, int life) {
-		if (Double.isNaN(HIGH[which])) {
-			return;
-		}
-		int count = cut(blockX + fromX, blockZ + fromZ, blockX + toX, blockZ + toZ);
-		if (count > 0) {
-			piece(level, sprite, PIECE, count, blockX, blockZ, blockX, blockZ, which, thick, life);
-		}
-	}
-
-	/**
-	 * Looks at what is seen in a column of blocks near a height, in each of its four quarters, since not every
-	 * block is as high in one as in the next. Of each it is put down from {@code which} on how high the topmost
-	 * thing reaches there, if that is snow that a track is left in; and if it is not, or there is nothing there, nothing.
-	 */
-	private static void top(ClientLevel level, int x, int z, double y, int which) {
-		int left = 0xF;
-		for (int at = Mth.floor(y + UP), least = Mth.floor(y - DOWN); at >= least && left != 0; at--) {
-			BlockState state = level.getBlockState(AT.set(x, at, z));
-			if (state.isAir()) {
-				continue;
-			}
-			// What is seen of it, which of a layer of snow is more than what holds a skier up.
-			VoxelShape shape = state.getShape(level, AT);
-			if (shape.isEmpty()) {
-				continue;
-			}
-			SkiTerrain.Surface surface = SkiTerrain.surface(state);
-			boolean snow = surface == SkiTerrain.Surface.SNOW || surface == SkiTerrain.Surface.POWDER;
-			// And more yet where snow is only drawn on it.
-			double lying = SkiTerrain.lying(state);
-			for (int quarter = 0; quarter < 4; quarter++) {
-				if ((left & 1 << quarter) == 0) {
-					continue;
-				}
-				double high = SkiTerrain.quarter(shape, quarter);
-				if (high == Double.NEGATIVE_INFINITY) {
-					if (lying == 0) {
-						continue;
-					}
-					// Nothing of the block is there but its snow, which lies on the block under it.
-					high = 0;
-				}
-				left &= ~(1 << quarter);
-				if (snow) {
-					// What reaches the top of its block has its snow in the block over it, if it has any.
-					HIGH[which + quarter] = at + high + (high < 1 ? lying : 0);
-					LEVELS[which + quarter] = at;
-					SNOW[which + quarter] = state;
-				}
-			}
+			int blockX = fromX + i % acrossX, blockZ = fromZ + i / acrossX;
+			if (cut(blockX, blockZ, blockX + 1, blockZ + 1) == 0) continue;
+			SURFACE.sample(level, blockX, blockZ, y);
+			SURFACE.patches((minX, minZ, maxX, maxZ, cell) -> {
+				int count = cut(blockX + minX, blockZ + minZ, blockX + maxX, blockZ + maxZ);
+				if (count > 0) piece(level, sprite, PIECE, count, blockX, blockZ, cell, thick, life);
+			});
 		}
 	}
 
@@ -376,18 +274,18 @@ final class SkiTracks {
 	}
 
 	/** Leaves a piece of track that has these corners, on the snow that was looked at as {@code which}. */
-	private static void piece(ClientLevel level, TextureAtlasSprite sprite, double[] from, int count, int x, int z, int blockX, int blockZ, int which, float thick, int life) {
+	private static void piece(ClientLevel level, TextureAtlasSprite sprite, double[] from, int count, int blockX, int blockZ, int which, float thick, int life) {
 		// From a place near by, as near as a float tells apart however far out in the world that is.
 		float[] corners = new float[count * 4];
 		for (int i = 0; i < count * 4; i += 4) {
-			corners[i] = (float) (from[i] - x);
-			corners[i + 1] = (float) (from[i + 1] - z);
+			corners[i] = (float) (from[i] - blockX);
+			corners[i + 1] = (float) (from[i + 1] - blockZ);
 			corners[i + 2] = sprite.getU((float) from[i + 2]);
 			corners[i + 3] = sprite.getV((float) from[i + 3]);
 		}
-		double y = HIGH[which] + OVER;
+		double y = SURFACE.heights[which] + OVER;
 		int light = LevelRenderer.getLightColor(level, AT.set(blockX, Mth.floor(y), blockZ));
-		Minecraft.getInstance().particleEngine.add(new Track(level, x, y, z, corners, light, thick, life, blockX, LEVELS[which], blockZ, SNOW[which]));
+		Minecraft.getInstance().particleEngine.add(new Track(level, blockX, y, blockZ, corners, light, thick, life, SURFACE.levels[which], SURFACE.states[which], SURFACE.shapes[which]));
 	}
 
 	/** A piece of track, flat on the snow. It does not move, and is as light as the snow was when it was left. */
@@ -399,16 +297,18 @@ final class SkiTracks {
 		/** The snow that it lies on, and where that is. */
 		private final int onX, onY, onZ;
 		private final BlockState on;
+		private final VoxelShape onShape;
 
-		Track(ClientLevel level, double x, double y, double z, float[] corners, int light, float thick, int life, int onX, int onY, int onZ, BlockState on) {
+		Track(ClientLevel level, double x, double y, double z, float[] corners, int light, float thick, int life, int onY, BlockState on, VoxelShape onShape) {
 			super(level, x, y, z);
 			this.corners = corners;
 			this.light = light;
 			this.thick = thick;
-			this.onX = onX;
+			this.onX = (int) x;
 			this.onY = onY;
-			this.onZ = onZ;
+			this.onZ = (int) z;
 			this.on = on;
+			this.onShape = onShape;
 			lifetime = life;
 			fades = Math.min(FADES, life / 2F);
 			hasPhysics = false;
@@ -427,7 +327,7 @@ final class SkiTracks {
 		public void tick() {
 			if (age++ >= lifetime) {
 				remove();
-			} else if ((age & LOOKS) == 0 && (level.getBlockState(AT.set(onX, onY, onZ)) != on
+			} else if ((age & LOOKS) == 0 && (!SkiTrackSurface.unchanged(level, AT.set(onX, onY, onZ), on, onShape)
 					|| Minecraft.getInstance().gameRenderer.getMainCamera().getPosition().distanceToSqr(x, y, z) > GONE * GONE)) {
 				// Dug up, snowed on or melted; or left so far behind that it would not be seen again before its time was up.
 				remove();

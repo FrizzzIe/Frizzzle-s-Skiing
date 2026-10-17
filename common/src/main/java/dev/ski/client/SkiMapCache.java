@@ -28,7 +28,7 @@ import dev.ski.SkiMapPayload;
 /** A worker-owned atlas. Real, finer observations win; unknown cells never erase explored ground. */
 final class SkiMapCache {
 	static final int TILE = 128;
-	private static final int MAGIC = 0x534B4931, VERSION = 2, LIMIT = 256;
+	private static final int MAGIC = 0x534B4931, VERSION = 3, LIMIT = 256;
 	private final Path directory;
 	private final int limit;
 	private final Set<Key> saved = new HashSet<>();
@@ -224,7 +224,7 @@ final class SkiMapCache {
 			try (var file = Files.newInputStream(directory.resolve(key.filename()));
 					DataInputStream input = new DataInputStream(new BufferedInputStream(new GZIPInputStream(file)))) {
 				int magic = input.readInt(), version = input.readInt();
-				if (magic != MAGIC || (version != 1 && version != VERSION) || input.readInt() != key.scale || input.readInt() != key.x || input.readInt() != key.z) {
+				if (magic != MAGIC || version < 1 || version > VERSION || input.readInt() != key.scale || input.readInt() != key.x || input.readInt() != key.z) {
 					throw new IOException("Invalid map tile header");
 				}
 				tile = new Tile();
@@ -235,8 +235,8 @@ final class SkiMapCache {
 				for (byte quality : tile.quality) {
 					if (quality < 0 || quality > 70) throw new IOException("Invalid map tile quality");
 				}
-				if (version == 1) {
-					// Old interpolated predictions must not suppress requests for Tellus's direct terrain samples.
+				if (version < VERSION) {
+					// Old generic/interpolated predictions must not suppress Alpine's or Tellus's direct samples.
 					// Preserve actual observations (>=64) and imported LOD data (>=32).
 					for (int cell = 0; cell < tile.quality.length; cell++) {
 						if (tile.quality[cell] > 0 && tile.quality[cell] < 32) {

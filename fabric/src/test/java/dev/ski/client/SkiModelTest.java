@@ -64,9 +64,8 @@ class SkiModelTest {
 						.sub(SkiPose.HIP_X / 16, 24F / 16, 0).rotateX(-pitch)).toList();
 				double tail = local.stream().mapToDouble(v -> v.z).max().orElseThrow();
 				double front = -local.stream().mapToDouble(v -> v.z).min().orElseThrow();
-				assertEquals(13F / 16, tail, 1.0E-5F);
-				assertTrue(front > 13F / 16);
-				assertTrue(tail >= 0.75 * front, "the binding leaves a substantial tail behind the foot");
+				assertEquals(15F / 16, tail, 1.0E-5F);
+				assertEquals(tail, front, 1.0E-5F, "the binding is centered between equal-length tips");
 			}
 		}
 	}
@@ -94,11 +93,11 @@ class SkiModelTest {
 		assertTrue(board.size() > 48);
 		double left = board.stream().mapToDouble(v -> v.x).max().orElseThrow(), right = board.stream().mapToDouble(v -> v.x).min().orElseThrow();
 		double front = board.stream().mapToDouble(v -> v.z).min().orElseThrow(), back = board.stream().mapToDouble(v -> v.z).max().orElseThrow();
-		// It is as long to one side as to the other, and reaches well past both feet; and it is wider than a foot is long, with a binding that is wider yet.
+		// It reaches equally far past both feet; the bindings sit across the deck, with a raised heel support.
 		assertEquals(left, -right, 1.0E-5);
 		assertTrue(left > (wide + 8) / 16 && left < 1);
-		assertEquals(4F / 16, back, 1.0E-5);
-		assertEquals(-4F / 16, front, 1.0E-5);
+		assertTrue(back >= 3.2F / 16);
+		assertTrue(front <= -3.2F / 16);
 		// Its deck has a shallow camber and a thin base, with both ends rising above the soles.
 		assertEquals((sole + 0.65F) / 16, board.stream().mapToDouble(v -> v.y).max().orElseThrow(), 1.0E-5);
 		assertTrue(board.stream().anyMatch(v -> Math.abs(v.x) > 14F / 16 && v.y < (sole - 0.5F) / 16));
@@ -106,10 +105,9 @@ class SkiModelTest {
 		assertEquals(SkiModel.BINDING, wide, 0.2F);
 		for (int side = -1; side <= 1; side += 2) {
 			int at = side;
-			List<Vector3f> strap = board.stream().filter(v -> Math.abs(v.y - (sole - 1) / 16) < 1.0E-5 && v.x * at > 0).toList();
-			// Four corners, each of them the corner of three sides.
-			assertEquals(12, strap.size());
-			assertEquals(SkiModel.BINDING / 16, strap.stream().mapToDouble(v -> v.x * at).average().orElseThrow(), 1.0E-5);
+			List<Vector3f> base = board.stream().filter(v -> Math.abs(v.y - (sole - 0.15F) / 16) < 1.0E-5 && v.x * at > 0).toList();
+			assertTrue(base.size() > 12);
+			assertEquals(SkiModel.BINDING / 16, base.stream().mapToDouble(v -> v.x * at).average().orElseThrow(), 1.0E-5);
 		}
 	}
 

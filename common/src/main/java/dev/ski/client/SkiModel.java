@@ -38,7 +38,7 @@ public final class SkiModel {
 	/** How far from the middle of a board each binding is: where the feet of one who stands astride it are. */
 	static final float BINDING = 4.9F;
 
-	private static ModelPart ski, pole, board;
+	private static ModelPart pole;
 	private static final SkiRenderPass renderPass = new SkiRenderPass();
 
 	private SkiModel() {
@@ -55,15 +55,8 @@ public final class SkiModel {
 				.texOffs(24, 32).addBox(-0.5F, -2, -0.5F, 1, SkiPose.POLE + 2, 1, new CubeDeformation(-0.2F, 0, -0.2F))
 				.texOffs(32, 32).addBox(-0.5F, -2, -0.5F, 1, 5, 1, new CubeDeformation(0.15F))
 				.texOffs(40, 32).addBox(-1.5F, SkiPose.POLE - 3, -1.5F, 3, 1, 3, new CubeDeformation(0, -0.3F, 0)), PartPose.ZERO);
-		mesh.getRoot().addOrReplaceChild("ski", CubeListBuilder.create()
-				.texOffs(0, 40).addBox(-2, -1, -3, 4, 1, 6, new CubeDeformation(0.25F, 0, 0)), PartPose.ZERO);
-		mesh.getRoot().addOrReplaceChild("board", CubeListBuilder.create()
-				.texOffs(0, 36).addBox(-4, -1, -BINDING - 1.5F, 8, 1, 3)
-				.texOffs(0, 36).addBox(-4, -1, BINDING - 1.5F, 8, 1, 3), PartPose.ZERO);
 		ModelPart root = LayerDefinition.create(mesh, 64, 64).bakeRoot();
-		SkiModel.ski = root.getChild("ski");
 		pole = root.getChild("pole");
-		SkiModel.board = root.getChild("board");
 	}
 
 	public static RenderType renderType() {
@@ -102,16 +95,13 @@ public final class SkiModel {
 
 	public static void render(PoseStack pose, VertexConsumer consumer, int light, float hipX, float hipY, float hipZ, float xRot, float yRot, float zRot,
 			float yaw, float pitch, boolean custom) {
-		if (ski == null) {
-			create();
-		}
 		Vector3f foot = foot(hipX, hipY, hipZ, xRot, yRot, zRot);
 		pose.pushPose();
 		pose.translate(foot.x / 16, foot.y / 16, foot.z / 16);
 		pose.mulPose(Axis.YP.rotation(yaw));
 		pose.mulPose(Axis.XP.rotation(pitch));
 		SkiDeck.SKI.render(pose, consumer, light, custom);
-		ski.render(pose, consumer, light, OverlayTexture.NO_OVERLAY);
+		SkiBinding.SKI.render(pose, consumer, light);
 		pose.popPose();
 	}
 
@@ -125,15 +115,12 @@ public final class SkiModel {
 	}
 
 	public static void renderBoard(PoseStack pose, VertexConsumer consumer, int light, Vector3f right, Vector3f left, float pitch, boolean custom) {
-		if (board == null) {
-			create();
-		}
 		pose.pushPose();
 		pose.translate((right.x + left.x) / 32, (right.y + left.y) / 32, (right.z + left.z) / 32);
 		pose.mulPose(Axis.YP.rotation(-Mth.HALF_PI));
 		pose.mulPose(Axis.XP.rotation(pitch));
 		SkiDeck.BOARD.render(pose, consumer, light, custom);
-		board.render(pose, consumer, light, OverlayTexture.NO_OVERLAY);
+		SkiBinding.renderBoard(pose, consumer, light);
 		pose.popPose();
 	}
 
@@ -159,15 +146,13 @@ public final class SkiModel {
 	}
 
 	public static void renderLooseBoard(PoseStack pose, VertexConsumer consumer, int light, boolean custom, boolean hideBindings) {
-		if (board == null) create();
 		SkiDeck.BOARD.render(pose, consumer, light, custom);
-		if (!hideBindings) board.render(pose, consumer, light, OverlayTexture.NO_OVERLAY);
+		if (!hideBindings) SkiBinding.renderBoard(pose, consumer, light);
 	}
 
 	public static void renderLooseSki(PoseStack pose, VertexConsumer consumer, int light, boolean custom, boolean hideBindings) {
-		if (ski == null) create();
 		SkiDeck.SKI.render(pose, consumer, light, custom);
-		if (!hideBindings) ski.render(pose, consumer, light, OverlayTexture.NO_OVERLAY);
+		if (!hideBindings) SkiBinding.SKI.render(pose, consumer, light);
 	}
 
 	/**

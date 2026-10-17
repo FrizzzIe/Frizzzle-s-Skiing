@@ -12,7 +12,7 @@ import net.minecraft.client.renderer.texture.OverlayTexture;
 
 /** A closed, continuous deck with a sidecut, rounded ends and smoothly rising tips. */
 final class SkiDeck {
-	static final SkiDeck SKI = new SkiDeck(false, 48, -17, 13, 1.35F, 1.65F, 1.5F, 0.65F);
+	static final SkiDeck SKI = new SkiDeck(false, 48, -15, 15, 1.35F, 1.65F, 1.65F, 0.65F);
 	static final SkiDeck BOARD = new SkiDeck(true, 64, -15, 15, 3.2F, 3.65F, 3.65F, 0.65F);
 
 	private record Corner(float x, float y, float z, float u, float v, Vector3f normal) {}
@@ -41,12 +41,12 @@ final class SkiDeck {
 		}
 	}
 
-	private float capStart(float z) {
-		return z < 0 ? (board ? 11.5F : 15.2F) : (board ? 11.5F : 11.2F);
+	private float capStart() {
+		return board ? 11.5F : 13.2F;
 	}
 
 	private float width(float z) {
-		float distance = Math.abs(z), shoulder = capStart(z), tip = z < 0 ? -start : end;
+		float distance = Math.abs(z), shoulder = capStart(), tip = z < 0 ? -start : end;
 		float wide = z < 0 ? noseWidth : tailWidth;
 		if (distance <= shoulder) {
 			float t = distance / shoulder;
@@ -62,10 +62,10 @@ final class SkiDeck {
 			float t = z / contact, arch = 1 - t * t;
 			return -(board ? 0.18F : 0.12F) * arch * arch;
 		}
-		float flat = board ? 10 : z < 0 ? 12 : 10.5F;
+		float flat = 10;
 		float tip = z < 0 ? -start : end;
 		float t = Math.max(0, (Math.abs(z) - flat) / (tip - flat));
-		float rise = board ? 1.7F : z < 0 ? 1.7F : 0.25F;
+		float rise = 1.7F;
 		return -rise * t * t;
 	}
 
