@@ -58,5 +58,9 @@
   "pole.grass": {
     "subtitle": "subtitles.ski.pole",
     "sounds": ["ski:pole/grass1", "ski:pole/grass2", "ski:pole/grass3"]
+  },
+  "pass": {
+    "subtitle": "subtitles.ski.pass",
+    "sounds": ["ski:pass/1", "ski:pass/2", "ski:pass/3"]
   }
 }

@@ -1,5 +1,6 @@
 package dev.ski.client;
 
+import java.util.Locale;
 import java.util.function.Consumer;
 
 import org.jetbrains.annotations.Nullable;
@@ -11,6 +12,7 @@ import com.mojang.blaze3d.platform.InputConstants;
 
 import dev.ski.SkiAttitude;
 import dev.ski.SkiAttitudePayload;
+import dev.ski.SkiGrab;
 import dev.ski.SkiPhysics;
 import dev.ski.SkiState;
 import dev.ski.SkiTerrain;
@@ -43,6 +45,8 @@ public final class SkiClient {
 	/** Throw it to a side, which in the air turns them over sideways. */
 	public static final KeyMapping LEAN_LEFT = new KeyMapping("key.ski.lean_left", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_Z, KEYS);
 	public static final KeyMapping LEAN_RIGHT = new KeyMapping("key.ski.lean_right", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_V, KEYS);
+	/** Take hold of the skis in the air, held for as long as the key is: which grab it is goes by the keys that walk. */
+	public static final KeyMapping GRAB = new KeyMapping("key.ski.grab", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_B, KEYS);
 	/** Set by the loader: tells the server that the player wants out of their skis, or back into them. */
 	@Nullable
 	public static Runnable stow;
@@ -52,6 +56,8 @@ public final class SkiClient {
 	private static final Quaternionf told = new Quaternionf();
 	private static SkiState toldBy;
 	private static int toldChest;
+	@Nullable
+	private static SkiGrab toldGrab;
 	/** Resend periodically so a player newly tracking us gets our current attitude even when it is held still. */
 	private static final float CHANGED = 0.1F;
 	private static final int RESEND = 20;
@@ -93,6 +99,7 @@ public final class SkiClient {
 		state.radioControlled = false;
 		state.plough = 1;
 		state.eased = false;
+		state.grabbing = GRAB.isDown();
 		SkiRadio.tick(player, state, player.input);
 	}
 
@@ -134,6 +141,35 @@ public final class SkiClient {
 	static Component trick(int flips, int rolls, int spun, int corked, int rode) {
 		Component told = named(flips, rolls, spun, corked, rode);
 		return told == null || rode >= 0 ? told : Component.translatable("message.ski.switch", told);
+	}
+
+	/** A flight of this many ticks that came down untidily is told of so, though nothing was done in it. */
+	private static final int TOLD_FLOWN = 20;
+
+	/**
+	 * What a skier is told of a landing: the grab first, if one counted, then what they turned, and how they came
+	 * down after it. A clean landing is told of only with something to be clean after.
+	 *
+	 * @param trick   what they turned, as {@link #trick(int, int, int, int, int)} has it
+	 * @param grab    the grab that counted, if any
+	 * @param landing how it came down, if it was a landing on the skis
+	 * @param flown   for how many ticks they were in the air
+	 */
+	@Nullable
+	static Component landed(@Nullable Component trick, @Nullable SkiGrab grab, @Nullable SkiState.Landing landing, int flown) {
+		Component told = trick;
+		if (grab != null) {
+			Component held = Component.translatable(grab.key());
+			told = told == null ? held : Component.translatable("message.ski.and", held, told);
+		}
+		if (landing == null) {
+			return told;
+		}
+		String how = landing.name().toLowerCase(Locale.ROOT);
+		if (told == null) {
+			return landing == SkiState.Landing.CLEAN || flown < TOLD_FLOWN ? null : Component.translatable("message.ski." + how);
+		}
+		return Component.translatable("message.ski.landed." + how, told);
 	}
 
 	@Nullable
@@ -179,11 +215,13 @@ public final class SkiClient {
 	/** Called at the end of each tick of a player seen skiing. */
 	private static void tick(Player player, SkiState state) {
 		if (player.isLocalPlayer() && tell != null) {
-			if (toldBy != state || toldChest != state.chest || player.tickCount % RESEND == 0 || SkiAttitude.difference(state.attitude, told) >= CHANGED) {
-				tell.accept(new SkiAttitudePayload(player.getId(), state.attitude, state.chest < 0));
+			if (toldBy != state || toldChest != state.chest || toldGrab != state.grab || player.tickCount % RESEND == 0
+					|| SkiAttitude.difference(state.attitude, told) >= CHANGED) {
+				tell.accept(new SkiAttitudePayload(player.getId(), state.attitude, state.chest < 0, state.grab));
 				told.set(state.attitude);
 				toldBy = state;
 				toldChest = state.chest;
+				toldGrab = state.grab;
 			}
 		}
 		if (player.isLocalPlayer() && SkiSounds.over(wind)) {
@@ -226,7 +264,8 @@ public final class SkiClient {
 			level.playLocalSound(x, y, z, SoundEvents.PLAYER_BIG_FALL, SoundSource.PLAYERS, 0.8F, 0.8F + random.nextFloat() * 0.2F, false);
 		}
 		if (player.isLocalPlayer()) {
-			Component did = state.crashed ? Component.translatable("message.ski.crashed") : trick(state.landed, state.rolled, state.spun, state.corked, state.rode);
+			Component did = state.crashed ? Component.translatable("message.ski.crashed")
+					: landed(trick(state.landed, state.rolled, state.spun, state.corked, state.rode), state.grabbed, state.landing, state.flown);
 			if (did != null) {
 				player.displayClientMessage(did, true);
 			}
@@ -240,6 +279,9 @@ public final class SkiClient {
 			int ground = SkiSounds.ground(surface);
 			level.playLocalSound(x, y, z, surface.fluid() ? SoundEvents.GENERIC_SPLASH : ground < 0 ? under.getSoundType().getHitSound() : SkiSounds.pole(ground), SoundSource.PLAYERS,
 					0.12F + force * 0.45F, (powder ? 0.85F : 1) * (1.1F - force * 0.25F + random.nextFloat() * 0.08F), false);
+		}
+		if (player.isLocalPlayer()) {
+			SkiAir.tick(player, state);
 		}
 		if (state.airborne || state.speed < 0.05) {
 			return;

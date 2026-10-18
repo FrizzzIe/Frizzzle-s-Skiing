@@ -2,6 +2,7 @@ package dev.ski;
 
 import java.util.List;
 
+import org.joml.Quaternionfc;
 import org.joml.Vector3f;
 
 import net.minecraft.util.Mth;
@@ -260,6 +261,17 @@ public final class SkiPhysics {
 	private static final float CORKED = 45;
 	/** Skis that came down this far short of another half turn round are taken to have made it. */
 	private static final float SHORT = 45;
+	/**
+	 * Skis that come down no further than this from upright, in degrees, with no hand on them, come down clean.
+	 * Further over than that, or with hold of them still, the landing is sketchy; and with the head back
+	 * against where they go by more than {@link #BACKSEAT}, the skier sat back on the tails for it. It costs as
+	 * much as these shares of the speed, at the most: see {@link SkiState#shaken}. A hand still on the skis
+	 * shakes the skier at least {@link #HELD_ON} as much as can be.
+	 */
+	private static final float CLEAN = 20, BACKSEAT = 25, HELD_ON = 0.5F, BACKSEAT_LEAST = 0.6F;
+	private static final double SKETCHY_COST = 0.2, BACKSEAT_COST = 0.3;
+	/** A grab held for this many ticks counts for something. */
+	static final int GRABBED = 6;
 
 	/**
 	 * The turning over that a skier has a tick on, who had {@code now} of it and asks for {@code asked}. More of
@@ -341,16 +353,80 @@ public final class SkiPhysics {
 
 	/** Records the landed trick from body-axis travel, and the landing from the actual body's up direction. */
 	static void land(SkiState state) {
-		state.crashed = SkiAttitude.tilt(state.attitude) > UPRIGHT;
+		land(state, 0, 0);
+	}
+
+	/** As {@link #land(SkiState)}, of a skier who comes down going so fast each way, which says whether they sat back for it. */
+	static void land(SkiState state, double vx, double vz) {
+		float tilt = SkiAttitude.tilt(state.attitude);
+		state.crashed = tilt > UPRIGHT;
+		boolean holding = state.grab != null;
+		letGo(state);
 		if (!state.crashed) {
 			state.landed = flipped(state.flip);
 			state.rolled = flipped(state.wheel);
 			state.spun = spun(state.twist);
 			state.corked = Math.abs(state.askew) < CORKED ? 0 : state.askew > 0 ? 1 : -1;
 			state.rode = state.gear.across ? state.chest : 0;
+			state.grabbed = state.best;
+			state.landing = landing(state.attitude, vx, vz, holding);
+			if (state.landing != SkiState.Landing.CLEAN) {
+				float shaken = Math.max(Mth.clamp((tilt - CLEAN) / (UPRIGHT - CLEAN), 0, 1), holding ? HELD_ON : 0);
+				if (state.landing == SkiState.Landing.BACKSEAT) {
+					shaken = Math.max(shaken, BACKSEAT_LEAST);
+				}
+				// Thrown the way they are over already: to the right if the head is to the right.
+				state.shaken = SkiAttitude.lean(state.attitude, new Vector3f()).x < 0 ? -shaken : shaken;
+			}
 		}
+		state.flown = state.aloft;
+		state.best = null;
+		state.bestTicks = 0;
 		state.flip = state.wheel = state.twist = 0;
 		state.spin = state.wheeling = state.yawing = 0;
+	}
+
+	/** How skis that are down on themselves came down: see {@link #CLEAN}. */
+	static SkiState.Landing landing(Quaternionfc attitude, double vx, double vz, boolean holding) {
+		Vector3f up = attitude.transform(new Vector3f(0, 1, 0));
+		double speed = Math.sqrt(vx * vx + vz * vz);
+		if (speed > 1.0E-3 && (up.x * vx + up.z * vz) / speed < -Mth.sin(BACKSEAT * Mth.DEG_TO_RAD)) {
+			return SkiState.Landing.BACKSEAT;
+		}
+		return holding || SkiAttitude.tilt(attitude) > CLEAN ? SkiState.Landing.SKETCHY : SkiState.Landing.CLEAN;
+	}
+
+	/**
+	 * A skier in the air who {@code holds} the key for it has hold of their skis, by the grab that the keys that
+	 * walk say as it is begun: see {@link SkiGrab#of(SkiGear, double, double)}. Let go, it counts if it was held
+	 * for {@link #GRABBED} ticks, and the one of a flight that was held the longest is the one that is told of.
+	 */
+	static void hold(SkiState state, SkiGear gear, boolean holds, double forward, double left) {
+		if (!state.airborne) {
+			state.grab = null;
+			state.grabTicks = 0;
+			state.best = null;
+			state.bestTicks = 0;
+			return;
+		}
+		if (!holds || state.grab != null && state.grab.gear != gear) {
+			letGo(state);
+		}
+		if (holds) {
+			if (state.grab == null) {
+				state.grab = SkiGrab.of(gear, forward, left);
+			}
+			state.grabTicks++;
+		}
+	}
+
+	private static void letGo(SkiState state) {
+		if (state.grab != null && state.grabTicks >= GRABBED && state.grabTicks > state.bestTicks) {
+			state.best = state.grab;
+			state.bestTicks = state.grabTicks;
+		}
+		state.grab = null;
+		state.grabTicks = 0;
 	}
 
 	/** How far the legs reach: that far off the ground the skis still hold. */
@@ -426,6 +502,8 @@ public final class SkiPhysics {
 			state.gather = 0;
 			state.aloft = 0;
 			state.falling = 0;
+			state.grab = state.best = null;
+			state.grabTicks = state.bestTicks = 0;
 			state.sprung = state.airborne;
 			state.store = 0;
 			state.drifting = false;
@@ -467,6 +545,10 @@ public final class SkiPhysics {
 			state.gather = 0;
 		}
 
+		// A hand to the skis, in the air, which draws the skier up as a tuck does.
+		hold(state, gear, state.grabbing, input.z, input.x);
+		boolean tucked = player.isShiftKeyDown() || state.grab != null;
+
 		// The skis turn towards where the player looks, as fast as the skier can turn them. They were slipping
 		// sideways this fast before that. A board that is held back is put across instead, wherever its rider looks.
 		boolean forward = input.z > 1.0E-3, back = input.z < -1.0E-3, stopping = gear.across && back && !state.airborne;
@@ -490,7 +572,7 @@ public final class SkiPhysics {
 
 		// All three sticks rotate about the current body axes. Mouse turning keeps its world-up axis.
 		if (state.airborne) {
-			turnInAir(state, turn, player.isShiftKeyDown());
+			turnInAir(state, turn, tucked);
 		} else {
 			state.flip = state.wheel = state.twist = 0;
 			state.spin = state.wheeling = state.yawing = 0;
@@ -755,7 +837,13 @@ public final class SkiPhysics {
 				}
 			}
 			if (state.airborne) {
-				land(state);
+				land(state, vx, vz);
+				if (state.landing != null && state.landing != SkiState.Landing.CLEAN) {
+					// Not clean: the skier rocks on the skis to keep them, and what that takes is speed.
+					double kept = 1 - (state.landing == SkiState.Landing.BACKSEAT ? BACKSEAT_COST : SKETCHY_COST) * Math.abs(state.shaken);
+					vx *= kept;
+					vz *= kept;
+				}
 				state.landFacing(player);
 				if (gear.across && tailFirst(state, vx, vz)) {
 					state.lookRound = state.lookWhole = lookRound(player.getYRot() - state.heading, state.chest);

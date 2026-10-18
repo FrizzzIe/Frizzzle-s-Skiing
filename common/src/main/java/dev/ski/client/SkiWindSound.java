@@ -14,6 +14,11 @@ public class SkiWindSound extends AbstractTickableSoundInstance {
 	private static final float QUIET = 0.3F, LOUD = 1.4F;
 	/** The speed of a fall at which the wind is all the louder for it that it gets. */
 	private static final float ROARS = 1.2F;
+	/** How much of a gust is left from one tick to the next, and how much louder and higher the wind is with the whole of one. */
+	private static final float GUST_KEPT = 0.82F, GUST_LOUDER = 0.35F, GUST_HIGHER = 0.2F;
+
+	/** A gust of wind in the ears, from something gone by close: from 0 to 1. */
+	private static float gust;
 
 	private final Player player;
 
@@ -39,8 +44,14 @@ public class SkiWindSound extends AbstractTickableSoundInstance {
 		float along = state.rush(1), down = state.fall(1), amount = state.amount(1);
 		float wind = Mth.clamp(((float) Math.sqrt(along * along + down * down) - QUIET) / (LOUD - QUIET), 0, 1) * amount;
 		float falling = Mth.clamp(down / ROARS, 0, 1) * amount;
-		volume = wind * 0.7F + falling * 0.3F;
-		pitch = 0.8F + wind * 0.5F - falling * 0.1F;
+		volume = Math.min(1, wind * 0.7F + falling * 0.3F + gust * GUST_LOUDER * amount);
+		pitch = 0.8F + wind * 0.5F - falling * 0.1F + gust * GUST_HIGHER;
+		gust *= GUST_KEPT;
+	}
+
+	/** Something went by close: the wind has a gust as hard as this, from 0 to 1, unless it has a harder one already. */
+	static void gust(float hard) {
+		gust = Math.max(gust, Mth.clamp(hard, 0, 1));
 	}
 
 	@Override

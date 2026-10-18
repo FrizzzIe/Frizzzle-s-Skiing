@@ -160,6 +160,20 @@ def pole_grass(rng, s=0.25):
 	return shot(rustle + 0.5 * thump(n, 180 * rng.uniform(0.9, 1.1), 100, 0.03))
 
 
+# Something going by close, a tree or a rock: a rush that swells and is gone, higher as it comes by than before
+# or after, the way air is heard between the two. Each a little different from the last.
+
+def pass_by(rng, s=0.5):
+	n = round(s * RATE)
+	t = np.arange(n) / RATE
+	by = s * rng.uniform(0.32, 0.4)
+	near = np.exp(-((t - by) / (s * 0.16)) ** 2)
+	low = noise(rng, s, band(300 * rng.uniform(0.9, 1.1), 1200, 1.5, 2.5))
+	high = noise(rng, s, band(900 * rng.uniform(0.9, 1.1), 3000, 2, 3))
+	swell = np.where(t < by, near, np.exp(-((t - by) / (s * 0.26)) ** 2))
+	return shot((low * (1 - near) + high * near) * swell * strike(n, 0.03, 10), 0.45)
+
+
 SOUNDS = {
 	"glide/snow": glide_snow, "edge/snow": edge_snow,
 	"glide/ice": glide_ice, "edge/ice": edge_ice,
@@ -172,6 +186,7 @@ SOUNDS = {
 	"loose/snow1": loose_snow, "loose/snow2": loose_snow,
 	"loose/ice1": loose_ice, "loose/ice2": loose_ice,
 	"loose/grass1": loose_grass, "loose/grass2": loose_grass,
+	"pass/1": pass_by, "pass/2": pass_by, "pass/3": pass_by,
 }
 
 

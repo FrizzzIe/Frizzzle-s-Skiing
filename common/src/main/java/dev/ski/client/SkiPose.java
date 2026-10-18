@@ -10,6 +10,7 @@ import com.mojang.math.Axis;
 import dev.ski.SkiAttitude;
 import dev.ski.SkiBody;
 import dev.ski.SkiGear;
+import dev.ski.SkiGrab;
 import dev.ski.SkiState;
 import net.minecraft.client.Minecraft;
 import net.minecraft.util.Mth;
@@ -53,10 +54,14 @@ import net.minecraft.world.phys.Vec3;
  * @param armSwing  how far the right arm is swung back on top of that, and the left arm forward
  * @param poleX     how far the tips of the poles are swung back from straight below the hands
  * @param poleZ     how far the tip of the right pole is swung outward
+ * @param grip      how far the arm that grabs has gone to where the grab has it, from 0 to 1
+ * @param grabHand  which arm that is: the right if 1, the left if -1
+ * @param grabX     how far that arm is swung for the grab, as {@code armX}
+ * @param grabZ     how far it is swung outward for it, as {@code armZ} is of the right arm
  */
 public record SkiPose(float amount, float knee, float kneeRight, float kneeLeft, float body, float bodyX, float bodyY, float bodyZ, float neckX, float neckY,
 		float hipY, float hipRight, float hipLeft, float hipZ, float spread, float toeIn, float skiPitch, float headX, float headY, float headZ, float armX,
-		float armZ, float poleArmX, float poleArmZ, float armSwing, float poleX, float poleZ) {
+		float armZ, float poleArmX, float poleArmZ, float armSwing, float poleX, float poleZ, float grip, int grabHand, float grabX, float grabZ) {
 	/** Half the depth of a leg: how far its front edge dips when it swings forward. */
 	public static final float HALF_FOOT = 2;
 	public static final float LEG = 12;
@@ -116,6 +121,25 @@ public record SkiPose(float amount, float knee, float kneeRight, float kneeLeft,
 	 * far the body is taken up, in radians.
 	 */
 	private static final float HEEL_SAT = 0.35F, HEEL_ARMS = 0.5F, TOE_STRAIGHT = 0.2F, TOE_UP = 0.4F;
+	/**
+	 * With a hand on the skis, the legs are drawn up to it as far as a tuck takes them and this much more, and
+	 * the body is bent down to them this much further, in radians.
+	 */
+	private static final float GRAB_DRAWN = 0.45F, GRAB_BENT = 0.25F;
+	/**
+	 * Rocked by a landing that was not clean, the body is tipped this far to the side at the most, in radians,
+	 * and the arms put out this much further to stay over the skis.
+	 */
+	private static final float WOBBLE_TILT = 0.3F, WOBBLE_ARMS = 0.6F;
+
+	/** A skier with no hand on their skis. */
+	public SkiPose(float amount, float knee, float kneeRight, float kneeLeft, float body, float bodyX, float bodyY, float bodyZ, float neckX, float neckY,
+			float hipY, float hipRight, float hipLeft, float hipZ, float spread, float toeIn, float skiPitch, float headX, float headY, float headZ, float armX,
+			float armZ, float poleArmX, float poleArmZ, float armSwing, float poleX, float poleZ) {
+		this(amount, knee, kneeRight, kneeLeft, body, bodyX, bodyY, bodyZ, neckX, neckY, hipY, hipRight, hipLeft, hipZ, spread, toeIn, skiPitch, headX, headY, headZ,
+				armX, armZ, poleArmX, poleArmZ, armSwing, poleX, poleZ, 0, 1, 0, 0);
+	}
+
 	/** How much of a skier's weight is in the head, in the body, in both arms and in both legs. */
 	private static final float HEAD = 0.08F, BODY = 0.5F, ARMS = 0.1F, LEGS = 0.32F;
 
@@ -137,9 +161,11 @@ public record SkiPose(float amount, float knee, float kneeRight, float kneeLeft,
 		// The weight of a turn bends the legs. In the air they are drawn up, the more for turning over, and put out again to meet the ground.
 		float stow = share * weight.stow(partialTick), pull = share * weight.pull(partialTick);
 		float roll = roll(player, partialTick), planted = share * (1 - air);
+		SkiGrab grab = state.gripped();
+		float grip = grab == null ? 0 : amount * state.grip(partialTick), wobble = amount * state.wobble(partialTick);
 		float edge = board ? edge(chest * roll, planted) : 0, heel = Math.max(0, -edge), toe = Math.max(0, edge);
 		float stood = 0.5F + 0.4F * tuck - 0.1F * air + 0.06F * crunch + 0.2F * slide + motion * (2 * weight.load(partialTick) - 0.15F * air * weight.reach(partialTick))
-				+ 0.55F * stow + SKIM_SAT * skim;
+				+ 0.55F * stow + SKIM_SAT * skim + GRAB_DRAWN * grip;
 		if (board) {
 			stood = stood * UPRIGHT + HEEL_SAT * heel - TOE_STRAIGHT * toe;
 		}
@@ -160,8 +186,8 @@ public record SkiPose(float amount, float knee, float kneeRight, float kneeLeft,
 			ahead = over;
 		}
 		float body = Mth.clamp(amount * Mth.lerp(share, given, late) * 1.1F + 0.3F * crunch + fore + 0.15F * stow
-				+ THROWN_OVER * ahead - SKIM_UPRIGHT * skim - TOE_UP * toe, board ? -0.4F : -0.2F, 1.55F);
-		float tilt = Mth.clamp(sway + THROWN_SIDE * aside, -0.6F, 0.6F);
+				+ THROWN_OVER * ahead - SKIM_UPRIGHT * skim - TOE_UP * toe + GRAB_BENT * grip, board ? -0.4F : -0.2F, 1.55F);
+		float tilt = Mth.clamp(sway + THROWN_SIDE * aside + WOBBLE_TILT * wobble, -0.6F, 0.6F);
 		float twist = Mth.clamp(motion * weight.twist(partialTick) * Mth.DEG_TO_RAD + THROWN_ROUND * round - (board ? state.lead(partialTick) * amount * OPEN : 0), -0.8F, 0.8F);
 		float spread = board ? amount * (ASTRIDE + 0.04F * slide) : amount * (0.05F + 0.15F * brake + 0.08F * slide) + planted * APART * Math.min(1, Math.abs(roll) / EDGED);
 		// The end of a board that is to the left foot is its tail to one who rides it switch, and is up when its nose is down.
@@ -190,7 +216,7 @@ public record SkiPose(float amount, float knee, float kneeRight, float kneeLeft,
 		armZ = Mth.lerp(pull, Mth.lerp(stow, armZ, 0.1F), 0.15F);
 		float dropped = motion * Mth.clamp(3 * weight.drop(partialTick), -0.5F, 0.5F);
 		armX += dropped;
-		armZ += Math.abs(dropped) + 0.5F * motion * weight.flailing(partialTick);
+		armZ += Math.abs(dropped) + 0.5F * motion * weight.flailing(partialTick) + WOBBLE_ARMS * Math.abs(wobble);
 		// The arms lead it: down and back to go over forwards, up to go over backwards, out to go over sideways, and round to go round.
 		armX += (ahead > 0 ? ARMS_DOWN : ARMS_UP) * ahead;
 		armZ += ARMS_OUT * Math.abs(aside);
@@ -223,7 +249,8 @@ public record SkiPose(float amount, float knee, float kneeRight, float kneeLeft,
 			poleZ = Mth.lerp(drive, poleZ, 0.04F);
 		}
 		return new SkiPose(amount, knee, legs.kneeRight(), legs.kneeLeft(), body, turned.x, turned.y, turned.z, neckX, neckY, hipY, legs.hipRight(), legs.hipLeft(), hipZ,
-				spread, board ? 0 : 0.22F * brake, skiPitch, headX, headY, headZ, armX, armZ, poleArmX, poleArmZ, armSwing, poleX + skiPitch, poleZ);
+				spread, board ? 0 : 0.22F * brake, skiPitch, headX, headY, headZ, armX, armZ, poleArmX, poleArmZ, armSwing, poleX + skiPitch, poleZ,
+				grip, grab == null ? 1 : grab.hand, grab == null ? 0 : grab.armX, grab == null ? 0 : grab.armZ);
 	}
 
 	/**

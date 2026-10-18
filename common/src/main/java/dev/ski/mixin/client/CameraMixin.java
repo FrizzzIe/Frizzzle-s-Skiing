@@ -44,6 +44,9 @@ public abstract class CameraMixin implements SkiCamera {
 	/** The steepest fall that the eyes are drawn to, in degrees below level: past it they are drawn no further. */
 	@Unique
 	private static final float DIVE_MOST = 60;
+	/** How far the view is rolled, in degrees, at the most that a landing that was not clean rocks the skier. */
+	@Unique
+	private static final float WOBBLE = 9;
 
 	@Shadow
 	private BlockGetter level;
@@ -102,7 +105,8 @@ public abstract class CameraMixin implements SkiCamera {
 
 		// Leaning right turns the view clockwise, for one who looks the way they go; landing nods the head, and a
 		// hard one nods it hard. Coming down, the eyes go some of the way to where the fall is taking them.
-		rotation.rotateZ(-(roll * ROLL * state.lookAlong(player, partialTick) + shake * 0.25F) * Mth.DEG_TO_RAD);
+		// One that was not clean rocks it from side to side, for as long as the skier takes to have their skis again.
+		rotation.rotateZ(-(roll * ROLL * state.lookAlong(player, partialTick) + shake * 0.25F + state.wobble(partialTick) * WOBBLE * amount) * Mth.DEG_TO_RAD);
 		rotation.rotateX(-compress * 0.15F - slam * SLAM_NOD - Math.min(state.dive(partialTick), DIVE_MOST) * SkiConfig.fallLook / 100F * Mth.DEG_TO_RAD);
 		// The same world attitude as the model, about the same point of it; the optional level view takes only horizontal radio yaw.
 		Quaternionf over = state.viewRotation(partialTick, SkiConfig.level);

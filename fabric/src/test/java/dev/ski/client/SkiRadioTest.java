@@ -2,6 +2,7 @@ package dev.ski.client;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import dev.ski.SkiGrab;
 import dev.ski.SkiState;
 import net.minecraft.client.player.Input;
 import net.minecraft.network.chat.Component;
@@ -417,6 +418,23 @@ class SkiRadioTest {
 		assertFalse(SkiRadio.switchDown(1, 0, 0, true));
 		assertFalse(SkiRadio.spare(1, new int[] {0, 2, 3, 1}));
 		assertTrue(SkiRadio.spare(7, new int[] {0, 2, 3, 1}));
+	}
+
+	@Test
+	void tellsOfTheGrabFirstAndThenHowItCameDown() {
+		Component spin = SkiClient.trick(0, 0, 540, 0);
+		Component told = SkiClient.landed(spin, SkiGrab.MUTE, SkiState.Landing.CLEAN, 30);
+		assertEquals("message.ski.landed.clean", key(told));
+		Component both = (Component) ((TranslatableContents) told.getContents()).getArgs()[0];
+		assertEquals("message.ski.and", key(both));
+		assertEquals("message.ski.grab.mute", key((Component) ((TranslatableContents) both.getContents()).getArgs()[0]));
+		assertEquals("message.ski.landed.backseat", key(SkiClient.landed(null, SkiGrab.INDY, SkiState.Landing.BACKSEAT, 5)));
+		// Nothing done in the air: an untidy landing is told of after a long flight, and a clean one never.
+		assertNull(SkiClient.landed(null, null, SkiState.Landing.CLEAN, 80));
+		assertNull(SkiClient.landed(null, null, SkiState.Landing.SKETCHY, 5));
+		assertEquals("message.ski.sketchy", key(SkiClient.landed(null, null, SkiState.Landing.SKETCHY, 40)));
+		// Down not on the skis: what was done, and nothing of how.
+		assertEquals("message.ski.spin", key(SkiClient.landed(spin, null, null, 30)));
 	}
 
 	@Test

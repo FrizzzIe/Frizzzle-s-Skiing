@@ -53,6 +53,8 @@ public final class SkiState {
 	private static final float FLOAT = 0.1F;
 	/** A landing harder than this, as a speed into the ground, is more than legs take, and the eyes have the rest of it by this much. */
 	private static final float SLAM_FROM = 0.3F, SLAM = 0.5F;
+	/** How hard a landing that was as untidy as can be and still on the skis sets them rocking. */
+	private static final float WOBBLE = 0.35F;
 	/**
 	 * Of a skier seen from outside: how much of their speed may be seen to go sideways without that being a
 	 * slide, the eyes that their skis turn after having been seen a little late; the slide from which their
@@ -149,6 +151,8 @@ public final class SkiState {
 	private final Quaternionf toldAttitude = new Quaternionf();
 	private boolean attitudeTold;
 	private int toldChest = 1;
+	@Nullable
+	private SkiGrab toldGrab;
 	/**
 	 * What was landed this tick: the turns head over heels, forwards if positive; the turns over sideways, to
 	 * the right if positive; how far round the skis were turned, in degrees and to the nearest half turn, to the
@@ -158,6 +162,21 @@ public final class SkiState {
 	public int landed, rolled, spun, corked, rode;
 	/** Whether it was not the skis that landed. */
 	public boolean crashed;
+	/** How the skis came down this tick, if it was they that did and from a flight: see {@link Landing}. */
+	@Nullable
+	public Landing landing;
+	/** For how many ticks the flight that ended this tick had lasted. */
+	public int flown;
+	/** The grab that was held long enough to count in the flight that ended this tick, if there was one. */
+	@Nullable
+	public SkiGrab grabbed;
+	/** How hard the landing of this tick shook the skier, who did not make it cleanly: from 0 to 1, to the right if more than none. */
+	public float shaken;
+	/** Whether the key to grab by is held. Set as {@link #weight} is. */
+	public boolean grabbing;
+	/** The grab that a skier in the air has hold of now: worked out by the physics, or told of one seen. */
+	@Nullable
+	public SkiGrab grab;
 
 	// What the physics keeps.
 
@@ -188,6 +207,11 @@ public final class SkiState {
 	double gather;
 	/** For how many ticks the skier has been in the air, and whether it was a jump that took them there. */
 	int aloft;
+	/** For how many ticks {@link #grab} has been held, and the one of this flight that was held the longest, if long enough to count, and for how long. */
+	int grabTicks;
+	@Nullable
+	SkiGrab best;
+	int bestTicks;
 	boolean sprung;
 	/** For how many ticks a skier in the air has been coming down, which is how much the air holds them up: see {@link SkiPhysics#lift}. */
 	int falling;
@@ -223,6 +247,11 @@ public final class SkiState {
 	private float dive, diveO;
 	private float compress, compressO, compressSpeed;
 	private float slam, slamO, slamSpeed;
+	private float wobble, wobbleO, wobbleSpeed;
+	/** How much a hand is on the skis, and which grab it is or last was, to let go of. */
+	private float grip, gripO;
+	@Nullable
+	private SkiGrab gripped;
 	private double phase, phaseO;
 	private double shown, shownO;
 	private float stroke, strokeO;
@@ -285,6 +314,7 @@ public final class SkiState {
 			floats = speed >= gear.skim;
 			airborne = !player.onGround();
 			slide = 0;
+			grab = airborne ? toldGrab : null;
 			if (skiing && !moved && player.level().isClientSide) {
 				if (attitudeTold && toldChest != chest) {
 					// They came down tail first, which is no turning of the board: it is its other end that leads.
@@ -383,6 +413,10 @@ public final class SkiState {
 		impact = 0;
 		landed = rolled = spun = corked = rode = 0;
 		crashed = false;
+		landing = null;
+		flown = 0;
+		grabbed = null;
+		shaken = 0;
 
 		System.arraycopy(pastX, 0, pastX, 1, HISTORY - 1);
 		System.arraycopy(pastZ, 0, pastZ, 1, HISTORY - 1);
@@ -468,8 +502,14 @@ public final class SkiState {
 
 	/** @param switched whether they ride a board with their chest to the left of where it goes: see {@link #chest} */
 	public void acceptAttitude(Quaternionfc rotation, boolean switched) {
+		acceptAttitude(rotation, switched, null);
+	}
+
+	/** @param grab what they have hold of, in the air */
+	public void acceptAttitude(Quaternionfc rotation, boolean switched, @Nullable SkiGrab grab) {
 		toldAttitude.set(SkiAttitude.normalized(rotation.x(), rotation.y(), rotation.z(), rotation.w()));
 		toldChest = switched ? -1 : 1;
+		toldGrab = grab;
 		attitudeTold = true;
 	}
 
@@ -545,6 +585,8 @@ public final class SkiState {
 		diveO = dive;
 		compressO = compress;
 		slamO = slam;
+		wobbleO = wobble;
+		gripO = grip;
 		phaseO = phase;
 		shownO = shown;
 		sunkO = sunk;
@@ -554,7 +596,7 @@ public final class SkiState {
 
 		amount = Mth.approach(amount, skiing ? 1 : 0, 0.15F);
 		if (amount <= 0 && amountO <= 0) {
-			roll = pitch = tuck = brake = slid = air = rush = fall = dive = compress = compressSpeed = slam = slamSpeed = sunk = skim = stored = 0;
+			roll = pitch = tuck = brake = slid = air = rush = fall = dive = compress = compressSpeed = slam = slamSpeed = wobble = wobbleSpeed = grip = sunk = skim = stored = 0;
 			shown = shownO = y;
 			lead = leadO = chest;
 			body.rest();
@@ -629,6 +671,15 @@ public final class SkiState {
 		slamSpeed += Math.max(0, impact - SLAM_FROM) * SLAM;
 		slamSpeed -= slam * 0.3F + slamSpeed * 0.35F;
 		slam = Mth.clamp(slam + slamSpeed, -0.1F, 0.5F);
+		// A landing that was not clean rocks the skier from side to side a few times before they have it again.
+		wobbleSpeed += shaken * WOBBLE;
+		wobbleSpeed -= wobble * 0.3F + wobbleSpeed * 0.12F;
+		wobble = Mth.clamp(wobble + wobbleSpeed, -1, 1);
+		// A hand goes to the skis quickly, and as quickly comes away again.
+		if (skiing && airborne && grab != null) {
+			gripped = grab;
+		}
+		grip = Mth.approach(grip, skiing && airborne && grab != null ? 1 : 0, 0.3F);
 
 		// The rest of the body goes by what the legs do, and by how it is seen to turn over: see SkiBody.
 		if (moved) {
@@ -800,6 +851,27 @@ public final class SkiState {
 		return Mth.lerp(partialTick, compressO, compress);
 	}
 
+	/** How much the ground under the skier rises over so far each way, as the physics has its slope: for the client that moves them. */
+	public double rise(double dx, double dz) {
+		return gradX * dx + gradZ * dz;
+	}
+
+	/** How far a landing that was not clean has the skier rocking, to the right if more than none: from -1 to 1. */
+	public float wobble(float partialTick) {
+		return Mth.lerp(partialTick, wobbleO, wobble);
+	}
+
+	/** How much of the way a hand is to the grab that {@link #gripped} is, from 0 to 1. */
+	public float grip(float partialTick) {
+		return Mth.lerp(partialTick, gripO, grip);
+	}
+
+	/** The grab that the hand goes to or comes away from, if there has been one. */
+	@Nullable
+	public SkiGrab gripped() {
+		return gripped;
+	}
+
 	/** How far a landing too hard for the legs takes the eyes down past them, in blocks. */
 	public float slam(float partialTick) {
 		return Mth.lerp(partialTick, slamO, slam);
@@ -829,5 +901,15 @@ public final class SkiState {
 			return 0;
 		}
 		return Mth.clamp(Mth.lerp(partialTick, shownO, shown) - Mth.lerp(partialTick, player.yo, player.getY()), -SINK, RISE) - sunk(partialTick);
+	}
+
+	/** How skis came down that were down on themselves: see {@link SkiPhysics#landing}. */
+	public enum Landing {
+		/** Upright on them, and with nothing in hand. */
+		CLEAN,
+		/** Over some way, or still with hold of them: the skier rocks, and loses some speed. */
+		SKETCHY,
+		/** Sat back against where they go, over the tails: more of the speed goes than for being only over. */
+		BACKSEAT
 	}
 }

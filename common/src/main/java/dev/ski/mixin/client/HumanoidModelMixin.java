@@ -137,6 +137,11 @@ public abstract class HumanoidModelMixin<T extends LivingEntity> extends Ageable
 			arm.xRot = Mth.lerp(amount, arm.xRot, (pole ? stance.poleArmX() : stance.armX()) + side * stance.armSwing());
 			arm.yRot = Mth.lerp(amount, arm.yRot, stance.bodyY());
 			arm.zRot = Mth.lerp(amount, arm.zRot, side * (pole ? stance.poleArmZ() : stance.armZ()) + stance.bodyZ());
+			if (side == stance.grabHand() && stance.grip() > 0) {
+				// The hand that has hold of the skis goes to them, pole and all.
+				arm.xRot = Mth.lerp(stance.grip(), arm.xRot, stance.grabX());
+				arm.zRot = Mth.lerp(stance.grip(), arm.zRot, side * stance.grabZ() + stance.bodyZ());
+			}
 		}
 	}
 }
