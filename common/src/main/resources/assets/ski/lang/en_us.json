@@ -93,6 +93,8 @@
   "option.ski.fall_look": "Look into falls: %s%%",
   "option.ski.fall_look.none": "Look into falls: off",
   "option.ski.fall_look.note": "In a long fall through the air, how much of the way toward where the fall is taking you your own view tips, up to this share of a 60° dive; it comes back level on landing. It changes only what is seen, never where you face or how the skis run. Turn it down or off if it makes you queasy.",
+  "option.ski.walls": "Ride walls (test)",
+  "option.ski.walls.note": "Ground too steep to stand on as a slope is ridden as a wall, as in a halfpipe: up a transition that curves smoothly enough, to straight up and over. A sharp corner is still run into. A test: it may not yet agree with the server, or with what others see.",
   "option.ski.view": "View in a flip",
   "option.ski.view.over": "goes over",
   "option.ski.view.level": "stays level",

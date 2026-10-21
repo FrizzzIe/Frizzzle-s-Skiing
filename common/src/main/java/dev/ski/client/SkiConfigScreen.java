@@ -46,7 +46,7 @@ public class SkiConfigScreen extends Screen {
 		int gentleY = 66 + note.getLineCount() * (font.lineHeight + 2) + 6;
 		gentleNoteY = gentleY + 26;
 		int y = gentleNoteY + gentleNote.getLineCount() * (font.lineHeight + 2) + 6;
-		if (y + 116 > height - 40) {
+		if (y + 140 > height - 40) {
 			// Keep every setting reachable at large GUI scales; the full notes remain in tooltips.
 			note = gentleNote = MultiLineLabel.EMPTY;
 			gentleY = 66;
@@ -73,6 +73,8 @@ public class SkiConfigScreen extends Screen {
 		addRenderableWidget(new AirRate(width / 2 - WIDTH / 2, y + 48));
 		addRenderableWidget(new Body(width / 2 - WIDTH / 2, y + 72));
 		addRenderableWidget(new FallLook(width / 2 - WIDTH / 2, y + 96));
+		addRenderableWidget(CycleButton.onOffBuilder(SkiConfig.walls).withTooltip(on -> Tooltip.create(Component.translatable("option.ski.walls.note")))
+				.create(width / 2 - WIDTH / 2, y + 120, HALF, 20, Component.translatable("option.ski.walls"), (button, on) -> SkiConfig.walls = on));
 		addRenderableWidget(Button.builder(CommonComponents.GUI_DONE, button -> onClose()).bounds(width / 2 - 100, height - 30, 200, 20).build());
 	}
 

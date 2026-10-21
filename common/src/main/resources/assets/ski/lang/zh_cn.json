@@ -93,6 +93,8 @@
   "option.ski.fall_look": "下坠时视线下沉：%s%%",
   "option.ski.fall_look.none": "下坠时视线下沉：关闭",
   "option.ski.fall_look.note": "长距离下坠时，第一人称视角朝下落方向偏转的比例，最多偏转 60° 下坠角的这一比例；落地后回正。只改变看到的画面，不改变你的朝向和滑行。容易晕的话可以调低或关闭。",
+  "option.ski.walls": "贴墙滑行（测试）",
+  "option.ski.walls.note": "陡到站不住的地面按墙面来滑，像 U 型池那样：只要过渡弯得够顺，就能一路冲到垂直甚至反坡。急转的直角仍然会撞上。测试功能：可能还会和服务器或其他玩家看到的不一致。",
   "option.ski.view": "空翻时的视角",
   "option.ski.view.over": "跟随身体",
   "option.ski.view.level": "保持水平",

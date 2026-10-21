@@ -5,6 +5,7 @@ import java.util.function.BiConsumer;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Quaternionf;
 import org.joml.Quaternionfc;
+import org.joml.Vector3d;
 import org.joml.Vector3f;
 
 import net.minecraft.util.Mth;
@@ -130,6 +131,8 @@ public final class SkiState {
 	public float readyWeight, readySide, readyYaw;
 	/** Client-selected body rate limit, as a share of the original maximum including a tuck. */
 	public float airRateScale = 1;
+	/** Whether ground too steep for the heightfield is ridden as a wall: see {@link SkiWall}. Set by the client that moves the skier. */
+	public boolean walls = true;
 	/** Whether the radio supplies movement this tick, with tucking controlled by high throttle. */
 	public boolean radioControlled;
 	/** Whether the skier lets their legs up slowly, having bent them for a jump, and so does not make it. Set as {@link #weight} is. */
@@ -223,6 +226,18 @@ public final class SkiState {
 	 */
 	float lookRound, lookWhole;
 	int lookTicks;
+	/**
+	 * Whether the skier is on a wall, which is ridden as {@link SkiWall} has it: where the skis are on it, which
+	 * way it faces, and which way along it they point; and how hard it pushed back in the last tick, as a speed,
+	 * which is the weight that is on them. And for how many ticks they have been on it.
+	 */
+	boolean wall;
+	final Vector3d wallAt = new Vector3d(), wallNormal = new Vector3d(0, 1, 0), wallForward = new Vector3d(0, 0, 1);
+	double press;
+	int wallOn;
+	/** Whether the skier flew off a wall and has not come down since, and which way it faced: they may come down on it again. */
+	boolean wallLeft;
+	final Vector3d leftNormal = new Vector3d(0, 1, 0);
 	/** How far they turned them in a tick of theirs, and which tick that was. */
 	private float lookedBy;
 	private int lookedIn;
@@ -269,6 +284,16 @@ public final class SkiState {
 	private int kept;
 	private boolean wasAirborne, wasDrifting;
 	private final double[] pastX = new double[HISTORY], pastZ = new double[HISTORY];
+
+	/** Whether the skier rides a wall, as the client that moves them has it. */
+	public boolean onWall() {
+		return wall && running;
+	}
+
+	/** Whether a skier seen from outside is stood out of something steep, as on a wall: they are said to be on the ground then, and are not to be put on it. */
+	private boolean toldSteep() {
+		return attitudeTold && SkiAttitude.tilt(toldAttitude) > 40;
+	}
 
 	public static SkiState of(Player player) {
 		return ((SkiPlayer) player).ski$state();
@@ -368,7 +393,7 @@ public final class SkiState {
 					gradX *= 0.5;
 					gradZ *= 0.5;
 				}
-				if (!airborne) {
+				if (!airborne && !toldSteep()) {
 					climb = gradX * dx + gradZ * dz;
 					height = fit.valid() ? fit.height() : y;
 					if (wasAirborne) {
@@ -389,7 +414,7 @@ public final class SkiState {
 			skiing = false;
 			attitudeTold = false;
 			attitude.set(SkiAttitude.upright(heading));
-		} else if (player.onGround()) {
+		} else if (player.onGround() && !(physics ? wall : toldSteep())) {
 			if (SkiTerrain.surface(player).skiable()) {
 				skiing = true;
 			} else if (speed < 0.08) {
@@ -725,7 +750,7 @@ public final class SkiState {
 	public float fallDistance(Player player, float distance) {
 		SkiTerrain.Surface on = distance <= 0 || !SkisItem.wornBy(player) || !seen ? SkiTerrain.Surface.NONE : SkiTerrain.surface(player);
 		if (!on.skiable()) {
-			return distance;
+			return distance <= 0 || !SkisItem.wornBy(player) || !seen ? distance : wallFall(player, distance);
 		}
 		if (on.fluid()) {
 			// Water is soft to whoever is on top of it as it is to whoever is in it, and lava too.
@@ -739,6 +764,20 @@ public final class SkiState {
 		// No faster down than the fall would have got to, nor much faster than the skier was seen to come: one who flies is held up by the air.
 		double vy = -Math.min(Math.sqrt(2 * SkiPhysics.GRAVITY * distance), Math.max(0, -Math.min(lastClimb, earlierClimb)) + 1.5 * SkiPhysics.GRAVITY);
 		double into = -(vy - fit.gradX() * vx - fit.gradZ() * vz) / Math.sqrt(1 + fit.gradX() * fit.gradX() + fit.gradZ() * fit.gradZ());
+		return into <= 0 ? 0 : (float) Math.min(distance, into * into / (2 * SkiPhysics.GRAVITY));
+	}
+
+	/** As {@link #fallDistance}, for one who came down on a wall: only what went into it counts, if it was the skis that did and they slide on it. */
+	private float wallFall(Player player, float distance) {
+		Vector3f up = attitude.transform(new Vector3f(0, 1, 0));
+		Vector3d skis = new Vector3d(player.getX() - up.x * 0.9, player.getY() + 0.9 - up.y * 0.9, player.getZ() - up.z * 0.9);
+		SkiSurface.Patch patch = SkiSurface.fit(player.level(), skis, new Vector3d(up.x, up.y, up.z));
+		if (!patch.valid() || patch.normal().y() > SkiWall.FLAT || patch.near() > SkiWall.SUPPORT || !SkiWall.surface(player.level(), skis, patch.normal()).skiable()) {
+			return distance;
+		}
+		double vx = (player.getX() - pastX[HISTORY - 1]) / HISTORY, vz = (player.getZ() - pastZ[HISTORY - 1]) / HISTORY;
+		double vy = -Math.min(Math.sqrt(2 * SkiPhysics.GRAVITY * distance), Math.max(0, -Math.min(lastClimb, earlierClimb)) + 1.5 * SkiPhysics.GRAVITY);
+		double into = -(vx * patch.normal().x() + vy * patch.normal().y() + vz * patch.normal().z());
 		return into <= 0 ? 0 : (float) Math.min(distance, into * into / (2 * SkiPhysics.GRAVITY));
 	}
 

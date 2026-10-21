@@ -3,6 +3,7 @@ package dev.ski;
 import java.util.List;
 
 import org.joml.Quaternionfc;
+import org.joml.Vector3d;
 import org.joml.Vector3f;
 
 import net.minecraft.util.Mth;
@@ -97,7 +98,8 @@ public final class SkiPhysics {
 	 * good while, and are had back by pointing them the way the skier goes, or by going slower. Braking sets
 	 * them as hard as they go, which with the skis across is how to stop.
 	 */
-	private static final double GRIP = 0.1, DRIFT = 0.55;
+	static final double GRIP = 0.1;
+	private static final double DRIFT = 0.55;
 	/**
 	 * A board is stopped by being put across the way it goes, on the edge that the heels are over, with the
 	 * rider's chest to where they are going: it is swung there this many degrees in a tick for as long as they
@@ -115,7 +117,7 @@ public final class SkiPhysics {
 	 * on snow it never would be. So of what that takes out of the speed this much is put back, and what is not
 	 * is what a clean turn costs.
 	 */
-	private static final double CARVE = 0.9;
+	static final double CARVE = 0.9;
 
 	/** Below this speed a sidestep can be taken. What a push adds each tick is {@link SkiGear#shove}. */
 	private static final double PUSH_SPEED = 0.2;
@@ -129,7 +131,7 @@ public final class SkiPhysics {
 	 * would, up to a speed that is the greater the steeper it is. To stop there, the skis are to be put
 	 * across the way they go.
 	 */
-	private static final double BRAKE = 0.009, BRAKE_SHARE = 0.008;
+	static final double BRAKE = 0.009, BRAKE_SHARE = 0.008;
 	private static final double SIDESTEP = 0.06;
 	/** The speed from which the skier tucks when pushing on. */
 	private static final double TUCK_SPEED = 0.25;
@@ -256,7 +258,7 @@ public final class SkiPhysics {
 	public static final float AIR_RATE = SPIN_MOST * SPIN_TUCK * 20;
 	/** Up to this far from upright the skis take a landing, and what is left of the speed when they do not. */
 	private static final float UPRIGHT = 55;
-	private static final double TUMBLE = 0.3;
+	static final double TUMBLE = 0.3;
 	/** Having leant this far over in a flight that turned the skis right round, and come upright again, is a trick with a name to it. */
 	private static final float CORKED = 45;
 	/** Skis that came down this far short of another half turn round are taken to have made it. */
@@ -269,7 +271,7 @@ public final class SkiPhysics {
 	 * shakes the skier at least {@link #HELD_ON} as much as can be.
 	 */
 	private static final float CLEAN = 20, BACKSEAT = 25, HELD_ON = 0.5F, BACKSEAT_LEAST = 0.6F;
-	private static final double SKETCHY_COST = 0.2, BACKSEAT_COST = 0.3;
+	static final double SKETCHY_COST = 0.2, BACKSEAT_COST = 0.3;
 	/** A grab held for this many ticks counts for something. */
 	static final int GRABBED = 6;
 
@@ -358,7 +360,12 @@ public final class SkiPhysics {
 
 	/** As {@link #land(SkiState)}, of a skier who comes down going so fast each way, which says whether they sat back for it. */
 	static void land(SkiState state, double vx, double vz) {
-		float tilt = SkiAttitude.tilt(state.attitude);
+		land(state, state.attitude, vx, vz);
+	}
+
+	/** As {@link #land(SkiState, double, double)}, with the skier stood as given to what they come down on, as if it were level. */
+	static void land(SkiState state, Quaternionfc attitude, double vx, double vz) {
+		float tilt = SkiAttitude.tilt(attitude);
 		state.crashed = tilt > UPRIGHT;
 		boolean holding = state.grab != null;
 		letGo(state);
@@ -369,14 +376,14 @@ public final class SkiPhysics {
 			state.corked = Math.abs(state.askew) < CORKED ? 0 : state.askew > 0 ? 1 : -1;
 			state.rode = state.gear.across ? state.chest : 0;
 			state.grabbed = state.best;
-			state.landing = landing(state.attitude, vx, vz, holding);
+			state.landing = landing(attitude, vx, vz, holding);
 			if (state.landing != SkiState.Landing.CLEAN) {
 				float shaken = Math.max(Mth.clamp((tilt - CLEAN) / (UPRIGHT - CLEAN), 0, 1), holding ? HELD_ON : 0);
 				if (state.landing == SkiState.Landing.BACKSEAT) {
 					shaken = Math.max(shaken, BACKSEAT_LEAST);
 				}
 				// Thrown the way they are over already: to the right if the head is to the right.
-				state.shaken = SkiAttitude.lean(state.attitude, new Vector3f()).x < 0 ? -shaken : shaken;
+				state.shaken = SkiAttitude.lean(attitude, new Vector3f()).x < 0 ? -shaken : shaken;
 			}
 		}
 		state.flown = state.aloft;
@@ -429,8 +436,34 @@ public final class SkiPhysics {
 		state.grabTicks = 0;
 	}
 
+	/**
+	 * A skier who ran into something, or is in the air having flown off a wall: on to a wall there, if there is one.
+	 * In the air it is come down on, and on the ground it is gone on up, if it turns up from the ground smoothly
+	 * enough. Going as fast as they did before running into it.
+	 *
+	 * @param height how high the skier is now, which in the air is not where the entity is
+	 */
+	private static boolean wall(Player player, SkiState state, SkiGear gear, double vx, double vz, double height) {
+		double going = Math.sqrt(vx * vx + vz * vz);
+		if (state.airborne) {
+			Vector3f up = state.attitude.transform(new Vector3f(0, 1, 0));
+			Vector3d skis = new Vector3d(player.getX() - up.x * 0.9, height + 0.9 - up.y * 0.9, player.getZ() - up.z * 0.9);
+			Vector3d facing = state.wallLeft ? new Vector3d(state.leftNormal) : going < 1.0E-3 ? null : new Vector3d(-vx / going, 0.5, -vz / going).normalize();
+			return facing != null && SkiWall.land(player, state, skis, new Vector3d(vx, state.climb, vz), facing, gear);
+		}
+		if (!state.contact || going < 0.15) {
+			return false;
+		}
+		Vector3d slope = new Vector3d(-state.gradX, 1, -state.gradZ).normalize();
+		Vector3d skis = new Vector3d(player.getX() + vx / going * 0.3, state.height + 0.3, player.getZ() + vz / going * 0.3);
+		float yaw = state.heading * Mth.DEG_TO_RAD;
+		double headX = -Mth.sin(yaw), headZ = Mth.cos(yaw);
+		return SkiWall.enter(player, state, skis, slope, new Vector3d(-vx / going, 0.5, -vz / going).normalize(), new Vector3d(vx, state.climb, vz),
+				new Vector3d(headX, state.gradX * headX + state.gradZ * headZ, headZ));
+	}
+
 	/** How far the legs reach: that far off the ground the skis still hold. */
-	private static final double LEGS = 0.25;
+	static final double LEGS = 0.25;
 	/** Up to this far above the smoothed ground the entity is kept on the blocks, which stick out of it. */
 	private static final double HUG = 0.9;
 	/** How far down the entity is put back on the ground when it runs off a step. */
@@ -444,12 +477,23 @@ public final class SkiPhysics {
 	 * {@link #GATHER} ticks to get all the way, and up when it is let go, at a speed between these two by how
 	 * far down that was. It is added to what the ground gives, and so is worth the most at the lip of a kicker.
 	 */
-	private static final double JUMP = 0.35, JUMP_MOST = 0.5;
-	private static final int GATHER = 8;
+	static final double JUMP = 0.35, JUMP_MOST = 0.5;
+	static final int GATHER = 8;
 	/** For this many ticks after the ground has dropped away a jump can still be made off it. */
 	private static final int LATE = 4;
 
 	private SkiPhysics() {
+	}
+
+	/** One whose board was turned about under them looks round to where it goes, and it waits for them there. */
+	static void lookOn(Player player, SkiState state) {
+		if (state.lookRound != 0) {
+			float left = state.lookWhole - looked(state.lookWhole, ++state.lookTicks), look = state.lookRound - left;
+			state.lookRound = left;
+			player.setYRot(player.getYRot() + look);
+			player.yHeadRot += look;
+			state.looked(player, look);
+		}
 	}
 
 	/**
@@ -507,8 +551,14 @@ public final class SkiPhysics {
 			state.sprung = state.airborne;
 			state.store = 0;
 			state.drifting = false;
+			state.wall = state.wallLeft = false;
 		}
 		state.ran = true;
+		if (state.wall) {
+			SkiWall.ride(player, state, input, jumping, gear);
+			player.walkAnimation.update(0, 0.4F);
+			return;
+		}
 		if (player.onGround()) {
 			state.surface = SkiTerrain.surface(player);
 		}
@@ -555,14 +605,7 @@ public final class SkiPhysics {
 		double speed = Math.sqrt(vx * vx + vz * vz);
 		float was = state.heading * Mth.DEG_TO_RAD;
 		double carried = Math.abs(vx * Mth.cos(was) + vz * Mth.sin(was));
-		// One whose board was turned about under them looks round to where it goes, and it waits for them there.
-		if (state.lookRound != 0) {
-			float left = state.lookWhole - looked(state.lookWhole, ++state.lookTicks), look = state.lookRound - left;
-			state.lookRound = left;
-			player.setYRot(player.getYRot() + look);
-			player.yHeadRot += look;
-			state.looked(player, look);
-		}
+		lookOn(player, state);
 		float turn = stopping ? swing(state, vx, vz) : turn(player.getYRot() + state.lookRound - state.heading, state.airborne);
 		state.heading += turn;
 		state.turn = turn;
@@ -755,6 +798,11 @@ public final class SkiPhysics {
 			}
 			blocked |= player.horizontalCollision;
 		}
+		// Come down on a wall, or run into one that can be ridden up.
+		if (state.walls && (blocked || state.airborne && state.wallLeft) && wall(player, state, gear, vx, vz, height)) {
+			player.walkAnimation.update(0, 0.4F);
+			return;
+		}
 		if (blocked) {
 			// Ran into something: what is left of the speed is what the entity managed to move.
 			double movedX = player.getX() - fromX, movedZ = player.getZ() - fromZ;
@@ -859,10 +907,21 @@ public final class SkiPhysics {
 			}
 			state.contact = true;
 			state.airborne = false;
+			state.wallLeft = false;
 			height = ground;
 			state.climb = gradX * vx + gradZ * vz;
 		} else if (!state.airborne && (Double.isNaN(ground) || height - ground >= LEGS)) {
 			state.airborne = true;
+		}
+
+		// Up a slope that gets steeper than the heightfield should be trusted with, and on to the wall that it is.
+		if (state.walls && state.contact && !state.airborne && fit.valid() && state.climb > 0 && gradX * gradX + gradZ * gradZ > SkiWall.STEEP * SkiWall.STEEP) {
+			Vector3d slope = new Vector3d(-gradX, 1, -gradZ).normalize();
+			Vector3d ahead = new Vector3d(headX, gradX * headX + gradZ * headZ, headZ);
+			if (SkiWall.enter(player, state, new Vector3d(x, ground, z), slope, slope, new Vector3d(vx, state.climb, vz), ahead)) {
+				player.walkAnimation.update(0, 0.4F);
+				return;
+			}
 		}
 
 		state.height = height;

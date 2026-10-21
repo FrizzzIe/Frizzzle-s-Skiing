@@ -96,6 +96,7 @@ public final class SkiClient {
 		SkiState state = SkiState.of(player);
 		lean(state, (LEAN_FORWARD.isDown() ? 1 : 0) - (LEAN_BACK.isDown() ? 1 : 0), (LEAN_RIGHT.isDown() ? 1 : 0) - (LEAN_LEFT.isDown() ? 1 : 0));
 		state.airRateScale = SkiConfig.airRate / SkiPhysics.AIR_RATE;
+		state.walls = SkiConfig.walls;
 		state.radioControlled = false;
 		state.plough = 1;
 		state.eased = false;
@@ -283,7 +284,7 @@ public final class SkiClient {
 		if (player.isLocalPlayer()) {
 			SkiAir.tick(player, state);
 		}
-		if (state.airborne || state.speed < 0.05) {
+		if (state.airborne || state.onWall() || state.speed < 0.05) {
 			return;
 		}
 

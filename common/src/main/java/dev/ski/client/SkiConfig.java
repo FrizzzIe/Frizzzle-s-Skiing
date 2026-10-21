@@ -47,6 +47,8 @@ public final class SkiConfig {
 	public static int fallLook = 30;
 	/** Whether the view from a skier's own eyes stays level when they turn over in the air, where it would go over with them. */
 	public static boolean level;
+	/** Whether ground too steep for skis to stand on as a slope is ridden as a wall, up to straight up and over: a test, as yet. See {@code SkiWall}. */
+	public static boolean walls = true;
 	/** Maximum body-axis turn rate including a tuck, in degrees per second. */
 	public static final int AIR_RATE_LEAST = 60, AIR_RATE_MOST = 1440;
 	public static int airRate = Math.round(SkiPhysics.AIR_RATE);
@@ -113,6 +115,7 @@ public final class SkiConfig {
 			snow = Mth.clamp(Integer.parseInt(kept.getProperty("snow", String.valueOf(snow)).trim()), 0, SNOW_MOST);
 			body = Mth.clamp(Integer.parseInt(kept.getProperty("body_motion", String.valueOf(body)).trim()), 0, BODY_MOST);
 			level = Boolean.parseBoolean(kept.getProperty("view_level", String.valueOf(level)).trim());
+			walls = Boolean.parseBoolean(kept.getProperty("wall_ride", String.valueOf(walls)).trim());
 			fallLook = Mth.clamp(Integer.parseInt(kept.getProperty("view_fall", String.valueOf(fallLook)).trim()), 0, FALL_LOOK_MOST);
 			airRate = Mth.clamp(Integer.parseInt(kept.getProperty("air_rate", String.valueOf(airRate)).trim()), AIR_RATE_LEAST, AIR_RATE_MOST);
 			radio = Boolean.parseBoolean(kept.getProperty("radio", String.valueOf(radio)).trim());
@@ -185,6 +188,7 @@ public final class SkiConfig {
 		kept.setProperty("snow", String.valueOf(snow));
 		kept.setProperty("body_motion", String.valueOf(body));
 		kept.setProperty("view_level", String.valueOf(level));
+		kept.setProperty("wall_ride", String.valueOf(walls));
 		kept.setProperty("view_fall", String.valueOf(fallLook));
 		kept.setProperty("air_rate", String.valueOf(airRate));
 		kept.setProperty("radio", String.valueOf(radio));
@@ -216,7 +220,7 @@ public final class SkiConfig {
 					+ "; route_gentle is how much a way may drop for each block along before a gentler one is liked better, from " + GENTLE_LEAST + " to " + GENTLE_MOST
 					+ "; minimap is whether there is a map in the corner of the screen; snow is how much of it skis throw up, in hundredths, from 0 to " + SNOW_MOST
 					+ "; body_motion is how much the body gives, bends and folds of its own weight, in hundredths, from 0 to " + BODY_MOST
-					+ "; view_level is whether the view stays level when the skier turns over in the air; radio is whether a radio or a joystick is listened to, and the rest"
+					+ "; view_level is whether the view stays level when the skier turns over in the air; wall_ride is whether ground too steep to stand on is ridden as a wall; radio is whether a radio or a joystick is listened to, and the rest"
 					+ " of what begins so is best set in the game, where it can be seen what the sticks do");
 		} catch (IOException e) {
 			Ski.LOGGER.warn("{} could not be written", file, e);
