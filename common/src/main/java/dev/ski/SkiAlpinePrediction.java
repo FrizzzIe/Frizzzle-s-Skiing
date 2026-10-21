@@ -19,7 +19,7 @@ import net.minecraft.world.level.levelgen.RandomState;
 final class SkiAlpinePrediction extends SkiRoute.Guess {
 	private static final String BIOMES = "dev.nano.alpine.world.AlpineBiomeSource";
 	private final Object terrain;
-	private final Method sample, height, cover, column, columnCover, waterLevel;
+	private final Method sample, height, cover, column, columnCover, waterLevel, snowLayers, snowfall, forestFactor;
 	private final BiomeSource biomes;
 	private final Climate.Sampler climate;
 	private final int sea, bottom, top;
@@ -41,11 +41,19 @@ final class SkiAlpinePrediction extends SkiRoute.Guess {
 	}
 
 	private SkiAlpinePrediction(ChunkGenerator generator, RandomState random, int bottom, int top) throws ReflectiveOperationException {
+		this(boundTerrain(random), generator.getBiomeSource(), random.sampler(), generator.getSeaLevel(), bottom, top);
+	}
+
+	private static Object boundTerrain(RandomState random) throws ReflectiveOperationException {
 		// Read the actual world's model, including its seed, algorithm and serialized terrain settings.
 		// No dependency on Alpine classes is linked when it is absent, and no second model is constructed.
 		Class<?> access = Class.forName("dev.nano.alpine.world.AlpineAccess");
-		terrain = access.getMethod("alpine$terrain").invoke(random);
+		return access.getMethod("alpine$terrain").invoke(random);
+	}
+
+	SkiAlpinePrediction(Object terrain, BiomeSource biomes, Climate.Sampler climate, int sea, int bottom, int top) throws ReflectiveOperationException {
 		if (terrain == null) throw new IllegalStateException("Alpine terrain is not bound to this world");
+		this.terrain = terrain;
 		Class<?> type = terrain.getClass();
 		int version = (int) type.getMethod("version").invoke(terrain);
 		if (version < 4 || version > 7) throw new IllegalArgumentException("Unsupported Alpine algorithm " + version);
@@ -54,13 +62,22 @@ final class SkiAlpinePrediction extends SkiRoute.Guess {
 		height = sample.getReturnType().getMethod("height");
 		cover = sample.getReturnType().getMethod("cover");
 		waterLevel = version >= 6 ? sample.getReturnType().getMethod("waterLevel") : null;
+		// Older Alpine releases delegate snow to biomes and have no explicit tree mask.
+		snowLayers = version == 7 ? optional(sample.getReturnType(), "snowLayers") : null;
+		snowfall = version == 7 ? optional(sample.getReturnType(), "snowfall") : null;
+		forestFactor = optional(sample.getReturnType(), "forestFactor");
 		column = type.getMethod("column", int.class, int.class);
 		columnCover = column.getReturnType().getMethod("cover");
-		biomes = generator.getBiomeSource();
-		climate = random.sampler();
-		sea = generator.getSeaLevel();
+		this.biomes = biomes;
+		this.climate = climate;
+		this.sea = sea;
 		this.bottom = bottom;
 		this.top = top;
+	}
+
+	private static Method optional(Class<?> type, String name) {
+		try { return type.getMethod(name); }
+		catch (NoSuchMethodException absent) { return null; }
 	}
 
 	@Override
@@ -79,41 +96,35 @@ final class SkiAlpinePrediction extends SkiRoute.Guess {
 			if (!(high > bottom && high <= top)) return;
 			int material = (int) cover.invoke(point);
 			double water = waterLevel == null ? Double.NaN : (double) waterLevel.invoke(point);
+			int layers = snowLayers == null ? -1 : (int) snowLayers.invoke(point);
+			Boolean snowy = layers < 0 || snowfall == null ? null : (boolean) snowfall.invoke(point);
+			double trees = forestFactor == null ? Double.NaN : (double) forestFactor.invoke(point);
 			// GlacialTerrain.column also promotes steep, high NATURAL ground to bare ROCK.
 			// Only this ambiguous cover needs its slope calculation; fixed ice/snow cover is already final.
-			if (glacial && material == 0 && high >= sea) material = (int) columnCover.invoke(column.invoke(terrain, x, z));
+			if (glacial && layers < 0 && material == 0 && high >= sea) material = (int) columnCover.invoke(column.invoke(terrain, x, z));
 			byte kind = SkiRoute.OPEN;
 			SkiTerrain.Surface surface;
-			if (water > high) {
-				high = water;
+			if (water > high || high < sea) {
+				high = Math.max(Double.isFinite(water) ? water : sea, sea);
+				if (!(high > bottom && high <= top)) return;
 				BlockPos pos = new BlockPos(x, (int) high - 1, z);
-				Holder<Biome> biome = biomes.getNoiseBiome(x >> 2, pos.getY() >> 2, z >> 2, climate);
-				boolean cold = biome.value().coldEnoughToSnow(pos);
+				boolean cold = snowy != null ? snowy : biome(pos).value().coldEnoughToSnow(pos);
 				kind = cold ? SkiRoute.OPEN : SkiRoute.WET;
 				surface = cold ? SkiTerrain.Surface.ICE : SkiTerrain.Surface.NONE;
-			} else if (high < sea || material == 0) {
-				BlockPos pos = new BlockPos(x, (int) Math.max(high, sea) - 1, z);
-				Holder<Biome> biome = biomes.getNoiseBiome(x >> 2, pos.getY() >> 2, z >> 2, climate);
-				boolean cold = biome.value().coldEnoughToSnow(pos);
-				if (high < sea) {
-					high = sea;
-					kind = cold ? SkiRoute.OPEN : SkiRoute.WET;
-					surface = cold ? SkiTerrain.Surface.ICE : SkiTerrain.Surface.NONE;
-				} else {
-					kind = wooded(biome) ? SkiRoute.WOODED : SkiRoute.OPEN;
-					surface = !biome.value().hasPrecipitation() || biome.is(BiomeTags.IS_BEACH)
-							|| biome.is(BiomeTags.IS_BADLANDS) || biome.is(Biomes.STONY_PEAKS) || biome.is(Biomes.STONY_SHORE)
-							? SkiTerrain.Surface.NONE : cold ? SkiTerrain.Surface.SNOW : SkiTerrain.Surface.GRASS;
-				}
 			} else {
-				// AlpineTerrain's versioned cover codes match GlacialSurface's actual surface rules.
-				// Glacier and bare-rock samples need no additional slope or biome/climate queries.
+				BlockPos pos = new BlockPos(x, (int) high - 1, z);
+				Holder<Biome> biome = material == 0 || Double.isFinite(trees) && trees > .18 ? biome(pos) : null;
+				if (biome != null && wooded(biome) && (!Double.isFinite(trees) || trees > .18)) kind = SkiRoute.WOODED;
 				surface = switch (material) {
-					case 1, 6 -> SkiTerrain.Surface.SNOW; // FIRN, ALPINE_SNOW
+					case 0 -> natural(biome, pos, layers);
+					case 1 -> SkiTerrain.Surface.SNOW; // FIRN
+					case 6 -> layers < 0 || layers >= 8 ? SkiTerrain.Surface.SNOW : SkiTerrain.Surface.NONE;
 					case 2, 3 -> SkiTerrain.Surface.ICE; // PACKED_ICE, BLUE_ICE
-					case 4, 5 -> SkiTerrain.Surface.NONE; // ROCK, MORAINE
+					case 4, 5, 7, 8 -> SkiTerrain.Surface.NONE; // ROCK, MORAINE, SCREE, ALPINE_SOIL
 					default -> throw new IllegalArgumentException("Unknown Alpine cover " + material);
 				};
+				// New Alpine owns thin snow even on scree/rock; zero depth is explicitly dry.
+				if (layers > 0 && layers % 8 != 0 && !Boolean.FALSE.equals(snowy)) surface = SkiTerrain.Surface.SNOW;
 			}
 			country.height[cell] = (float) high;
 			country.surface[cell] = (byte) surface.ordinal();
@@ -123,6 +134,16 @@ final class SkiAlpinePrediction extends SkiRoute.Guess {
 				Ski.LOGGER.warn("Alpine terrain prediction failed; remaining cells will stay unknown", failure);
 			}
 		}
+	}
+
+	private Holder<Biome> biome(BlockPos pos) {
+		return biomes.getNoiseBiome(pos.getX() >> 2, pos.getY() >> 2, pos.getZ() >> 2, climate);
+	}
+
+	private static SkiTerrain.Surface natural(Holder<Biome> biome, BlockPos pos, int layers) {
+		if (!biome.value().hasPrecipitation() || biome.is(BiomeTags.IS_BEACH) || biome.is(BiomeTags.IS_BADLANDS)
+				|| biome.is(Biomes.STONY_PEAKS) || biome.is(Biomes.STONY_SHORE)) return SkiTerrain.Surface.NONE;
+		return layers < 0 && biome.value().coldEnoughToSnow(pos) ? SkiTerrain.Surface.SNOW : SkiTerrain.Surface.GRASS;
 	}
 
 	private static boolean wooded(Holder<Biome> biome) {

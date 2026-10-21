@@ -28,7 +28,7 @@ import dev.ski.SkiMapPayload;
 /** A worker-owned atlas. Real, finer observations win; unknown cells never erase explored ground. */
 final class SkiMapCache {
 	static final int TILE = 128;
-	private static final int MAGIC = 0x534B4931, VERSION = 3, LIMIT = 256;
+	private static final int MAGIC = 0x534B4931, VERSION = 4, LIMIT = 256;
 	private final Path directory;
 	private final int limit;
 	private final Set<Key> saved = new HashSet<>();
@@ -236,7 +236,7 @@ final class SkiMapCache {
 					if (quality < 0 || quality > 70) throw new IOException("Invalid map tile quality");
 				}
 				if (version < VERSION) {
-					// Old generic/interpolated predictions must not suppress Alpine's or Tellus's direct samples.
+					// Refresh old predictions, including Alpine's former biome-only snow and forest estimates.
 					// Preserve actual observations (>=64) and imported LOD data (>=32).
 					for (int cell = 0; cell < tile.quality.length; cell++) {
 						if (tile.quality[cell] > 0 && tile.quality[cell] < 32) {

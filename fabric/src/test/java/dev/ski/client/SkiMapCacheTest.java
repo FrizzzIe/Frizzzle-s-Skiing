@@ -34,6 +34,11 @@ class SkiMapCacheTest {
 
 	@Test
 	void migratesLegacyPredictionsWithoutLosingObservationsOrLods() throws Exception {
+		for (int version : new int[] {1, 2, 3}) migrateLegacy(version);
+	}
+
+	private void migrateLegacy(int version) throws Exception {
+		Path folder = this.folder.resolve("v" + version);
 		SkiMapCache cache = new SkiMapCache(folder);
 		cache.merge(map(0, 0, 1, 1, 123, true));
 		cache.merge(map(16, 0, 1, 1, 101, false));
@@ -45,7 +50,7 @@ class SkiMapCacheTest {
 			for (Path path : files.toList()) {
 				byte[] bytes;
 				try (var input = new GZIPInputStream(Files.newInputStream(path))) { bytes = input.readAllBytes(); }
-				ByteBuffer.wrap(bytes).putInt(4, 1); // Version 1 has the same array layout.
+				ByteBuffer.wrap(bytes).putInt(4, version); // All older versions have the same array layout.
 				try (var output = new GZIPOutputStream(Files.newOutputStream(path))) { output.write(bytes); }
 			}
 		}

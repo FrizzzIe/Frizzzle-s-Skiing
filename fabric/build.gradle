@@ -53,6 +53,17 @@ repositories {
 	}
 }
 
+if (project.hasProperty('skiAlpinePrediction')) {
+	tasks.register('alpinePredictionModel', Jar) {
+		// Keep the published pure Java model, excluding loader metadata and production mixins.
+		def model = rootProject.file(project.property('skiAlpinePrediction'))
+		from(model.isDirectory() ? model : zipTree(model))
+		include 'dev/nano/alpine/core/**'
+		archiveFileName = 'alpine-prediction-model.jar'
+		destinationDirectory = layout.buildDirectory.dir('alpine-prediction')
+	}
+}
+
 dependencies {
 	minecraft "com.mojang:minecraft:${rootProject.minecraft_version}"
 	mappings loom.officialMojangMappings()
@@ -68,6 +79,10 @@ dependencies {
 	}
 
 	testImplementation "net.fabricmc:fabric-loader-junit:${rootProject.loader_version}"
+	// Optional published Alpine JAR or compiled classes, used only by the compatibility regression.
+	if (project.hasProperty('skiAlpinePrediction')) {
+		testRuntimeOnly files(tasks.named('alpinePredictionModel'))
+	}
 	if (project.hasProperty('skiTellus')) {
 		modLocalRuntime files(project.property('skiTellus') ?: "${rootDir}/build/tellus-probe/Tellus-fabric-dev.jar")
 		runtimeOnly fileTree(dir: "${rootDir}/build/tellus-probe/libraries", include: '*.jar')
@@ -76,6 +91,9 @@ dependencies {
 
 test {
 	useJUnitPlatform()
+	if (project.hasProperty('skiAlpinePrediction')) {
+		systemProperty 'ski.alpine.prediction.validation', 'true'
+	}
 	if (project.hasProperty('skiLodApiValidation')) {
 		systemProperty 'ski.lod.api.validation', 'true'
 		systemProperty 'ski.lod.api.directory', rootProject.file('libs/lod-api').absolutePath
