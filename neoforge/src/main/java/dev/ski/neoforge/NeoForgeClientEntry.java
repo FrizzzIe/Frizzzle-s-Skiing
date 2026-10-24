@@ -6,7 +6,7 @@ import dev.ski.client.config.ConfigScreen;
 import dev.ski.client.workshop.WorkshopRenderer;
 import dev.ski.client.workshop.WorkshopScreen;
 import dev.ski.platform.ClientPlatform;
-import dev.ski.probe.RideProbe;
+import dev.ski.probe.Probes;
 import dev.ski.workshop.Workshop;
 import net.minecraft.client.Minecraft;
 import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
@@ -44,8 +44,7 @@ public class NeoForgeClientEntry {
 		NeoForge.EVENT_BUS.addListener((GameShuttingDownEvent event) -> ClientSetup.stopping());
 		NeoForge.EVENT_BUS.addListener((RenderGuiEvent.Post event) -> ClientSetup.renderHud(event.getGuiGraphics(), event.getPartialTick().getGameTimeDeltaPartialTick(false)));
 		NeoForge.EVENT_BUS.addListener(NeoForgeClientEntry::renderWorld);
-		// A data run has the classes of the client and no window: the place to try the mixins for it.
-		modBus.addListener((GatherDataEvent event) -> RideProbe.audit());
+		modBus.addListener((GatherDataEvent event) -> Probes.get().dataRun());
 	}
 
 	private static void renderWorld(RenderLevelStageEvent event) {

@@ -2,8 +2,7 @@ package dev.ski;
 
 import java.util.List;
 
-import dev.ski.probe.RideProbe;
-import dev.ski.probe.WorkshopProbe;
+import dev.ski.probe.Probes;
 import dev.ski.registry.ModItems;
 import dev.ski.workshop.Workshop;
 import dev.ski.workshop.WorkshopMenu;
@@ -44,11 +43,10 @@ public final class CommonSetup {
 	}
 
 	public static void serverStarted(MinecraftServer server) {
-		RideProbe.onServerStarted(server);
-		WorkshopProbe.start(server);
+		Probes.get().serverStarted(server);
 	}
 
 	public static void serverTick(MinecraftServer server) {
-		WorkshopProbe.tick(server);
+		Probes.get().serverTick(server);
 	}
 }

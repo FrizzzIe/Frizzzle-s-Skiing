@@ -3,7 +3,17 @@ plugins {
 }
 
 loom {
+	mods {
+		ski {
+			sourceSet sourceSets.main
+			sourceSet sourceSets.dev
+		}
+	}
+
 	runs {
+		configureEach {
+			source sourceSets.dev
+		}
 		client {
 			if (project.hasProperty('skiWorkshopProbe') || project.hasProperty('skiWorkshopWatcher')) {
 				vmArg '-Dski.workshop.probe=true'

@@ -11,7 +11,6 @@ import dev.ski.client.render.BoardTextures;
 import dev.ski.client.render.GearModel;
 import dev.ski.client.terrain.LodTerrain;
 import dev.ski.client.workshop.WorkshopClient;
-import dev.ski.client.workshop.WorkshopPreview;
 import net.minecraft.client.Camera;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
@@ -34,7 +33,7 @@ public final class ClientSetup {
 	}
 
 	public static void tick(Minecraft minecraft) {
-		WorkshopPreview.tick(minecraft);
+		ClientProbes.get().tick(minecraft);
 	}
 
 	/** Once the entities of the world have been drawn. */

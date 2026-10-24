@@ -11,7 +11,7 @@ import java.util.stream.IntStream;
 
 import dev.ski.network.MapAskPayload;
 import dev.ski.network.MapPayload;
-import dev.ski.probe.MapBenchmark;
+import dev.ski.probe.Probes;
 import dev.ski.route.AlpinePrediction;
 import dev.ski.route.Route;
 import dev.ski.route.TellusPrediction;
@@ -112,7 +112,7 @@ public final class MapSurvey {
 							observed[cell] = survey.country.kind[cell] != Route.UNSEEN;
 						}
 						if (guess != null) {
-							if (Boolean.getBoolean("ski.map.benchmark")) MapBenchmark.compare(survey.country, guess);
+							Probes.get().guessed(survey.country, guess);
 							guess.map(survey.country);
 						}
 						return MapPayload.of(survey.country, observed);
