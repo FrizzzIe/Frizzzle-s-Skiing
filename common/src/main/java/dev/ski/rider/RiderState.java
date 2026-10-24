@@ -104,7 +104,7 @@ public final class RiderState {
 	 * and {@link #yaw} have them turn over in the air. Set as {@link #weight} is, by what can say so before the
 	 * jump is made: the keys that throw the weight, which have nothing else to do on the ground, and the sticks
 	 * of a radio that has something else than them to jump by. They are drawn wound up against it, and leave
-	 * the ground turning: see {@link Physics#throwOver}.
+	 * the ground turning: see {@link Tricks#throwOver}.
 	 */
 	public float readyWeight, readySide, readyYaw;
 	/** Client-selected body rate limit, as a share of the original maximum including a tuck. */
@@ -621,7 +621,7 @@ public final class RiderState {
 		return gradX * dx + gradZ * dz;
 	}
 
-	/** How skis came down that were down on themselves: see {@link Physics#landing}. */
+	/** How skis came down that were down on themselves: see {@link Tricks#landing}. */
 	public enum Landing {
 		/** Upright on them, and with nothing in hand. */
 		CLEAN,

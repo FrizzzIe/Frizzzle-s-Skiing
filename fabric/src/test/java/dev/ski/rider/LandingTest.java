@@ -17,42 +17,42 @@ class LandingTest {
 
 	@Test
 	void uprightAndEmptyHandedIsCleanAndOverOrHoldingOnIsSketchy() {
-		assertEquals(RiderState.Landing.CLEAN, Physics.landing(new Quaternionf(), 0, 1, false));
-		assertEquals(RiderState.Landing.CLEAN, Physics.landing(back(15), 0, 1, false));
-		assertEquals(RiderState.Landing.SKETCHY, Physics.landing(new Quaternionf(), 0, 1, true));
+		assertEquals(RiderState.Landing.CLEAN, Tricks.landing(new Quaternionf(), 0, 1, false));
+		assertEquals(RiderState.Landing.CLEAN, Tricks.landing(back(15), 0, 1, false));
+		assertEquals(RiderState.Landing.SKETCHY, Tricks.landing(new Quaternionf(), 0, 1, true));
 		// Over to the side, which is not sitting back however far it goes.
-		assertEquals(RiderState.Landing.SKETCHY, Physics.landing(new Quaternionf().rotationZ(40 * Mth.DEG_TO_RAD), 0, 1, false));
+		assertEquals(RiderState.Landing.SKETCHY, Tricks.landing(new Quaternionf().rotationZ(40 * Mth.DEG_TO_RAD), 0, 1, false));
 	}
 
 	@Test
 	void sittingBackIsAgainstTheWayGoneWhicheverWayTheSkisFace() {
-		assertEquals(RiderState.Landing.BACKSEAT, Physics.landing(back(40), 0, 1, false));
+		assertEquals(RiderState.Landing.BACKSEAT, Tricks.landing(back(40), 0, 1, false));
 		// The same lean, going the other way: over the tips of skis gone backwards, which is not sitting back.
-		assertEquals(RiderState.Landing.SKETCHY, Physics.landing(back(40), 0, -1, false));
+		assertEquals(RiderState.Landing.SKETCHY, Tricks.landing(back(40), 0, -1, false));
 		// Coming down standing still, there is nothing to sit back from.
-		assertEquals(RiderState.Landing.SKETCHY, Physics.landing(back(40), 0, 0, false));
+		assertEquals(RiderState.Landing.SKETCHY, Tricks.landing(back(40), 0, 0, false));
 	}
 
 	@Test
 	void anUntidyLandingShakesTheSkierAndACleanOneDoesNot() {
 		RiderState state = new RiderState();
 		state.aloft = 30;
-		Physics.land(state, 0, 1);
+		Tricks.land(state, 0, 1);
 		assertEquals(RiderState.Landing.CLEAN, state.landing);
 		assertEquals(0, state.shaken);
 		assertEquals(30, state.flown);
 
 		state = new RiderState();
 		state.attitude.set(back(45));
-		Physics.land(state, 0, 1);
+		Tricks.land(state, 0, 1);
 		assertFalse(state.crashed);
 		assertEquals(RiderState.Landing.BACKSEAT, state.landing);
 		assertTrue(Math.abs(state.shaken) >= 0.6F - 1.0E-6F);
 
 		state = new RiderState();
 		state.airborne = true;
-		Physics.hold(state, Gear.SKIS, true, 0, 0);
-		Physics.land(state, 0, 1);
+		Tricks.hold(state, Gear.SKIS, true, 0, 0);
+		Tricks.land(state, 0, 1);
 		assertEquals(RiderState.Landing.SKETCHY, state.landing);
 		assertEquals(0.5F, Math.abs(state.shaken), 1.0E-6F);
 		assertNull(state.grab);
@@ -63,24 +63,24 @@ class LandingTest {
 		RiderState state = new RiderState();
 		state.airborne = true;
 		// Too short to count.
-		for (int tick = 0; tick < Physics.GRABBED - 1; tick++) {
-			Physics.hold(state, Gear.SKIS, true, 1, 0);
+		for (int tick = 0; tick < Tricks.GRABBED - 1; tick++) {
+			Tricks.hold(state, Gear.SKIS, true, 1, 0);
 		}
 		assertEquals(Grab.TIP, state.grab);
-		Physics.hold(state, Gear.SKIS, false, 0, 0);
+		Tricks.hold(state, Gear.SKIS, false, 0, 0);
 		assertNull(state.grab);
 		assertNull(state.best);
 		// Long enough, and then a longer one of another.
-		for (int tick = 0; tick < Physics.GRABBED; tick++) {
-			Physics.hold(state, Gear.SKIS, true, 0, 1);
+		for (int tick = 0; tick < Tricks.GRABBED; tick++) {
+			Tricks.hold(state, Gear.SKIS, true, 0, 1);
 		}
-		Physics.hold(state, Gear.SKIS, false, 0, 0);
+		Tricks.hold(state, Gear.SKIS, false, 0, 0);
 		assertEquals(Grab.MUTE, state.best);
-		for (int tick = 0; tick < Physics.GRABBED + 3; tick++) {
-			Physics.hold(state, Gear.SKIS, true, 0, 0);
+		for (int tick = 0; tick < Tricks.GRABBED + 3; tick++) {
+			Tricks.hold(state, Gear.SKIS, true, 0, 0);
 		}
 		// Still held as they come down: it counts, being the longest.
-		Physics.land(state, 0, 1);
+		Tricks.land(state, 0, 1);
 		assertEquals(Grab.SAFETY, state.grabbed);
 		assertNull(state.best);
 	}

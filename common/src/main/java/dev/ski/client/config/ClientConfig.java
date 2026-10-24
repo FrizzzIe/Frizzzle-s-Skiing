@@ -14,7 +14,7 @@ import org.jetbrains.annotations.Nullable;
 
 import dev.ski.Ski;
 import dev.ski.client.input.Radio;
-import dev.ski.rider.Physics;
+import dev.ski.rider.Tricks;
 import dev.ski.rider.Wall;
 import net.minecraft.util.Mth;
 
@@ -53,7 +53,7 @@ public final class ClientConfig {
 	public static boolean walls = true;
 	/** Maximum body-axis turn rate including a tuck, in degrees per second. */
 	public static final int AIR_RATE_LEAST = 60, AIR_RATE_MOST = 1440;
-	public static int airRate = Math.round(Physics.AIR_RATE);
+	public static int airRate = Math.round(Tricks.AIR_RATE);
 	/** Whether a radio is listened to, of the kind that model aircraft are flown with, or any other thing with sticks: see {@link Radio}. */
 	public static boolean radio = true;
 	/** What the one that is listened to calls itself, or nothing for whichever is found first. */

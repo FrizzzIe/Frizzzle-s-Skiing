@@ -178,12 +178,12 @@ class BoardTest {
 			state.chest = chest;
 			state.attitude.set(Attitude.upright(0));
 			state.twist = 180;
-			Physics.land(state);
+			Tricks.land(state);
 			assertEquals(180, state.spun);
 			assertEquals(chest, state.rode);
 			state.gear = Gear.SKIS;
 			state.twist = 180;
-			Physics.land(state);
+			Tricks.land(state);
 			assertEquals(0, state.rode);
 		}
 	}

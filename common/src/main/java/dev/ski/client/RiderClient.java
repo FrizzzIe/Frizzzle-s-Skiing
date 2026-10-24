@@ -26,8 +26,8 @@ import dev.ski.network.StowPayload;
 import dev.ski.rider.Attitude;
 import dev.ski.rider.GearItem;
 import dev.ski.rider.Grab;
-import dev.ski.rider.Physics;
 import dev.ski.rider.RiderState;
+import dev.ski.rider.Tricks;
 import dev.ski.terrain.Terrain;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
@@ -101,7 +101,7 @@ public final class RiderClient {
 	public static void sticks(LocalPlayer player) {
 		RiderState state = RiderState.of(player);
 		lean(state, (LEAN_FORWARD.isDown() ? 1 : 0) - (LEAN_BACK.isDown() ? 1 : 0), (LEAN_RIGHT.isDown() ? 1 : 0) - (LEAN_LEFT.isDown() ? 1 : 0));
-		state.airRateScale = ClientConfig.airRate / Physics.AIR_RATE;
+		state.airRateScale = ClientConfig.airRate / Tricks.AIR_RATE;
 		state.walls = ClientConfig.walls;
 		state.radioControlled = false;
 		state.plough = 1;

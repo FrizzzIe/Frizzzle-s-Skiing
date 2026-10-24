@@ -115,12 +115,12 @@ public final class Wall {
 		Vector3f up = new Vector3f(0, 1, 0);
 		Quaternionf level = new Quaternionf().rotationTo(new Vector3f((float) normal.x(), (float) normal.y(), (float) normal.z()), up);
 		Vector3f going = level.transform(new Vector3f((float) velocity.x, (float) velocity.y, (float) velocity.z));
-		Physics.land(state, new Quaternionf(level).mul(state.attitude), going.x, going.z);
+		Tricks.land(state, new Quaternionf(level).mul(state.attitude), going.x, going.z);
 		state.impact = (float) Math.max(state.impact, into);
 		if (state.crashed) {
 			// Down on anything but the skis, on a wall: off it, and down.
 			state.impact = Math.max(state.impact, 0.8F);
-			velocity.fma(into, normal).mul(Physics.TUMBLE);
+			velocity.fma(into, normal).mul(Tricks.TUMBLE);
 			state.wallLeft = false;
 			sent(player, state, velocity);
 			return true;
@@ -130,7 +130,7 @@ public final class Wall {
 			velocity.mul(1 - Math.min(0.12, (into - 0.4) * 0.2));
 		}
 		if (state.landing != null && state.landing != RiderState.Landing.CLEAN) {
-			velocity.mul(1 - (state.landing == RiderState.Landing.BACKSEAT ? Physics.BACKSEAT_COST : Physics.SKETCHY_COST) * Math.abs(state.shaken));
+			velocity.mul(1 - (state.landing == RiderState.Landing.BACKSEAT ? Tricks.BACKSEAT_COST : Tricks.SKETCHY_COST) * Math.abs(state.shaken));
 		}
 		Vector3f ahead = state.attitude.transform(new Vector3f(0, 0, 1));
 		state.wall = true;
@@ -163,7 +163,7 @@ public final class Wall {
 		state.aloft = 0;
 		state.sprung = false;
 		state.falling = 0;
-		Physics.hold(state, gear, false, 0, 0);
+		Tricks.hold(state, gear, false, 0, 0);
 		state.flip = state.wheel = state.twist = 0;
 		state.spin = state.wheeling = state.yawing = 0;
 		state.levelYaw = Mth.wrapDegrees(state.levelYaw) * 0.6F;
@@ -188,7 +188,7 @@ public final class Wall {
 		} else {
 			if (state.gather > 0 && !state.eased) {
 				v.fma(Mth.lerp(state.gather, Physics.JUMP, Physics.JUMP_MOST), normal);
-				Physics.throwOver(state, player.isShiftKeyDown());
+				Tricks.throwOver(state, player.isShiftKeyDown());
 				state.sprung = true;
 			}
 			state.gather = 0;

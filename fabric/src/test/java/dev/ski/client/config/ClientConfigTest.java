@@ -104,7 +104,7 @@ class ClientConfigTest {
 
 	@Test
 	void aerialRateIsBoundedAndPersistsWithoutChangingOldDefaults() throws Exception {
-		assertEquals(504, Math.round(dev.ski.rider.Physics.AIR_RATE));
+		assertEquals(504, Math.round(dev.ski.rider.Tricks.AIR_RATE));
 		Files.writeString(folder.resolve("ski.properties"), "air_rate=900\n");
 		ClientConfig.load(folder);
 		assertEquals(900, ClientConfig.airRate);

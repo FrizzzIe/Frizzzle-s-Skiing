@@ -99,7 +99,7 @@ class AttitudeTest {
 		Attitude.rotateBody(state.attitude, 0, 90, 0);
 		Quaternionf expected = new Quaternionf(state.attitude);
 		Attitude.rotateWorld(expected, 10);
-		Physics.turnInAir(state, 10, false);
+		Tricks.turnInAir(state, 10, false);
 		rotation(expected, state.attitude);
 		assertEquals(90, Attitude.tilt(state.attitude), 0.01F);
 		assertEquals(-10, state.flip, EXACT);
@@ -111,19 +111,19 @@ class AttitudeTest {
 	void allBodyRatesBuildUpAndCoastAndAreCountedSeparately() {
 		RiderState state = new RiderState();
 		state.weight = state.side = state.yaw = 1;
-		Physics.turnInAir(state, 0, false);
+		Tricks.turnInAir(state, 0, false);
 		assertEquals(2, state.spin, EXACT);
 		assertEquals(2, state.wheeling, EXACT);
 		assertEquals(2, state.yawing, EXACT);
 		assertEquals(2, state.flip, EXACT);
 		assertEquals(2, state.wheel, EXACT);
 		assertEquals(2, state.twist, EXACT);
-		for (int i = 0; i < 10; i++) Physics.turnInAir(state, 0, false);
+		for (int i = 0; i < 10; i++) Tricks.turnInAir(state, 0, false);
 		assertEquals(18, state.spin, EXACT);
 		assertEquals(18, state.wheeling, EXACT);
 		assertEquals(17, state.yawing, EXACT);
 		state.weight = state.side = state.yaw = 0;
-		Physics.turnInAir(state, 0, false);
+		Tricks.turnInAir(state, 0, false);
 		assertEquals(10.8F, state.spin, EXACT);
 		assertEquals(10.8F, state.wheeling, EXACT);
 		assertEquals(10.2F, state.yawing, EXACT);
@@ -133,7 +133,7 @@ class AttitudeTest {
 	void defaultTuckRotationBonusStaysAtOneHundredAndFortyPercent() {
 		RiderState state = new RiderState();
 		state.weight = state.side = state.yaw = 1;
-		for (int tick = 0; tick < 30; tick++) Physics.turnInAir(state, 0, true);
+		for (int tick = 0; tick < 30; tick++) Tricks.turnInAir(state, 0, true);
 		assertEquals(18 * 1.4F, state.spin, EXACT);
 		assertEquals(18 * 1.4F, state.wheeling, EXACT);
 		assertEquals(17 * 1.4F, state.yawing, EXACT);
@@ -144,17 +144,17 @@ class AttitudeTest {
 		for (int degrees : new int[] {60, 504, 1440}) {
 			for (boolean tucked : new boolean[] {false, true}) {
 				RiderState state = new RiderState();
-				state.airRateScale = degrees / Physics.AIR_RATE;
+				state.airRateScale = degrees / Tricks.AIR_RATE;
 				state.weight = state.side = state.yaw = 1;
-				for (int tick = 0; tick < 80; tick++) Physics.turnInAir(state, 0, tucked);
+				for (int tick = 0; tick < 80; tick++) Tricks.turnInAir(state, 0, tucked);
 				assertTrue(state.spin <= degrees / 20F + EXACT);
 				assertTrue(state.wheeling <= degrees / 20F + EXACT);
 				assertTrue(state.yawing <= degrees / 20F + EXACT);
 				assertEquals(degrees / 20F / 1.4F * (tucked ? 1.4F : 1), state.spin, EXACT);
 				assertEquals(state.spin, state.wheeling, EXACT);
 				assertEquals(state.spin * 17 / 18, state.yawing, EXACT);
-				state.airRateScale = 60 / Physics.AIR_RATE;
-				Physics.turnInAir(state, 0, true);
+				state.airRateScale = 60 / Tricks.AIR_RATE;
+				Tricks.turnInAir(state, 0, true);
 				assertTrue(state.spin <= 3 + EXACT);
 				assertTrue(state.wheeling <= 3 + EXACT);
 				assertTrue(state.yawing <= 3 + EXACT);
@@ -170,7 +170,7 @@ class AttitudeTest {
 			state.weight = (float) Math.sin(i * 0.17);
 			state.side = (float) Math.cos(i * 0.13);
 			state.yaw = (float) Math.sin(i * 0.19);
-			Physics.turnInAir(state, i % 7 - 3, i % 100 < 50);
+			Tricks.turnInAir(state, i % 7 - 3, i % 100 < 50);
 		}
 		assertEquals(1, state.attitude.lengthSquared(), EXACT);
 		Vector3f x = state.attitude.transform(new Vector3f(1, 0, 0));
@@ -228,7 +228,7 @@ class AttitudeTest {
 		RiderState state = new RiderState();
 		Attitude.rotateBody(state.attitude, 90, 40, 0);
 		state.yaw = 1;
-		for (int i = 0; i < 10; i++) Physics.turnInAir(state, 0, false);
+		for (int i = 0; i < 10; i++) Tricks.turnInAir(state, 0, false);
 		state.rememberAttitude(true);
 		vector(new Vector3f(0, 1, 0), state.viewRotation(1, true).transform(new Vector3f(0, 1, 0)));
 		assertTrue(Attitude.difference(new Quaternionf(), state.viewRotation(1, true)) > 90);

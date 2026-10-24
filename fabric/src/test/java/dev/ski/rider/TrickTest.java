@@ -28,27 +28,27 @@ class TrickTest {
 
 	@Test
 	void rotationBuildsUpAStepAtATimeAndCoastsDownWhenLessIsAsked() {
-		assertEquals(2, Physics.spin(0, 18, 1), EXACT);
-		assertEquals(18, Physics.spin(17, 18, 1), EXACT);
-		assertEquals(3, Physics.spin(5, -18, 1), EXACT);
-		assertEquals(10.8F, Physics.spin(18, 0, 1), EXACT);
+		assertEquals(2, Tricks.spin(0, 18, 1), EXACT);
+		assertEquals(18, Tricks.spin(17, 18, 1), EXACT);
+		assertEquals(3, Tricks.spin(5, -18, 1), EXACT);
+		assertEquals(10.8F, Tricks.spin(18, 0, 1), EXACT);
 		// Half stick asks for half the rate, and what there is beyond that goes as it would with the stick let go.
-		assertEquals(14.4F, Physics.spin(18, 9, 1), EXACT);
-		assertEquals(-14.4F, Physics.spin(-18, -9, 1), EXACT);
+		assertEquals(14.4F, Tricks.spin(18, 9, 1), EXACT);
+		assertEquals(-14.4F, Tricks.spin(-18, -9, 1), EXACT);
 		// Set to turn faster, it builds up as much faster, and coasts down as it did.
-		assertEquals(5, Physics.spin(0, 45, 2.5F), EXACT);
-		assertEquals(27, Physics.spin(45, 0, 2.5F), EXACT);
+		assertEquals(5, Tricks.spin(0, 45, 2.5F), EXACT);
+		assertEquals(27, Tricks.spin(45, 0, 2.5F), EXACT);
 	}
 
 	@Test
 	void theFastestTurningIsReachedInTheSameTimeHoweverFastItIsSetToBe() {
 		for (int degrees : new int[] {60, 504, 1440}) {
 			RiderState state = new RiderState();
-			state.airRateScale = degrees / Physics.AIR_RATE;
+			state.airRateScale = degrees / Tricks.AIR_RATE;
 			state.weight = 1;
-			for (int tick = 0; tick < 12; tick++) Physics.turnInAir(state, 0, true);
+			for (int tick = 0; tick < 12; tick++) Tricks.turnInAir(state, 0, true);
 			assertTrue(state.spin < degrees / 20F - EXACT);
-			Physics.turnInAir(state, 0, true);
+			Tricks.turnInAir(state, 0, true);
 			assertEquals(degrees / 20F, state.spin, degrees * EXACT);
 		}
 	}
@@ -74,13 +74,13 @@ class TrickTest {
 
 	@Test
 	void spinsAreCountedInHalfTurnsWithALittleForgivenAtTheEnd() {
-		assertEquals(0, Physics.spun(0));
-		assertEquals(0, Physics.spun(134));
-		assertEquals(180, Physics.spun(135));
-		assertEquals(-180, Physics.spun(-140));
-		assertEquals(180, Physics.spun(314));
-		assertEquals(360, Physics.spun(320));
-		assertEquals(-720, Physics.spun(-700));
+		assertEquals(0, Tricks.spun(0));
+		assertEquals(0, Tricks.spun(134));
+		assertEquals(180, Tricks.spun(135));
+		assertEquals(-180, Tricks.spun(-140));
+		assertEquals(180, Tricks.spun(314));
+		assertEquals(360, Tricks.spun(320));
+		assertEquals(-720, Tricks.spun(-700));
 	}
 
 	@Test
@@ -136,7 +136,7 @@ class TrickTest {
 		state.twist = 540;
 		state.askew = -60;
 		state.attitude.set(Attitude.upright(97));
-		Physics.land(state);
+		Tricks.land(state);
 		assertFalse(state.crashed);
 		assertEquals(2, state.landed);
 		assertEquals(-1, state.rolled);
@@ -148,7 +148,7 @@ class TrickTest {
 
 		RiderState tilted = new RiderState();
 		Attitude.rotateBody(tilted.attitude, 0, 56, 0);
-		Physics.land(tilted);
+		Tricks.land(tilted);
 		assertTrue(tilted.crashed);
 		assertEquals(0, tilted.landed);
 	}
@@ -159,7 +159,7 @@ class TrickTest {
 		Attitude.rotateBody(state.attitude, 180, 0, 0);
 		Attitude.rotateBody(state.attitude, 0, 180, 0);
 		state.flip = state.wheel = 180;
-		Physics.land(state);
+		Tricks.land(state);
 		assertFalse(state.crashed);
 		assertEquals(0, state.landed);
 		assertEquals(0, state.rolled);
@@ -168,11 +168,11 @@ class TrickTest {
 
 	@Test
 	void fullFlipsAllowASmallLandingShortfallButNotHalfATurn() {
-		assertEquals(0, Physics.flipped(180));
-		assertEquals(0, Physics.flipped(280));
-		assertEquals(1, Physics.flipped(320));
-		assertEquals(-1, Physics.flipped(-320));
-		assertEquals(2, Physics.flipped(720));
+		assertEquals(0, Tricks.flipped(180));
+		assertEquals(0, Tricks.flipped(280));
+		assertEquals(1, Tricks.flipped(320));
+		assertEquals(-1, Tricks.flipped(-320));
+		assertEquals(2, Tricks.flipped(720));
 	}
 
 	@Test
@@ -181,9 +181,9 @@ class TrickTest {
 			RiderState state = new RiderState();
 			Attitude.rotateBody(state.attitude, 0, tilt, 0);
 			state.yaw = 1;
-			for (int i = 0; i < 30; i++) Physics.turnInAir(state, 0, false);
+			for (int i = 0; i < 30; i++) Tricks.turnInAir(state, 0, false);
 			assertEquals(tilt, Attitude.tilt(state.attitude), 0.01F);
-			Physics.land(state);
+			Tricks.land(state);
 			assertEquals(tilt > 55, state.crashed);
 		}
 	}
@@ -195,33 +195,33 @@ class TrickTest {
 		state.readyWeight = -1;
 		state.readySide = 0.5F;
 		state.readyYaw = 1;
-		Physics.throwOver(state, false);
+		Tricks.throwOver(state, false);
 		assertEquals(-10.8F, state.spin, EXACT);
 		assertEquals(5.4F, state.wheeling, EXACT);
 		assertEquals(10.2F, state.yawing, EXACT);
 		// The air goes on from there, and not from nothing, for one whose weight is thrown as they meant.
 		state.weight = -1;
-		Physics.turnInAir(state, 0, false);
+		Tricks.turnInAir(state, 0, false);
 		assertEquals(-12.8F, state.spin, EXACT);
 		// Half way down for it, half as much; and tucked, and set to turn faster, as much more as the air gives for that.
 		state = new RiderState();
 		state.gather = 0.5;
 		state.readyYaw = 1;
 		state.airRateScale = 2;
-		Physics.throwOver(state, true);
+		Tricks.throwOver(state, true);
 		assertEquals(0.6F * 0.5F * 17 * 1.4F * 2, state.yawing, EXACT);
 		// Where the weight is thrown is not by itself what a jump was meant for: that is said apart from it.
 		state = new RiderState();
 		state.gather = 1;
 		state.weight = state.side = state.yaw = 1;
-		Physics.throwOver(state, false);
+		Tricks.throwOver(state, false);
 		assertEquals(0, state.spin, EXACT);
 		assertEquals(0, state.wheeling, EXACT);
 		assertEquals(0, state.yawing, EXACT);
 		// One who turns faster than that already is not slowed by it.
 		state.readyYaw = 1;
 		state.yawing = 15;
-		Physics.throwOver(state, false);
+		Tricks.throwOver(state, false);
 		assertEquals(15, state.yawing, EXACT);
 	}
 
@@ -230,7 +230,7 @@ class TrickTest {
 		for (float tilt : new float[] {54.99F, 55, 55.01F}) {
 			RiderState state = new RiderState();
 			Attitude.rotateBody(state.attitude, 0, tilt, 0);
-			Physics.land(state);
+			Tricks.land(state);
 			assertEquals(tilt > 55, state.crashed, "landing at " + tilt + " degrees");
 		}
 	}
