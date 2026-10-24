@@ -33,7 +33,7 @@ public class WindSound extends AbstractTickableSoundInstance {
 	@Override
 	public void tick() {
 		RiderState state = RiderState.of(player);
-		if (player.isRemoved() || state.amount(1) <= 0) {
+		if (player.isRemoved() || state.shown.amount(1) <= 0) {
 			stop();
 			return;
 		}
@@ -41,7 +41,7 @@ public class WindSound extends AbstractTickableSoundInstance {
 		y = player.getY();
 		z = player.getZ();
 		// The air goes by as fast as the skier goes through it, down as well as along; and a fall roars past what speed alone does.
-		float along = state.rush(1), down = state.fall(1), amount = state.amount(1);
+		float along = state.shown.rush(1), down = state.shown.fall(1), amount = state.shown.amount(1);
 		float wind = Mth.clamp(((float) Math.sqrt(along * along + down * down) - QUIET) / (LOUD - QUIET), 0, 1) * amount;
 		float falling = Mth.clamp(down / ROARS, 0, 1) * amount;
 		volume = Math.min(1, wind * 0.7F + falling * 0.3F + gust * GUST_LOUDER * amount);

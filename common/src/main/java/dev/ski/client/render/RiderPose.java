@@ -146,14 +146,14 @@ public record RiderPose(float amount, float knee, float kneeRight, float kneeLef
 
 	public static RiderPose of(Player player, float partialTick) {
 		RiderState state = RiderState.of(player);
-		Body weight = state.body();
+		Body weight = state.shown.body();
 		boolean board = state.gear == Gear.BOARD;
 		int chest = state.chest;
-		float amount = state.amount(partialTick);
+		float amount = state.shown.amount(partialTick);
 		// How much the body does of its own weight, and how far it goes of what it can only do or not.
 		float motion = amount * ClientConfig.body / 100F, share = Math.min(1, motion);
-		float tuck = state.tuck(partialTick), air = state.air(partialTick), brake = state.brake(partialTick), slide = state.slide(partialTick);
-		float skim = amount * state.skim(partialTick);
+		float tuck = state.shown.tuck(partialTick), air = state.shown.air(partialTick), brake = state.shown.brake(partialTick), slide = state.shown.slide(partialTick);
+		float skim = amount * state.shown.skim(partialTick);
 		// A stroke of the poles is made with the whole body, which comes down on them and is straightened in the swing forward.
 		float drive = amount * state.drive(partialTick), stroke = state.stroke(partialTick);
 		float push = stroke >= 1 && stroke < 2 ? stroke - 1 : -1, swing = stroke >= 2 ? (stroke - 2) / 2 : (stroke + 1) / 2;
@@ -162,15 +162,15 @@ public record RiderPose(float amount, float knee, float kneeRight, float kneeLef
 		// The weight of a turn bends the legs. In the air they are drawn up, the more for turning over, and put out again to meet the ground.
 		float stow = share * weight.stow(partialTick), pull = share * weight.pull(partialTick);
 		float roll = roll(player, partialTick), planted = share * (1 - air);
-		Grab grab = state.gripped();
-		float grip = grab == null ? 0 : amount * state.grip(partialTick), wobble = amount * state.wobble(partialTick);
+		Grab grab = state.shown.gripped();
+		float grip = grab == null ? 0 : amount * state.shown.grip(partialTick), wobble = amount * state.shown.wobble(partialTick);
 		float edge = board ? edge(chest * roll, planted) : 0, heel = Math.max(0, -edge), toe = Math.max(0, edge);
 		float stood = 0.5F + 0.4F * tuck - 0.1F * air + 0.06F * crunch + 0.2F * slide + motion * (2 * weight.load(partialTick) - 0.15F * air * weight.reach(partialTick))
 				+ 0.55F * stow + SKIM_SAT * skim + GRAB_DRAWN * grip;
 		if (board) {
 			stood = stood * UPRIGHT + HEEL_SAT * heel - TOE_STRAIGHT * toe;
 		}
-		float least = board ? 0.1F : 0.2F, most = 1.1F + 0.2F * stow, given = Mth.clamp(stood + state.compress(partialTick) * 2, least, most);
+		float least = board ? 0.1F : 0.2F, most = 1.1F + 0.2F * stow, given = Mth.clamp(stood + state.shown.compress(partialTick) * 2, least, most);
 		float knee = amount * given;
 		// What a landing presses out of the legs comes to the body after them, and more of it.
 		float late = Mth.clamp(stood + Body.FOLD * weight.fold(partialTick) * 2, least, most + 0.2F);
@@ -189,10 +189,10 @@ public record RiderPose(float amount, float knee, float kneeRight, float kneeLef
 		float body = Mth.clamp(amount * Mth.lerp(share, given, late) * 1.1F + 0.3F * crunch + fore + 0.15F * stow
 				+ THROWN_OVER * ahead - SKIM_UPRIGHT * skim - TOE_UP * toe + GRAB_BENT * grip, board ? -0.4F : -0.2F, 1.55F);
 		float tilt = Mth.clamp(sway + THROWN_SIDE * aside + WOBBLE_TILT * wobble, -0.6F, 0.6F);
-		float twist = Mth.clamp(motion * weight.twist(partialTick) * Mth.DEG_TO_RAD + THROWN_ROUND * round - (board ? state.lead(partialTick) * amount * OPEN : 0), -0.8F, 0.8F);
+		float twist = Mth.clamp(motion * weight.twist(partialTick) * Mth.DEG_TO_RAD + THROWN_ROUND * round - (board ? state.shown.lead(partialTick) * amount * OPEN : 0), -0.8F, 0.8F);
 		float spread = board ? amount * (ASTRIDE + 0.04F * slide) : amount * (0.05F + 0.15F * brake + 0.08F * slide) + planted * APART * Math.min(1, Math.abs(roll) / EDGED);
 		// The end of a board that is to the left foot is its tail to one who rides it switch, and is up when its nose is down.
-		float skiPitch = (board ? chest : 1) * (state.pitch(partialTick) * amount - lean(player, partialTick)) * Mth.DEG_TO_RAD;
+		float skiPitch = (board ? chest : 1) * (state.shown.pitch(partialTick) * amount - lean(player, partialTick)) * Mth.DEG_TO_RAD;
 		// The legs are as long as ever, so the hips come down as the feet go forward. A board goes on its edge with
 		// all of its rider, and it is where its nose points down from them that the snow is nearer to one foot.
 		Legs legs = legs(knee, spread, board ? skiPitch : roll * Mth.DEG_TO_RAD, tilt, planted);
@@ -392,7 +392,7 @@ public record RiderPose(float amount, float knee, float kneeRight, float kneeLef
 	 */
 	public static float sideways(Player player, float partialTick) {
 		RiderState state = RiderState.of(player);
-		return state.gear == Gear.BOARD ? -SIDEWAYS * state.chest * state.amount(partialTick) : 0;
+		return state.gear == Gear.BOARD ? -SIDEWAYS * state.chest * state.shown.amount(partialTick) : 0;
 	}
 
 	/**
@@ -446,20 +446,20 @@ public record RiderPose(float amount, float knee, float kneeRight, float kneeLef
 		}
 		Vec3 eye = Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
 		Vector3f found = new Vector3f((float) (Mth.lerp(partialTick, player.xo, player.getX()) - eye.x) - drawn.m30(),
-				(float) (Mth.lerp(partialTick, player.yo, player.getY()) + state.lift(player, partialTick) - eye.y) - drawn.m31(),
+				(float) (Mth.lerp(partialTick, player.yo, player.getY()) + state.shown.lift(player, partialTick) - eye.y) - drawn.m31(),
 				(float) (Mth.lerp(partialTick, player.zo, player.getZ()) - eye.z) - drawn.m32()).rotateY(-facing).add(middle).div(scale);
 		return found.distance(middle) < 1 ? found : middle;
 	}
 
 	/** How far a player is drawn leaning into the turn, in degrees. */
 	public static float roll(Player player, float partialTick) {
-		float roll = RiderState.of(player).roll(partialTick);
+		float roll = RiderState.of(player).shown.roll(partialTick);
 		return ownView(player) ? under(roll, SWAY) : roll;
 	}
 
 	/** How far a player is drawn leaning down the hill, in degrees. */
 	public static float lean(Player player, float partialTick) {
-		float lean = RiderState.of(player).lean(partialTick);
+		float lean = RiderState.of(player).shown.lean(partialTick);
 		return ownView(player) ? under(lean, REACH) : lean;
 	}
 

@@ -193,7 +193,7 @@ public final class GearModel {
 		Vec3 eye = camera.getPosition();
 		PoseStack pose = new PoseStack();
 		pose.translate(Mth.lerp(partialTick, player.xo, player.getX()) - eye.x,
-				Mth.lerp(partialTick, player.yo, player.getY()) + state.lift(player, partialTick) + stance.amount() / 16 - eye.y,
+				Mth.lerp(partialTick, player.yo, player.getY()) + state.shown.lift(player, partialTick) + stance.amount() / 16 - eye.y,
 				Mth.lerp(partialTick, player.zo, player.getZ()) - eye.z);
 		// As the player's own model is put in place.
 		float scale = player.getScale() * 0.9375F;

@@ -18,31 +18,14 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.player.Player;
 
 /**
- * A player's skiing: whether they are at it, what {@link Physics} needs to remember from tick to tick, and
- * the smoothed quantities that the view and the model are drawn from.
+ * A player's skiing: whether they are at it, and what {@link Physics} needs to remember from tick to tick.
+ * What the view and the model are drawn from is smoothed out of it into {@link Shown}.
  *
  * <p>Next to nothing here is sent over the network. The player's own client runs the physics; for everyone
  * else, and on the server, the state is worked out from how the player is seen to move. The client's body
  * attitude is sent separately: see {@link AttitudePayload}.
  */
 public final class RiderState {
-	/**
-	 * How far below and above their feet a skier may be shown. The feet stand on the highest block under them,
-	 * which on a slope is the next step up, so the smooth ground is mostly below; and they stay on the blocks
-	 * for the first and the last of a flight, when the skier is already or still above them.
-	 */
-	private static final double SINK = 1.25, RISE = 1.6;
-	/**
-	 * On water and lava the skis ride in the top of it, this deep; and deeper by up to {@link #SETTLE} as the
-	 * speed that holds them up runs out, over the last {@link #SETTLING} of it, for the skier to see that it does.
-	 */
-	private static final float WASH = 0.04F, SETTLE = 0.14F;
-	private static final double SETTLING = 0.2;
-	/**
-	 * A skier on water stands back on their skis to keep the tips of them up and out of it: how far up the tips
-	 * are held, and how far back the whole of the skier leans from where they would stand on snow, in degrees.
-	 */
-	private static final float PLANING = 7, BACK = 9;
 	private static final int HISTORY = 4;
 	/**
 	 * A stroke of the poles, both at once. They are reached forward and put in the ground by the feet, and stay
@@ -53,14 +36,6 @@ public final class RiderState {
 	private static final int POLE_TICKS = 6;
 	/** How much of the reaching forward and of the swinging forward is done in a tick. */
 	private static final float REACHING = 1 / 4F, SWINGING = 1 / 6F;
-	/** How far the legs are bent for a jump, in blocks. */
-	private static final float GATHERED = 0.18F;
-	/** How hard the legs are let go of when the ground drops away from under them, as a speed of the spring that they are. */
-	private static final float FLOAT = 0.1F;
-	/** A landing harder than this, as a speed into the ground, is more than legs take, and the eyes have the rest of it by this much. */
-	private static final float SLAM_FROM = 0.3F, SLAM = 0.5F;
-	/** How hard a landing that was as untidy as can be and still on the skis sets them rocking. */
-	private static final float WOBBLE = 0.35F;
 	/**
 	 * Of a skier seen from outside: how much of their speed may be seen to go sideways without that being a
 	 * slide, the eyes that their skis turn after having been seen a little late; the slide from which their
@@ -68,8 +43,6 @@ public final class RiderState {
 	 * edges that slide are taken to push.
 	 */
 	private static final double UNSURE = 0.1, LET_GO = 0.2, CAUGHT = 0.06, PUSHED = 0.06;
-	/** The slide from which a skier stands as one who slides, and how much more of it has them do so altogether. */
-	private static final double SLIDES = 0.03, SLIDING = 0.3;
 
 	/** Set by the client to add particles and sounds, called at the end of the tick of a player seen skiing. */
 	@Nullable
@@ -247,47 +220,23 @@ public final class RiderState {
 	private float lookedBy;
 	private int lookedIn;
 
-	// What is drawn, with the values of the tick before to interpolate from.
-
-	private float amount, amountO;
-	private float roll, rollO;
-	private float pitch, pitchO;
-	private float tuck, tuckO;
-	private float brake, brakeO;
-	private float slid, slidO;
-	private float air, airO;
-	private float lead, leadO;
-	private final Quaternionf shownAttitude = new Quaternionf(), shownAttitudeO = new Quaternionf();
+	/** What is drawn of the skier: by the client, which sees them. */
+	public final Shown shown = new Shown();
+	/** How the skier is turned, as of this tick and the one before, for what is drawn to turn between. */
+	final Quaternionf shownAttitude = new Quaternionf(), shownAttitudeO = new Quaternionf();
 	private float shownHeading, shownHeadingO;
 	private float shownLevelYaw, shownLevelYawO;
-	private float sunk, sunkO;
-	private float skim, skimO;
-	private float rush, rushO;
-	private float fall, fallO;
-	private float dive, diveO;
-	private float compress, compressO, compressSpeed;
-	private float slam, slamO, slamSpeed;
-	private float wobble, wobbleO, wobbleSpeed;
-	/** How much a hand is on the skis, and which grab it is or last was, to let go of. */
-	private float grip, gripO;
-	@Nullable
-	private Grab gripped;
-	private double phase, phaseO;
-	private double shown, shownO;
+	/** Where in a stroke of the poles the arms are, and how far they are into stroking, as of this tick and the one before. */
 	private float stroke, strokeO;
 	private float drive, driveO;
-	private float stored, storedO;
-	/** What the body does over the legs, and what it is told of the skier to do it by. */
-	private final Body body = new Body();
-	private final Body.Seen told = new Body.Seen();
-	private final Vector3f turned = new Vector3f(), leant = new Vector3f();
 
 	private boolean seen;
-	private double lastX, lastY, lastZ, lastClimb, earlierClimb;
+	private double lastX, lastY, lastZ, earlierClimb;
+	double lastClimb;
 	/** The speed of late and of longer, of a skier seen from outside, and for how many ticks more they count as keeping it up. */
 	private double pace, trend;
 	private int kept;
-	private boolean wasAirborne, wasDrifting;
+	boolean wasAirborne, wasDrifting;
 	private final double[] pastX = new double[HISTORY], pastZ = new double[HISTORY];
 
 	/** Whether the skier rides a wall, as the client that moves them has it. */
@@ -435,8 +384,9 @@ public final class RiderState {
 		rememberAttitude(moved);
 
 		if (player.level().isClientSide) {
-			draw(player, y, moved, gradX * dx + gradZ * dz);
-			if (clientHook != null && (skiing || amount > 0)) {
+			hit = impact;
+			shown.tick(this, player, y, moved, gradX * dx + gradZ * dz);
+			if (clientHook != null && (skiing || shown.amount > 0)) {
 				clientHook.accept(player, this);
 			}
 		}
@@ -523,11 +473,7 @@ public final class RiderState {
 		shownAttitudeO.rotateY(Mth.PI);
 		held = -held;
 		slide = -slide;
-		roll = -roll;
-		rollO = -rollO;
-		pitch = -pitch;
-		pitchO = -pitchO;
-		body.reverse();
+		shown.turnAbout();
 	}
 
 	/** @param switched whether they ride a board with their chest to the left of where it goes: see {@link #chest} */
@@ -597,158 +543,6 @@ public final class RiderState {
 	}
 
 	/**
-	 * Moves what is drawn a tick on.
-	 *
-	 * @param rise how fast the ground went up under the skier in this tick, as they went over it
-	 */
-	private void draw(Player player, double y, boolean moved, double rise) {
-		amountO = amount;
-		rollO = roll;
-		pitchO = pitch;
-		tuckO = tuck;
-		brakeO = brake;
-		slidO = slid;
-		airO = air;
-		leadO = lead;
-		rushO = rush;
-		fallO = fall;
-		diveO = dive;
-		compressO = compress;
-		slamO = slam;
-		wobbleO = wobble;
-		gripO = grip;
-		phaseO = phase;
-		shownO = shown;
-		sunkO = sunk;
-		skimO = skim;
-		storedO = stored;
-		hit = impact;
-
-		amount = Mth.approach(amount, skiing ? 1 : 0, 0.15F);
-		if (amount <= 0 && amountO <= 0) {
-			roll = pitch = tuck = brake = slid = air = rush = fall = dive = compress = compressSpeed = slam = slamSpeed = wobble = wobbleSpeed = grip = sunk = skim = stored = 0;
-			shown = shownO = y;
-			lead = leadO = chest;
-			body.rest();
-			return;
-		}
-		// Vanilla's walking bob has no business on skis.
-		player.bob *= 1 - amount;
-
-		float yaw = heading * Mth.DEG_TO_RAD;
-		double headX = -Mth.sin(yaw), headZ = Mth.cos(yaw);
-
-		// Lean against the edges as hard as they push: tan(lean) = what they take off the speed in a tick / gravity.
-		// In a turn that is into it, by the speed and how fast the turn is; in a slide it is away from where the
-		// slide goes, whether the skis turn or not; and held across a hill, the skier stands upright.
-		float rollTarget = 0;
-		if (skiing) {
-			rollTarget = airborne ? Mth.clamp(turn * 1.5F, -15, 15) : Mth.clamp((float) Math.atan(held / 0.09) * Mth.RAD_TO_DEG, -40, 40);
-		}
-		roll += (rollTarget - roll) * 0.25F;
-
-		// Nose down with the slope. In the air the skis are held about level, tips up a little on the way up, and
-		// laid along the ground as it comes up to meet them: its slope is forgotten when there is none near below.
-		// On water the tips are held up out of it.
-		Surface on = skiing && !airborne ? Terrain.surface(player) : Surface.NONE;
-		float pitchTarget = 0;
-		if (skiing) {
-			pitchTarget = (float) -Math.atan(gradX * headX + gradZ * headZ) * Mth.RAD_TO_DEG;
-			if (airborne) {
-				pitchTarget += Mth.clamp((float) -Math.atan2(climb, Math.max(speed, 0.2)) * Mth.RAD_TO_DEG * 0.25F, -10, 6);
-			} else if (on.fluid()) {
-				pitchTarget -= PLANING;
-			}
-		}
-		pitch += (Mth.clamp(pitchTarget, -50, 50) - pitch) * 0.3F;
-
-		tuck = Mth.approach(tuck, skiing && tucking ? 1 : 0, 0.12F);
-		// Skis that slide sideways are side by side, however hard they brake: it is one or the other.
-		float slides = skiing && !airborne ? (float) Mth.clamp((Math.abs(slide) - SLIDES) / SLIDING, 0, 1) : 0;
-		slid += (slides - slid) * 0.3F;
-		brake = Mth.approach(brake, skiing && braking && !airborne ? (1 - slides) * Mth.clamp(running ? plough : 1, 0, 1) : 0, 0.2F);
-		air = Mth.approach(air, skiing && airborne ? 1 : 0, 0.2F);
-		// A rider whose board was turned about under them takes as long to open up to its other end as to look there.
-		lead = Mth.approach(lead, chest, 0.25F);
-		skim = Mth.approach(skim, on.fluid() ? 1 : 0, 0.15F);
-		float deep = on == Surface.POWDER ? gear.sink : on.fluid() ? WASH + SETTLE * (float) Mth.clamp(1 - (speed - gear.skim) / SETTLING, 0, 1) : 0;
-		sunk += (deep - sunk) * 0.3F;
-		rush += ((float) speed - rush) * 0.3F;
-		// How fast the skier comes down through the air, and how steeply: gone again as soon as the ground has them.
-		double down = skiing && airborne ? Math.max(0, -climb) : 0;
-		fall += ((float) down - fall) * 0.3F;
-		dive += ((float) Math.atan2(down, Math.max(speed, 0.2)) * Mth.RAD_TO_DEG - dive) * (airborne ? 0.15F : 0.25F);
-		// Only the client that moves a skier knows what they have kept.
-		stored += ((running ? (float) (store / Forces.STORE_MOST) : 0) - stored) * 0.3F;
-		if (!airborne) {
-			phase += speed * 2.2;
-		}
-
-		// The legs are a spring: they give on landing and where the ground turns upward, then push back. Bent
-		// for a jump, they are held down against it, and it is the spring that straightens them.
-		float push = impact * 0.6F;
-		if (!airborne && !wasAirborne && !moved) {
-			push += (float) Mth.clamp(climb - lastClimb, -0.3, 0.3) * 0.6F;
-		}
-		if (skiing && airborne && !wasAirborne && !sprung && !moved) {
-			// The ground went from under them: nothing is on the legs any more, and they reach down for it.
-			push -= FLOAT;
-		}
-		compressSpeed += push;
-		compressSpeed -= (compress - (float) gather * GATHERED) * 0.22F + compressSpeed * 0.3F;
-		compress = Mth.clamp(compress + compressSpeed, -0.12F, 0.4F);
-		// What a hard landing has of the eyes that the legs could not take: only the view has it.
-		slamSpeed += Math.max(0, impact - SLAM_FROM) * SLAM;
-		slamSpeed -= slam * 0.3F + slamSpeed * 0.35F;
-		slam = Mth.clamp(slam + slamSpeed, -0.1F, 0.5F);
-		// A landing that was not clean rocks the skier from side to side a few times before they have it again.
-		wobbleSpeed += shaken * WOBBLE;
-		wobbleSpeed -= wobble * 0.3F + wobbleSpeed * 0.12F;
-		wobble = Mth.clamp(wobble + wobbleSpeed, -1, 1);
-		// A hand goes to the skis quickly, and as quickly comes away again.
-		if (skiing && airborne && grab != null) {
-			gripped = grab;
-		}
-		grip = Mth.approach(grip, skiing && airborne && grab != null ? 1 : 0, 0.3F);
-
-		// The rest of the body goes by what the legs do, and by how it is seen to turn over: see Body.
-		if (moved) {
-			body.rest();
-		}
-		told.skiing = skiing;
-		told.airborne = airborne;
-		told.roll = roll;
-		told.edge = airborne ? 0 : rollTarget;
-		told.turn = turn;
-		told.speed = speed;
-		told.slide = slide;
-		told.climb = climb;
-		told.rise = rise;
-		told.clear = height - ground;
-		told.compress = compress;
-		told.gather = (float) gather;
-		told.sprung = sprung;
-		told.readyOver = readyWeight;
-		told.readySide = readySide;
-		told.readyRound = readyYaw;
-		Attitude.turned(shownAttitudeO, shownAttitude, turned);
-		told.pitching = turned.x;
-		told.rolling = turned.y;
-		told.yawing = turned.z;
-		Attitude.lean(shownAttitudeO, leant);
-		told.tiltRight = leant.x;
-		told.tiltAhead = leant.y;
-		body.tick(told);
-
-		// Follow the smooth height, keeping the motion going between its corrections.
-		shown = moved || amountO <= 0 ? height : height * 0.7 + (shown + climb) * 0.3;
-		shown = Mth.clamp(shown, y - SINK, y + RISE);
-		if (moved || amountO <= 0) {
-			shownO = shown;
-		}
-	}
-
-	/**
 	 * The fall that a skier should be hurt for, having come down {@code distance}: only the part of the speed
 	 * that goes into the ground counts, so landing on a slope that falls away is soft.
 	 */
@@ -788,44 +582,6 @@ public final class RiderState {
 
 	// For drawing, at a point between the last tick and this.
 
-	/** How much of a skier the player is, from 0 to 1. */
-	public float amount(float partialTick) {
-		return Mth.lerp(partialTick, amountO, amount);
-	}
-
-	/** Sideways lean in degrees, to the right if positive. */
-	public float roll(float partialTick) {
-		return Mth.lerp(partialTick, rollO, roll);
-	}
-
-	/** How far the ground ahead falls away, or the flight path does, in degrees. */
-	public float pitch(float partialTick) {
-		return Mth.lerp(partialTick, pitchO, pitch);
-	}
-
-	public float tuck(float partialTick) {
-		return Mth.lerp(partialTick, tuckO, tuck);
-	}
-
-	/** How far the skis are turned in to a snowplough, from 0 to 1. */
-	public float brake(float partialTick) {
-		return Mth.lerp(partialTick, brakeO, brake);
-	}
-
-	/** How far the skier is thrown into a slide, with their skis going sideways, from 0 to 1. */
-	public float slide(float partialTick) {
-		return Mth.lerp(partialTick, slidO, slid);
-	}
-
-	public float air(float partialTick) {
-		return Mth.lerp(partialTick, airO, air);
-	}
-
-	/** Which end of a board its rider is opened up to: as {@link #chest} is, and on the way from the one to the other after that was turned about. */
-	public float lead(float partialTick) {
-		return Mth.lerp(partialTick, leadO, lead);
-	}
-
 	/**
 	 * How far through a stroke of the poles the skier is: reaching forward up to 1, when the poles go in, pushing
 	 * on them up to 2, when they come out, and swinging them forward again up to 3.
@@ -838,16 +594,6 @@ public final class RiderState {
 	/** How much the arms are given over to the poles, from 0 to 1. */
 	public float drive(float partialTick) {
 		return Mth.lerp(partialTick, driveO, drive);
-	}
-
-	/** How deep the skier runs in powder snow, or in the top of water, in blocks. */
-	public float sunk(float partialTick) {
-		return Mth.lerp(partialTick, sunkO, sunk);
-	}
-
-	/** How much the skier is one who rides on water or lava, and stands as such, from 0 to 1. */
-	public float skim(float partialTick) {
-		return Mth.lerp(partialTick, skimO, skim);
 	}
 
 	/** Body-to-world attitude interpolated along the shortest quaternion arc. Returns a copy. */
@@ -870,81 +616,9 @@ public final class RiderState {
 				: Attitude.viewRotation(attitude(partialTick), heading(partialTick));
 	}
 
-	/** How much the skier has kept of what hills gave and snow took, from none to all there can be: see {@link Physics#SAVED}. */
-	public float stored(float partialTick) {
-		return Mth.lerp(partialTick, storedO, stored);
-	}
-
-	/** Smoothed speed. */
-	public float rush(float partialTick) {
-		return Mth.lerp(partialTick, rushO, rush);
-	}
-
-	/** Smoothed speed downward through the air, in blocks per tick: none on the ground, nor on the way up. */
-	public float fall(float partialTick) {
-		return Mth.lerp(partialTick, fallO, fall);
-	}
-
-	/** How steeply the skier comes down through the air, in degrees below level, smoothed. */
-	public float dive(float partialTick) {
-		return Mth.lerp(partialTick, diveO, dive);
-	}
-
-	/** How far the legs are pressed together, in blocks. */
-	public float compress(float partialTick) {
-		return Mth.lerp(partialTick, compressO, compress);
-	}
-
 	/** How much the ground under the skier rises over so far each way, as the physics has its slope: for the client that moves them. */
 	public double rise(double dx, double dz) {
 		return gradX * dx + gradZ * dz;
-	}
-
-	/** How far a landing that was not clean has the skier rocking, to the right if more than none: from -1 to 1. */
-	public float wobble(float partialTick) {
-		return Mth.lerp(partialTick, wobbleO, wobble);
-	}
-
-	/** How much of the way a hand is to the grab that {@link #gripped} is, from 0 to 1. */
-	public float grip(float partialTick) {
-		return Mth.lerp(partialTick, gripO, grip);
-	}
-
-	/** The grab that the hand goes to or comes away from, if there has been one. */
-	@Nullable
-	public Grab gripped() {
-		return gripped;
-	}
-
-	/** How far a landing too hard for the legs takes the eyes down past them, in blocks. */
-	public float slam(float partialTick) {
-		return Mth.lerp(partialTick, slamO, slam);
-	}
-
-	/** What the rest of the body does over the legs. */
-	public Body body() {
-		return body;
-	}
-
-	/** Distance covered on the snow, scaled for the chatter of the skis. */
-	public double phase(float partialTick) {
-		return Mth.lerp(partialTick, phaseO, phase);
-	}
-
-	/**
-	 * How far forward the whole body leans, in degrees: with the slope, and more in a tuck. In the air it stands
-	 * over the skis, and on water it leans back, as less than none.
-	 */
-	public float lean(float partialTick) {
-		return amount(partialTick) * (6 - 4 * air(partialTick) + Mth.clamp(pitch(partialTick) * 0.8F, -8, 40) + tuck(partialTick) * 8 - skim(partialTick) * BACK);
-	}
-
-	/** How far above the player's feet, which go from block to block, the skier is to be shown. */
-	public double lift(Player player, float partialTick) {
-		if (amount <= 0 && amountO <= 0) {
-			return 0;
-		}
-		return Mth.clamp(Mth.lerp(partialTick, shownO, shown) - Mth.lerp(partialTick, player.yo, player.getY()), -SINK, RISE) - sunk(partialTick);
 	}
 
 	/** How skis came down that were down on themselves: see {@link Physics#landing}. */

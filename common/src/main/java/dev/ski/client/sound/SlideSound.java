@@ -80,7 +80,7 @@ public class SlideSound extends AbstractTickableSoundInstance {
 	@Override
 	public void tick() {
 		RiderState state = RiderState.of(player);
-		if (player.isRemoved() || state.amount(1) <= 0 || silent > SILENCE) {
+		if (player.isRemoved() || state.shown.amount(1) <= 0 || silent > SILENCE) {
 			stop();
 			return;
 		}
@@ -89,11 +89,11 @@ public class SlideSound extends AbstractTickableSoundInstance {
 		z = player.getZ();
 
 		Surface surface = Terrain.surface(player);
-		float speed = state.rush(1), run = Mth.clamp(speed / FAST, 0, 1);
+		float speed = state.shown.rush(1), run = Mth.clamp(speed / FAST, 0, 1);
 		float heard = 0;
 		if (state.skiing && ModSounds.ground(surface) == ground) {
 			// Nothing of it in the air, and it comes back as the skis do.
-			heard = state.amount(1) * (1 - state.air(1)) * Mth.clamp(speed / STILL, 0, 1);
+			heard = state.shown.amount(1) * (1 - state.shown.air(1)) * Mth.clamp(speed / STILL, 0, 1);
 		}
 		if (kind == EDGE) {
 			heard *= (float) Mth.clamp(RiderClient.edging(state) / HARD, 0, 1) * 0.7F;

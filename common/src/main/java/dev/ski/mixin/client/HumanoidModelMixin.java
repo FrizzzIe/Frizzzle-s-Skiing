@@ -93,7 +93,7 @@ public abstract class HumanoidModelMixin<T extends LivingEntity> extends Ageable
 		}
 		head.xRot = Mth.clamp(head.xRot - under * Mth.DEG_TO_RAD + stance.headX(), -1.5F, 1.5F);
 		// Which shoulder that is goes by which end of the board leads, and after that was turned about it is on its way from the one to the other.
-		float nose = (1 + RiderState.of(player).lead(partialTick)) / 2;
+		float nose = (1 + RiderState.of(player).shown.lead(partialTick)) / 2;
 		head.yRot = sideways != 0 ? Mth.clamp(Mth.wrapDegrees((head.yRot + stance.headY() + sideways) * Mth.RAD_TO_DEG) * Mth.DEG_TO_RAD,
 				-Mth.lerp(nose, ACROSS_CHEST, OVER_SHOULDER), Mth.lerp(nose, OVER_SHOULDER, ACROSS_CHEST))
 				: Mth.lerp(amount, head.yRot, Mth.clamp(head.yRot + stance.headY(), -1.3F, 1.3F));

@@ -142,7 +142,7 @@ public final class Tracks {
 		float yaw = state.heading * Mth.DEG_TO_RAD;
 		boolean board = state.gear == Gear.BOARD;
 		// What a board is on the snow with is the less of it the further it is leant over, and is to that side of its rider.
-		float leant = board ? state.roll(1) : 0;
+		float leant = board ? state.shown.roll(1) : 0;
 		double runs = board ? Mth.lerp(Mth.clamp((Math.abs(leant) - FLAT) / (CARVED - FLAT), 0, 1), BOARD, CUT) : PAIR;
 		if (board && runs < BOARD) {
 			double aside = Math.signum(leant) * (BOARD - runs) / 2;

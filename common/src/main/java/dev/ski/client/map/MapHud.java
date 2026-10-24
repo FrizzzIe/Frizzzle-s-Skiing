@@ -588,7 +588,7 @@ public final class MapHud {
 			self(graphics, left + SMALL / 2.0, top + SMALL / 2.0, player.getViewYRot(partialTick));
 			top += SMALL + KEPT_UNDER;
 		}
-		float kept = RiderState.of(player).stored(partialTick);
+		float kept = RiderState.of(player).shown.stored(partialTick);
 		if (kept >= KEPT_LEAST) {
 			graphics.fill(left - 1, top - 1, left + SMALL + 1, top + KEPT_HIGH + 1, FRAME);
 			graphics.fill(left, top, left + Math.max(1, Math.round(SMALL * Math.min(1, kept))), top + KEPT_HIGH, KEPT);

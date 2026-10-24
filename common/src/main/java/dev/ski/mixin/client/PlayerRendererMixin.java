@@ -32,7 +32,7 @@ public abstract class PlayerRendererMixin extends LivingEntityRenderer<AbstractC
 
 	@Inject(method = "setupRotations(Lnet/minecraft/client/player/AbstractClientPlayer;Lcom/mojang/blaze3d/vertex/PoseStack;FFFF)V", at = @At("RETURN"))
 	private void ski$lean(AbstractClientPlayer player, PoseStack pose, float bob, float yBodyRot, float partialTick, float scale, CallbackInfo ci) {
-		if (RiderState.of(player).amount(partialTick) > 0) {
+		if (RiderState.of(player).shown.amount(partialTick) > 0) {
 			RiderPose.lean(pose, player, partialTick, RiderPose.middle(pose, player, partialTick, yBodyRot), yBodyRot);
 		}
 	}
@@ -40,11 +40,11 @@ public abstract class PlayerRendererMixin extends LivingEntityRenderer<AbstractC
 	@ModifyReturnValue(method = "getRenderOffset(Lnet/minecraft/client/player/AbstractClientPlayer;F)Lnet/minecraft/world/phys/Vec3;", at = @At("RETURN"))
 	private Vec3 ski$lift(Vec3 offset, AbstractClientPlayer player, float partialTick) {
 		RiderState state = RiderState.of(player);
-		float amount = state.amount(partialTick);
+		float amount = state.shown.amount(partialTick);
 		if (amount <= 0) {
 			return offset;
 		}
 		// The stance has its own crouch, and the skis are a sixteenth thick.
-		return new Vec3(offset.x, offset.y * (1 - amount) + state.lift(player, partialTick) + amount / 16, offset.z);
+		return new Vec3(offset.x, offset.y * (1 - amount) + state.shown.lift(player, partialTick) + amount / 16, offset.z);
 	}
 }

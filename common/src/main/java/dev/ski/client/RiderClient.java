@@ -241,7 +241,7 @@ public final class RiderClient {
 		Level level = player.level();
 		RandomSource random = player.getRandom();
 		// On top of the snow, though the skier may run deep in it.
-		double x = player.getX(), y = player.getY() + state.lift(player, 1) + state.sunk(1), z = player.getZ();
+		double x = player.getX(), y = player.getY() + state.shown.lift(player, 1) + state.shown.sunk(1), z = player.getZ();
 		float yaw = state.heading * Mth.DEG_TO_RAD;
 		double headX = -Mth.sin(yaw), headZ = Mth.cos(yaw);
 		Surface surface = Terrain.surface(player);
@@ -281,7 +281,7 @@ public final class RiderClient {
 		if (state.struck && poles > 0) {
 			// The poles go in, as hard as they are about to be pushed on: hardest to get going and to get up a hill,
 			// lightly when the skier is under way and they only keep them so, and half as hard if there is one of them.
-			float slow = 1 - (float) Math.min(1, state.speed / POLE_LIGHT), uphill = Mth.clamp(-state.pitch(1) / POLE_STEEP, 0, 1);
+			float slow = 1 - (float) Math.min(1, state.speed / POLE_LIGHT), uphill = Mth.clamp(-state.shown.pitch(1) / POLE_STEEP, 0, 1);
 			float force = Math.min(1, 0.3F + slow * 0.45F + uphill * 0.4F) * poles / 2;
 			int ground = ModSounds.ground(surface);
 			level.playLocalSound(x, y, z, surface.fluid() ? SoundEvents.GENERIC_SPLASH : ground < 0 ? under.getSoundType().getHitSound() : ModSounds.pole(ground), SoundSource.PLAYERS,

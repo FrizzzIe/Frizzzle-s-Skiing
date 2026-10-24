@@ -15,11 +15,11 @@ public abstract class AbstractClientPlayerMixin {
 	@ModifyReturnValue(method = "getFieldOfViewModifier", at = @At("RETURN"))
 	private float ski$rush(float modifier) {
 		RiderState state = RiderState.of((AbstractClientPlayer) (Object) this);
-		float amount = state.amount(1);
+		float amount = state.shown.amount(1);
 		if (amount <= 0) {
 			return modifier;
 		}
 		float effects = Minecraft.getInstance().options.fovEffectScale().get().floatValue();
-		return modifier * (1 + (Math.min(0.22F, state.rush(1) * 0.14F) + Math.min(0.08F, state.fall(1) * 0.06F)) * amount * effects);
+		return modifier * (1 + (Math.min(0.22F, state.shown.rush(1) * 0.14F) + Math.min(0.08F, state.shown.fall(1) * 0.06F)) * amount * effects);
 	}
 }
