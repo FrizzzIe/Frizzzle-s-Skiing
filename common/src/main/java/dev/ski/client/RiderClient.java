@@ -1,7 +1,6 @@
 package dev.ski.client;
 
 import java.util.Locale;
-import java.util.function.Consumer;
 
 import org.jetbrains.annotations.Nullable;
 import org.joml.Quaternionf;
@@ -22,6 +21,7 @@ import dev.ski.client.sound.ModSounds;
 import dev.ski.client.sound.SlideSound;
 import dev.ski.client.sound.WindSound;
 import dev.ski.network.AttitudePayload;
+import dev.ski.network.StowPayload;
 import dev.ski.rider.Attitude;
 import dev.ski.rider.GearItem;
 import dev.ski.rider.Grab;
@@ -58,12 +58,6 @@ public final class RiderClient {
 	public static final KeyMapping LEAN_RIGHT = new KeyMapping("key.ski.lean_right", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_V, KEYS);
 	/** Take hold of the skis in the air, held for as long as the key is: which grab it is goes by the keys that walk. */
 	public static final KeyMapping GRAB = new KeyMapping("key.ski.grab", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_B, KEYS);
-	/** Set by the loader: tells the server that the player wants out of their skis, or back into them. */
-	@Nullable
-	public static Runnable stow;
-	/** Set by the loader: tells the server how far over the player has turned, for all who see them to be told. */
-	@Nullable
-	public static Consumer<AttitudePayload> tell;
 	private static final Quaternionf told = new Quaternionf();
 	private static RiderState toldBy;
 	private static int toldChest;
@@ -91,8 +85,8 @@ public final class RiderClient {
 	/** Called each tick for the player of this client, before they are moved. */
 	public static void keys(Player player) {
 		while (STOW.consumeClick()) {
-			if (stow != null && GearItem.carriedBy(player)) {
-				stow.run();
+			if (GearItem.carriedBy(player)) {
+				ClientNetwork.send(StowPayload.INSTANCE);
 			}
 		}
 		RouteGuide.tick(player);
@@ -226,10 +220,10 @@ public final class RiderClient {
 
 	/** Called at the end of each tick of a player seen skiing. */
 	private static void tick(Player player, RiderState state) {
-		if (player.isLocalPlayer() && tell != null) {
+		if (player.isLocalPlayer()) {
 			if (toldBy != state || toldChest != state.chest || toldGrab != state.grab || player.tickCount % RESEND == 0
 					|| Attitude.difference(state.attitude, told) >= CHANGED) {
-				tell.accept(new AttitudePayload(player.getId(), state.attitude, state.chest < 0, state.grab));
+				ClientNetwork.send(new AttitudePayload(player.getId(), state.attitude, state.chest < 0, state.grab));
 				told.set(state.attitude);
 				toldBy = state;
 				toldChest = state.chest;

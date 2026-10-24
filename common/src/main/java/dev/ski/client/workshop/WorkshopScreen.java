@@ -4,6 +4,7 @@ import com.mojang.blaze3d.platform.*;
 import com.mojang.math.Axis;
 
 import dev.ski.Ski;
+import dev.ski.client.ClientNetwork;
 import dev.ski.client.render.BoardTextures;
 import dev.ski.network.WorkshopPayload;
 import dev.ski.network.WorkshopResultPayload;
@@ -399,7 +400,7 @@ public final class WorkshopScreen extends AbstractContainerScreen<WorkshopMenu> 
 				18,
 				() -> {
 					if (design != null)
-						WorkshopClient.send.accept(
+						ClientNetwork.send(
 								new WorkshopPayload(
 										menu.containerId, revision, 0, 2, 0, 1, new byte[0]));
 				});
@@ -862,7 +863,7 @@ public final class WorkshopScreen extends AbstractContainerScreen<WorkshopMenu> 
 			status = "saving";
 			enable();
 			for (int i = 0; i < total; i++)
-				WorkshopClient.send.accept(
+				ClientNetwork.send(
 						new WorkshopPayload(
 								menu.containerId,
 								revision,

@@ -1,5 +1,6 @@
 package dev.ski.client.workshop;
 
+import dev.ski.client.ClientNetwork;
 import dev.ski.network.ToolPayload;
 import dev.ski.workshop.PaintTool;
 import net.minecraft.client.gui.GuiGraphics;
@@ -75,7 +76,7 @@ public final class PaintToolScreen extends Screen {
 
 	@Override
 	public void onClose() {
-		WorkshopClient.tool.accept(
+		ClientNetwork.send(
 				new ToolPayload(hand == InteractionHand.OFF_HAND, color, radius, opacity));
 		minecraft.setScreen(null);
 	}

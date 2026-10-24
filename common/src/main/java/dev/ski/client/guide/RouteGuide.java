@@ -1,6 +1,6 @@
 package dev.ski.client.guide;
 
-import java.util.function.Predicate;
+import dev.ski.client.ClientNetwork;
 
 import org.jetbrains.annotations.Nullable;
 
@@ -113,14 +113,8 @@ public final class RouteGuide {
 	/** The marks of one that the skier is too fast for flash: how far on that is at each tick, in radians. */
 	private static final float FLASH = 0.6F;
 
-	/** Set by the loader: asks the server to plan a way, and says whether there is a server to ask that would. */
-	@Nullable
-	public static Predicate<WayAskPayload> ask;
-	public static Predicate<ProfileAskPayload> askProfile;
 	private static Route.Mode routeMode = Route.Mode.BALANCED;
 	private static int profileRequest;
-	/** Optional server fallback for a client plan that reads DH/Voxy first. */
-	public static Predicate<PlanTerrainAskPayload> askTerrain;
 
 	/** Whether a way is shown, whether the one being looked for is the first, and whether the player is to be told of the next that is found. */
 	private static boolean on, asked, told;
@@ -301,7 +295,7 @@ public final class RouteGuide {
 				remote = new Route.RemoteSearch(player.getX(), player.getY(), player.getZ(), request.speed(), reach,
 						request.wish(player.getX(), player.getZ()).withMode(routeMode), source);
 				serverPlan = null;
-				terrainWaiting = askTerrain != null && askTerrain.test(new PlanTerrainAskPayload(++terrainRequest, remote.area()));
+				terrainWaiting = ClientNetwork.send(new PlanTerrainAskPayload(++terrainRequest, remote.area()));
 				// Older servers can still supply their original route if terrain packets are unavailable.
 				if (!terrainWaiting) askRoute(request);
 				sent = true;
@@ -375,8 +369,8 @@ public final class RouteGuide {
 	}
 
 	private static boolean askRoute(WayAskPayload request) {
-		if (routeMode == Route.Mode.BALANCED) return ask != null && ask.test(request);
-		return askProfile != null && askProfile.test(new ProfileAskPayload(++profileRequest, routeMode, request));
+		if (routeMode == Route.Mode.BALANCED) return ClientNetwork.send(request);
+		return ClientNetwork.send(new ProfileAskPayload(++profileRequest, routeMode, request));
 	}
 
 	public static void planned(ProfileWayPayload payload) {

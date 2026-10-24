@@ -1,7 +1,5 @@
 package dev.ski.client.workshop;
 
-import dev.ski.network.ToolPayload;
-import dev.ski.network.WorkshopPayload;
 import dev.ski.network.WorkshopResultPayload;
 import dev.ski.workshop.BoardDesign;
 import dev.ski.workshop.DesignData;
@@ -13,12 +11,8 @@ import java.io.*;
 import java.nio.file.*;
 import java.security.*;
 import java.util.*;
-import java.util.function.Consumer;
 
 public final class WorkshopClient {
-	public static Consumer<WorkshopPayload> send = p -> {};
-	public static Consumer<ToolPayload> tool = p -> {};
-
 	private WorkshopClient() {}
 
 	public static void init() {

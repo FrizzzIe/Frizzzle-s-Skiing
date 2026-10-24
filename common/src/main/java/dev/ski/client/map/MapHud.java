@@ -1,5 +1,6 @@
 package dev.ski.client.map;
 
+import dev.ski.client.ClientNetwork;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
@@ -7,7 +8,6 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.function.Predicate;
 
 import org.jetbrains.annotations.Nullable;
 
@@ -81,11 +81,6 @@ public final class MapHud {
 	private static final double STRETCH = 3;
 	private static final float WIDE_WAY = 1, WIDE_AROUND = 1.8F;
 
-	/** Set by the loader: asks the server for a map, and says whether there is a server to ask that would make one. */
-	@Nullable
-	public static Predicate<MapAskPayload> ask;
-	@Nullable
-	public static Predicate<MapStreamAskPayload> streamAsk;
 
 	/** The map of what is near the player, and the one that is looked over. */
 	static final Sheet NEAR = new Sheet("near"), WIDE = new Sheet("wide");
@@ -359,8 +354,8 @@ public final class MapHud {
 		sinceAsked = 0;
 		MapAskPayload asked = sheet.wanted;
 		int request = nextRequest = nextRequest == Integer.MAX_VALUE ? 1 : nextRequest + 1;
-		streaming = streamAsk != null && streamAsk.test(new MapStreamAskPayload(request, asked)) ? request : 0;
-		served = streaming != 0 || ask != null && ask.test(asked);
+		streaming = ClientNetwork.send(new MapStreamAskPayload(request, asked)) ? request : 0;
+		served = streaming != 0 || ClientNetwork.send(asked);
 		if (served) {
 			waiting = sheet;
 			pending = asked;
@@ -454,7 +449,7 @@ public final class MapHud {
 	}
 
 	private static void cancelRequest() {
-		if (streaming != 0 && streamAsk != null) streamAsk.test(new MapStreamAskPayload(streaming, null));
+		if (streaming != 0) ClientNetwork.send(new MapStreamAskPayload(streaming, null));
 		streaming = 0;
 		waiting = null;
 		pending = null;
