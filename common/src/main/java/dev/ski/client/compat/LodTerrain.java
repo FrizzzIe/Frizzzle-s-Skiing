@@ -11,8 +11,9 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Predicate;
 
 import dev.ski.Ski;
+import dev.ski.core.terrain.Surface;
 import dev.ski.terrain.Terrain;
-import dev.ski.terrain.TerrainSource;
+import dev.ski.core.terrain.TerrainSource;
 import net.minecraft.core.BlockPos;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.level.EmptyBlockGetter;
@@ -27,7 +28,7 @@ public final class LodTerrain {
 	private static final Set<String> reported = ConcurrentHashMap.newKeySet();
 	private static final Set<String> broken = ConcurrentHashMap.newKeySet();
 	private static final String DH = "com.seibel.distanthorizons.api.";
-	private static final Material AIR = new Material(true, false, false, false, false, Double.NEGATIVE_INFINITY, Terrain.Surface.NONE);
+	private static final Material AIR = new Material(true, false, false, false, false, Double.NEGATIVE_INFINITY, Surface.NONE);
 
 	private LodTerrain() {}
 
@@ -99,7 +100,7 @@ public final class LodTerrain {
 	}
 
 	/** Cached block properties use no live world or block entity on the worker. */
-	record Material(boolean air, boolean leaves, boolean log, boolean wet, boolean dynamic, double height, Terrain.Surface surface) {}
+	record Material(boolean air, boolean leaves, boolean log, boolean wet, boolean dynamic, double height, Surface surface) {}
 	static Material material(BlockState state) {
 		boolean powder = state.is(Blocks.POWDER_SNOW), dynamic = !powder && state.getBlock().hasDynamicShape();
 		double height = Double.NEGATIVE_INFINITY;
@@ -124,30 +125,30 @@ public final class LodTerrain {
 	static final class Column {
 		private int roof = Integer.MAX_VALUE;
 		private boolean trunk, unreliable;
-		private Terrain.Surface above = Terrain.Surface.NONE;
+		private Surface above = Surface.NONE;
 		private double aboveBottom = Double.NaN;
 		TerrainSource.Sample sample;
 
 		boolean add(Material block, int bottom, int top, int scale) {
 			if (top <= bottom) { unreliable = true; return true; }
-			if (Double.isFinite(aboveBottom) && top < aboveBottom) above = Terrain.Surface.NONE;
+			if (Double.isFinite(aboveBottom) && top < aboveBottom) above = Surface.NONE;
 			aboveBottom = bottom;
-			if (block.air) { above = Terrain.Surface.NONE; return false; }
+			if (block.air) { above = Surface.NONE; return false; }
 			if (block.leaves || block.log) {
 				roof = bottom;
 				trunk |= block.log;
-				above = Terrain.Surface.NONE;
+				above = Surface.NONE;
 				return false;
 			}
 			if (block.wet) {
-				sample = new TerrainSource.Sample(top, TerrainSource.Kind.WET, Terrain.Surface.NONE, scale);
+				sample = new TerrainSource.Sample(top, TerrainSource.Kind.WET, Surface.NONE, scale);
 				return true;
 			}
 			if (block.dynamic) { unreliable = true; return true; }
 			if (!Double.isFinite(block.height)) { above = block.surface; return false; }
 			float high = (float) (top - 1 + block.height);
 			sample = new TerrainSource.Sample(high, trunk || roof < top + 2 ? TerrainSource.Kind.TREE : TerrainSource.Kind.OPEN,
-					above != Terrain.Surface.NONE ? above : block.surface, scale);
+					above != Surface.NONE ? above : block.surface, scale);
 			return true;
 		}
 		TerrainSource.Sample result() { return unreliable ? null : sample; }

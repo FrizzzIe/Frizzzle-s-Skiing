@@ -8,6 +8,7 @@ import java.util.Locale;
 import java.util.Map;
 
 import dev.ski.Ski;
+import dev.ski.core.terrain.Surface;
 import dev.ski.route.Route;
 import dev.ski.terrain.Observations;
 import dev.ski.terrain.Terrain;
@@ -178,7 +179,7 @@ final class ObservationBenchmark {
 				BuiltInRegistries.BLOCK.bindTags(changed);
 				identical(sample(level, grid, false), sample(level, grid, true));
 				Route.Ground tagged = sample(level, grid, true);
-				if (tagged.surface[tagged.at(x, z)] != Terrain.Surface.SNOW.ordinal()) throw new IllegalStateException("Tag reload did not update the observed surface");
+				if (tagged.surface[tagged.at(x, z)] != Surface.SNOW.ordinal()) throw new IllegalStateException("Tag reload did not update the observed surface");
 			} finally {
 				BuiltInRegistries.BLOCK.bindTags(tags);
 			}

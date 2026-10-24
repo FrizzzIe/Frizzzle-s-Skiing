@@ -5,8 +5,8 @@ import static org.junit.jupiter.api.Assertions.*;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
-import dev.ski.terrain.Terrain;
-import dev.ski.terrain.TerrainSource;
+import dev.ski.core.terrain.Surface;
+import dev.ski.core.terrain.TerrainSource;
 import net.minecraft.SharedConstants;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.world.level.block.Blocks;
@@ -49,7 +49,7 @@ class VoxyTerrainTest {
 			var sample = source.at(-17, -33, 1);
 			assertNotNull(sample);
 			assertEquals(-4, sample.height());
-			assertEquals(Terrain.Surface.SNOW, sample.surface());
+			assertEquals(Surface.SNOW, sample.surface());
 			assertEquals(TerrainSource.Kind.OPEN, sample.kind());
 			assertEquals(4, engine.reads);
 			assertEquals(1, engine.releases);
@@ -65,7 +65,7 @@ class VoxyTerrainTest {
 		engine.failCopy = true;
 		AtomicInteger fallbackReads = new AtomicInteger();
 		try (var source = new LodTerrain.Combined(List.of(new LodTerrain.Safe("Voxy test fixture", adapter(engine)),
-				(x, z, scale) -> { fallbackReads.incrementAndGet(); return new TerrainSource.Sample(88, TerrainSource.Kind.OPEN, Terrain.Surface.ICE, 1); }))) {
+				(x, z, scale) -> { fallbackReads.incrementAndGet(); return new TerrainSource.Sample(88, TerrainSource.Kind.OPEN, Surface.ICE, 1); }))) {
 			assertEquals(88, source.at(-17, -33, 1).height());
 			assertEquals(1, engine.releases);
 			source.at(-18, -34, 1);

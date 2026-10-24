@@ -2,6 +2,7 @@ package dev.ski.rider;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import dev.ski.core.terrain.Surface;
 import dev.ski.terrain.Terrain;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.BlockPos;
@@ -44,32 +45,32 @@ class SkimTest {
 	}
 
 	@Test void waterAndLavaAreSkiedOnButAreNoPartOfAMap() {
-		assertEquals(Terrain.Surface.NONE.ordinal() + 1, Terrain.Surface.LAND);
-		assertEquals(5, Terrain.Surface.LAND, "maps that are kept and sent pack the surface with this");
-		for (Terrain.Surface surface : Terrain.Surface.values()) {
-			assertEquals(surface == Terrain.Surface.WATER || surface == Terrain.Surface.LAVA, surface.fluid());
-			assertEquals(surface.fluid(), surface.ordinal() >= Terrain.Surface.LAND);
+		assertEquals(Surface.NONE.ordinal() + 1, Surface.LAND);
+		assertEquals(5, Surface.LAND, "maps that are kept and sent pack the surface with this");
+		for (Surface surface : Surface.values()) {
+			assertEquals(surface == Surface.WATER || surface == Surface.LAVA, surface.fluid());
+			assertEquals(surface.fluid(), surface.ordinal() >= Surface.LAND);
 		}
-		assertTrue(Terrain.Surface.WATER.skiable());
-		assertTrue(Terrain.Surface.LAVA.skiable());
+		assertTrue(Surface.WATER.skiable());
+		assertTrue(Surface.LAVA.skiable());
 		assertFalse(Terrain.surface(Blocks.WATER.defaultBlockState()).fluid());
 		assertFalse(Terrain.surface(Blocks.LAVA.defaultBlockState()).fluid());
 		// Nothing pushes a skier along on it, and it slows them more than any snow does: so they do not get far.
-		assertEquals(0, Terrain.Surface.WATER.push);
-		assertEquals(0, Terrain.Surface.LAVA.stroke);
-		assertTrue(Terrain.Surface.WATER.friction > 10 * Terrain.Surface.SNOW.friction);
-		assertTrue(Terrain.Surface.LAVA.friction > Terrain.Surface.WATER.friction);
+		assertEquals(0, Surface.WATER.push);
+		assertEquals(0, Surface.LAVA.stroke);
+		assertTrue(Surface.WATER.friction > 10 * Surface.SNOW.friction);
+		assertTrue(Surface.LAVA.friction > Surface.WATER.friction);
 	}
 
 	@Test void aSkierIsOnWaterOnlyOnTheTopOfIt() {
 		BlockGetter water = sea(Blocks.WATER.defaultBlockState()), lava = sea(Blocks.LAVA.defaultBlockState());
 		BlockPos top = new BlockPos(0, SEA, 0);
-		assertEquals(Terrain.Surface.WATER, Terrain.afloat(water, top, SEA + FULL));
-		assertEquals(Terrain.Surface.LAVA, Terrain.afloat(lava, top, SEA + FULL));
-		assertEquals(Terrain.Surface.NONE, Terrain.afloat(water, top, SEA + FULL - 0.2), "sunk into it");
-		assertEquals(Terrain.Surface.NONE, Terrain.afloat(water, top, SEA + 0.99), "over it");
-		assertEquals(Terrain.Surface.NONE, Terrain.afloat(water, top.above(), SEA + 1.0), "in the air");
-		assertEquals(Terrain.Surface.NONE, Terrain.afloat(water, new BlockPos(9, SEA, 0), SEA + 1.0), "on the shore");
+		assertEquals(Surface.WATER, Terrain.afloat(water, top, SEA + FULL));
+		assertEquals(Surface.LAVA, Terrain.afloat(lava, top, SEA + FULL));
+		assertEquals(Surface.NONE, Terrain.afloat(water, top, SEA + FULL - 0.2), "sunk into it");
+		assertEquals(Surface.NONE, Terrain.afloat(water, top, SEA + 0.99), "over it");
+		assertEquals(Surface.NONE, Terrain.afloat(water, top.above(), SEA + 1.0), "in the air");
+		assertEquals(Surface.NONE, Terrain.afloat(water, new BlockPos(9, SEA, 0), SEA + 1.0), "on the shore");
 	}
 
 	@Test void waterHoldsUpWhoIsOverItAndNotWhoIsInIt() {

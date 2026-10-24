@@ -4,8 +4,8 @@ import java.lang.reflect.Method;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import dev.ski.Ski;
+import dev.ski.core.terrain.Surface;
 import dev.ski.route.Route;
-import dev.ski.terrain.Terrain;
 import org.jetbrains.annotations.Nullable;
 
 import net.minecraft.core.BlockPos;
@@ -111,28 +111,28 @@ public final class AlpinePrediction extends Route.Guess {
 			// Only this ambiguous cover needs its slope calculation; fixed ice/snow cover is already final.
 			if (glacial && layers < 0 && material == 0 && high >= sea) material = (int) columnCover.invoke(column.invoke(terrain, x, z));
 			byte kind = Route.OPEN;
-			Terrain.Surface surface;
+			Surface surface;
 			if (water > high || high < sea) {
 				high = Math.max(Double.isFinite(water) ? water : sea, sea);
 				if (!(high > bottom && high <= top)) return;
 				BlockPos pos = new BlockPos(x, (int) high - 1, z);
 				boolean cold = snowy != null ? snowy : biome(pos).value().coldEnoughToSnow(pos);
 				kind = cold ? Route.OPEN : Route.WET;
-				surface = cold ? Terrain.Surface.ICE : Terrain.Surface.NONE;
+				surface = cold ? Surface.ICE : Surface.NONE;
 			} else {
 				BlockPos pos = new BlockPos(x, (int) high - 1, z);
 				Holder<Biome> biome = material == 0 || Double.isFinite(trees) && trees > .18 ? biome(pos) : null;
 				if (biome != null && wooded(biome) && (!Double.isFinite(trees) || trees > .18)) kind = Route.WOODED;
 				surface = switch (material) {
 					case 0 -> natural(biome, pos, layers);
-					case 1 -> Terrain.Surface.SNOW; // FIRN
-					case 6 -> layers < 0 || layers >= 8 ? Terrain.Surface.SNOW : Terrain.Surface.NONE;
-					case 2, 3 -> Terrain.Surface.ICE; // PACKED_ICE, BLUE_ICE
-					case 4, 5, 7, 8 -> Terrain.Surface.NONE; // ROCK, MORAINE, SCREE, ALPINE_SOIL
+					case 1 -> Surface.SNOW; // FIRN
+					case 6 -> layers < 0 || layers >= 8 ? Surface.SNOW : Surface.NONE;
+					case 2, 3 -> Surface.ICE; // PACKED_ICE, BLUE_ICE
+					case 4, 5, 7, 8 -> Surface.NONE; // ROCK, MORAINE, SCREE, ALPINE_SOIL
 					default -> throw new IllegalArgumentException("Unknown Alpine cover " + material);
 				};
 				// New Alpine owns thin snow even on scree/rock; zero depth is explicitly dry.
-				if (layers > 0 && layers % 8 != 0 && !Boolean.FALSE.equals(snowy)) surface = Terrain.Surface.SNOW;
+				if (layers > 0 && layers % 8 != 0 && !Boolean.FALSE.equals(snowy)) surface = Surface.SNOW;
 			}
 			country.height[cell] = (float) high;
 			country.surface[cell] = (byte) surface.ordinal();
@@ -148,10 +148,10 @@ public final class AlpinePrediction extends Route.Guess {
 		return biomes.getNoiseBiome(pos.getX() >> 2, pos.getY() >> 2, pos.getZ() >> 2, climate);
 	}
 
-	private static Terrain.Surface natural(Holder<Biome> biome, BlockPos pos, int layers) {
+	private static Surface natural(Holder<Biome> biome, BlockPos pos, int layers) {
 		if (!biome.value().hasPrecipitation() || biome.is(BiomeTags.IS_BEACH) || biome.is(BiomeTags.IS_BADLANDS)
-				|| biome.is(Biomes.STONY_PEAKS) || biome.is(Biomes.STONY_SHORE)) return Terrain.Surface.NONE;
-		return layers < 0 && biome.value().coldEnoughToSnow(pos) ? Terrain.Surface.SNOW : Terrain.Surface.GRASS;
+				|| biome.is(Biomes.STONY_PEAKS) || biome.is(Biomes.STONY_SHORE)) return Surface.NONE;
+		return layers < 0 && biome.value().coldEnoughToSnow(pos) ? Surface.SNOW : Surface.GRASS;
 	}
 
 	private static boolean wooded(Holder<Biome> biome) {

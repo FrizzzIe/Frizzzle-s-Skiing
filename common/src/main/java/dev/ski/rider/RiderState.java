@@ -2,6 +2,8 @@ package dev.ski.rider;
 
 import java.util.function.BiConsumer;
 
+import dev.ski.core.rider.Forces;
+import dev.ski.core.terrain.Surface;
 import dev.ski.network.AttitudePayload;
 import dev.ski.terrain.Terrain;
 import dev.ski.terrain.WallSurface;
@@ -192,7 +194,7 @@ public final class RiderState {
 	/** Whether the skier is pressed to the ground, as opposed to merely near enough to it to keep an edge in. */
 	public boolean contact;
 	/** What the ground last stood on was. */
-	public Terrain.Surface surface = Terrain.Surface.SNOW;
+	public Surface surface = Surface.SNOW;
 	/** The height of the skier over smoothed ground: what the eye should see, where the feet go by blocks. */
 	public double height;
 	/** The height of the smoothed ground under the skier, or NaN if there is none near. */
@@ -404,7 +406,7 @@ public final class RiderState {
 					}
 					// Nobody says whether they are pushing. Whoever keeps up a speed that poles could have given them, on
 					// ground that is not giving it to them, is taken to be.
-					Terrain.Surface on = Terrain.surface(player);
+					Surface on = Terrain.surface(player);
 					poling = gear.poles && !tucking && kept > 0 && pace > 0.03 && climb > -0.1 * speed && pace < (on.stroke > 0 ? Physics.POLE_SPEED : on.push + 0.02);
 				}
 			}
@@ -648,7 +650,7 @@ public final class RiderState {
 		// Nose down with the slope. In the air the skis are held about level, tips up a little on the way up, and
 		// laid along the ground as it comes up to meet them: its slope is forgotten when there is none near below.
 		// On water the tips are held up out of it.
-		Terrain.Surface on = skiing && !airborne ? Terrain.surface(player) : Terrain.Surface.NONE;
+		Surface on = skiing && !airborne ? Terrain.surface(player) : Surface.NONE;
 		float pitchTarget = 0;
 		if (skiing) {
 			pitchTarget = (float) -Math.atan(gradX * headX + gradZ * headZ) * Mth.RAD_TO_DEG;
@@ -669,7 +671,7 @@ public final class RiderState {
 		// A rider whose board was turned about under them takes as long to open up to its other end as to look there.
 		lead = Mth.approach(lead, chest, 0.25F);
 		skim = Mth.approach(skim, on.fluid() ? 1 : 0, 0.15F);
-		float deep = on == Terrain.Surface.POWDER ? gear.sink : on.fluid() ? WASH + SETTLE * (float) Mth.clamp(1 - (speed - gear.skim) / SETTLING, 0, 1) : 0;
+		float deep = on == Surface.POWDER ? gear.sink : on.fluid() ? WASH + SETTLE * (float) Mth.clamp(1 - (speed - gear.skim) / SETTLING, 0, 1) : 0;
 		sunk += (deep - sunk) * 0.3F;
 		rush += ((float) speed - rush) * 0.3F;
 		// How fast the skier comes down through the air, and how steeply: gone again as soon as the ground has them.
@@ -677,7 +679,7 @@ public final class RiderState {
 		fall += ((float) down - fall) * 0.3F;
 		dive += ((float) Math.atan2(down, Math.max(speed, 0.2)) * Mth.RAD_TO_DEG - dive) * (airborne ? 0.15F : 0.25F);
 		// Only the client that moves a skier knows what they have kept.
-		stored += ((running ? (float) (store / Physics.STORE_MOST) : 0) - stored) * 0.3F;
+		stored += ((running ? (float) (store / Forces.STORE_MOST) : 0) - stored) * 0.3F;
 		if (!airborne) {
 			phase += speed * 2.2;
 		}
@@ -751,7 +753,7 @@ public final class RiderState {
 	 * that goes into the ground counts, so landing on a slope that falls away is soft.
 	 */
 	public float fallDistance(Player player, float distance) {
-		Terrain.Surface on = distance <= 0 || !GearItem.wornBy(player) || !seen ? Terrain.Surface.NONE : Terrain.surface(player);
+		Surface on = distance <= 0 || !GearItem.wornBy(player) || !seen ? Surface.NONE : Terrain.surface(player);
 		if (!on.skiable()) {
 			return distance <= 0 || !GearItem.wornBy(player) || !seen ? distance : wallFall(player, distance);
 		}
@@ -765,9 +767,9 @@ public final class RiderState {
 		}
 		double vx = (player.getX() - pastX[HISTORY - 1]) / HISTORY, vz = (player.getZ() - pastZ[HISTORY - 1]) / HISTORY;
 		// No faster down than the fall would have got to, nor much faster than the skier was seen to come: one who flies is held up by the air.
-		double vy = -Math.min(Math.sqrt(2 * Physics.GRAVITY * distance), Math.max(0, -Math.min(lastClimb, earlierClimb)) + 1.5 * Physics.GRAVITY);
+		double vy = -Math.min(Math.sqrt(2 * Forces.GRAVITY * distance), Math.max(0, -Math.min(lastClimb, earlierClimb)) + 1.5 * Forces.GRAVITY);
 		double into = -(vy - fit.gradX() * vx - fit.gradZ() * vz) / Math.sqrt(1 + fit.gradX() * fit.gradX() + fit.gradZ() * fit.gradZ());
-		return into <= 0 ? 0 : (float) Math.min(distance, into * into / (2 * Physics.GRAVITY));
+		return into <= 0 ? 0 : (float) Math.min(distance, into * into / (2 * Forces.GRAVITY));
 	}
 
 	/** As {@link #fallDistance}, for one who came down on a wall: only what went into it counts, if it was the skis that did and they slide on it. */
@@ -779,9 +781,9 @@ public final class RiderState {
 			return distance;
 		}
 		double vx = (player.getX() - pastX[HISTORY - 1]) / HISTORY, vz = (player.getZ() - pastZ[HISTORY - 1]) / HISTORY;
-		double vy = -Math.min(Math.sqrt(2 * Physics.GRAVITY * distance), Math.max(0, -Math.min(lastClimb, earlierClimb)) + 1.5 * Physics.GRAVITY);
+		double vy = -Math.min(Math.sqrt(2 * Forces.GRAVITY * distance), Math.max(0, -Math.min(lastClimb, earlierClimb)) + 1.5 * Forces.GRAVITY);
 		double into = -(vx * patch.normal().x() + vy * patch.normal().y() + vz * patch.normal().z());
-		return into <= 0 ? 0 : (float) Math.min(distance, into * into / (2 * Physics.GRAVITY));
+		return into <= 0 ? 0 : (float) Math.min(distance, into * into / (2 * Forces.GRAVITY));
 	}
 
 	// For drawing, at a point between the last tick and this.

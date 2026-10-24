@@ -1,6 +1,7 @@
 package dev.ski.rider;
 
-import dev.ski.terrain.Terrain;
+import dev.ski.core.rider.Forces;
+import dev.ski.core.terrain.Surface;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
@@ -19,8 +20,8 @@ import net.minecraft.world.item.ItemStack;
  * is more of it to lie on what gives, so that it goes over powder and water more easily.
  */
 public enum Gear {
-	SKIS(true, false, 1, 0.02, true, true, Physics.DRAG_TUCK, 2.5, Physics.SKIM, Terrain.Surface.POWDER.drag, 0.4F),
-	BOARD(false, true, 0.6, 0.012, false, false, Physics.DRAG / 4, 2, 0.3, 0.95, 0.25F);
+	SKIS(true, false, 1, 0.02, true, true, Forces.DRAG_TUCK, 2.5, Physics.SKIM, Surface.POWDER.drag, 0.4F),
+	BOARD(false, true, 0.6, 0.012, false, false, Forces.DRAG / 4, 2, 0.3, 0.95, 0.25F);
 
 	/** Whether there are poles in the hands: to push on at speed where the ground allows it, and to be seen. */
 	public final boolean poles;
@@ -61,8 +62,8 @@ public enum Gear {
 	}
 
 	/** How much a surface drags on this, as against snow on skis. */
-	public double drag(Terrain.Surface surface) {
-		return surface == Terrain.Surface.POWDER ? powder : surface.drag;
+	public double drag(Surface surface) {
+		return surface == Surface.POWDER ? powder : surface.drag;
 	}
 
 	/** What a player stands on, or null if it is their own feet: what is carried and not stood on is not it. */

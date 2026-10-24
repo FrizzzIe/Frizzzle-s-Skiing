@@ -15,5 +15,6 @@ pluginManagement {
 
 rootProject.name = 'ski'
 
-// Both loaders compile the sources in common/, which only use vanilla classes.
-include 'fabric', 'neoforge'
+// core/ is what needs nothing of the game, and is built on its own to keep it so. Both loaders compile its sources
+// and those in common/, which only use vanilla classes.
+include 'core', 'fabric', 'neoforge'

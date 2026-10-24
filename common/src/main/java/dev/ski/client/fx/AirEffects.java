@@ -7,6 +7,7 @@ import com.mojang.blaze3d.vertex.VertexConsumer;
 import dev.ski.Ski;
 import dev.ski.client.config.ClientConfig;
 import dev.ski.client.sound.WindSound;
+import dev.ski.core.terrain.Surface;
 import dev.ski.rider.RiderState;
 import dev.ski.terrain.Terrain;
 import net.minecraft.client.Camera;
@@ -86,8 +87,8 @@ public final class AirEffects {
 			return;
 		}
 		if (!state.airborne) {
-			Terrain.Surface surface = Terrain.surface(player);
-			snowy = surface == Terrain.Surface.SNOW || surface == Terrain.Surface.POWDER;
+			Surface surface = Terrain.surface(player);
+			snowy = surface == Surface.SNOW || surface == Surface.POWDER;
 		}
 		Vec3 going = player.getDeltaMovement();
 		motes(player, level, going);

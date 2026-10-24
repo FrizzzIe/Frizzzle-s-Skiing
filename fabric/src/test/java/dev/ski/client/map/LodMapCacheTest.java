@@ -5,9 +5,9 @@ import static org.junit.jupiter.api.Assertions.*;
 import java.nio.file.Path;
 import java.util.Arrays;
 
+import dev.ski.core.terrain.Surface;
 import dev.ski.network.MapAskPayload;
 import dev.ski.network.MapPayload;
-import dev.ski.terrain.Terrain;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -17,7 +17,7 @@ class LodMapCacheTest {
 		short[] heights = new short[33 * 33];
 		byte[] land = new byte[heights.length];
 		Arrays.fill(heights, (short) (high * 2));
-		Arrays.fill(land, (byte) (flags | Terrain.Surface.ICE.ordinal() << 3));
+		Arrays.fill(land, (byte) (flags | Surface.ICE.ordinal() << 3));
 		return new MapPayload(-16, -16, 1, 33, heights, land);
 	}
 	@Test void savedLodsBeatPredictionsButNotLiveObservationsAndSurviveRestart() {
@@ -32,8 +32,8 @@ class LodMapCacheTest {
 		assertEquals(200, restored.height(544));
 		assertTrue(restored.cached(544));
 		assertFalse(restored.observed(544));
-		assertEquals(Terrain.Surface.ICE, restored.surface(544));
-		cache.merge(map(400, Terrain.Surface.LAND << 3));
+		assertEquals(Surface.ICE, restored.surface(544));
+		cache.merge(map(400, Surface.LAND << 3));
 		cache.merge(map(500, 0x80));
 		assertEquals(400, cache.compose(area).map().height(544));
 		assertTrue(cache.compose(area).map().observed(544));

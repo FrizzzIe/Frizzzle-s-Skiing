@@ -9,7 +9,7 @@ import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.Random;
 
-import dev.ski.terrain.Terrain;
+import dev.ski.core.terrain.Surface;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 
@@ -25,16 +25,16 @@ class RouteTest {
 				double drop = Math.max(0, Math.min(reach * 0.7, z * scale - 4));
 				ground.height[cell] = (float) (240 - Math.floor(drop / (terrain == 2 ? 1 : 2)));
 				ground.kind[cell] = Route.OPEN;
-				ground.surface[cell] = (byte) Terrain.Surface.SNOW.ordinal();
+				ground.surface[cell] = (byte) Surface.SNOW.ordinal();
 				if (terrain == 1 && z == 12 && (x < 10 || x > 17)) ground.kind[cell] = Route.TREE;
 				if (terrain == 3) ground.height[cell] = 240;
 				if (terrain == 4) {
 					ground.height[cell] += (float) (Math.sin(x * 0.11) * 2 + Math.cos(z * 0.09) * 2);
 					if (random.nextDouble() < 0.07) ground.kind[cell] = (byte) (1 + random.nextInt(4));
-					ground.surface[cell] = (byte) random.nextInt(Terrain.Surface.LAND);
+					ground.surface[cell] = (byte) random.nextInt(Surface.LAND);
 				}
 				if (terrain == 5 && z > 8 && z < 15) ground.kind[cell] = Route.WET;
-				if (terrain == 6) ground.surface[cell] = (byte) Terrain.Surface.NONE.ordinal();
+				if (terrain == 6) ground.surface[cell] = (byte) Surface.NONE.ordinal();
 				if (terrain == 7) ground.height[cell] = (float) (240 - drop * 2);
 			}
 			ground.kind[ground.at(-36.5, 19.5)] = Route.OPEN;
@@ -108,7 +108,7 @@ class RouteTest {
 	}
 
 	/** A way over level ground through these places, on one kind of ground. */
-	static Route through(Terrain.Surface surface, double... places) {
+	static Route through(Surface surface, double... places) {
 		double[] x = new double[places.length / 2], z = new double[x.length];
 		float[] ground = new float[x.length];
 		byte[] surfaces = new byte[x.length];
@@ -134,27 +134,27 @@ class RouteTest {
 		double turned = Math.toRadians(degrees), side = west ? -1 : 1;
 		places[2 * steps + 4] = places[2 * steps + 2] + side * 40 * Math.sin(turned);
 		places[2 * steps + 5] = places[2 * steps + 3] + 40 * Math.cos(turned);
-		return through(Terrain.Surface.SNOW, places);
+		return through(Surface.SNOW, places);
 	}
 
 	@Test
 	void aWayThatRunsStraightOrInStepsOrRoundAWideCurveHasNoBendToTellOf() {
-		assertEquals(0, through(Terrain.Surface.SNOW, 0, 0, 0, 80).bends().length);
+		assertEquals(0, through(Surface.SNOW, 0, 0, 0, 80).bends().length);
 		// Across the blocks at a slant, as a way that is looked for goes: now along them and now from corner to corner.
 		double[] steps = new double[42];
 		for (int i = 1; i < steps.length / 2; i++) {
 			steps[2 * i] = steps[2 * i - 2] + (i % 2 == 0 ? 0 : 2);
 			steps[2 * i + 1] = steps[2 * i - 1] + (i % 2 == 0 ? 3 : 2);
 		}
-		assertEquals(0, through(Terrain.Surface.SNOW, steps).bends().length);
+		assertEquals(0, through(Surface.SNOW, steps).bends().length);
 		assertEquals(0, round(30, 90, true).bends().length);
 		// One corner that does not turn the way far is none either.
-		assertEquals(0, through(Terrain.Surface.SNOW, 0, 0, 0, 40, 20, 80).bends().length);
+		assertEquals(0, through(Surface.SNOW, 0, 0, 0, 40, 20, 80).bends().length);
 	}
 
 	@Test
 	void aCornerIsABendThatBeginsBeforeItAndEndsAfterAndTheSharperTheTighter() {
-		Route square = through(Terrain.Surface.SNOW, 0, 0, 0, 40, 40, 40), back = through(Terrain.Surface.SNOW, 0, 0, 0, 40, 30, 10);
+		Route square = through(Surface.SNOW, 0, 0, 0, 40, 40, 40), back = through(Surface.SNOW, 0, 0, 0, 40, 30, 10);
 		assertEquals(1, square.bends().length);
 		Route.Bend bend = square.bends()[0];
 		// The corner is at the fortieth point, the points being a block apart.
@@ -172,7 +172,7 @@ class RouteTest {
 			assertEquals(radius, bends[0].radius(), 1.5);
 		}
 		// South, round to the east, and round to the south again.
-		Route.Bend[] bends = through(Terrain.Surface.SNOW, 0, 0, 0, 40, 40, 40, 40, 80).bends();
+		Route.Bend[] bends = through(Surface.SNOW, 0, 0, 0, 40, 40, 40, 40, 80).bends();
 		assertEquals(2, bends.length);
 		assertTrue(bends[0].to() < bends[1].from());
 	}
@@ -181,18 +181,18 @@ class RouteTest {
 	void aBendThatIsOnlyJustOneIsToldOfOnce() {
 		// Two corners the same way, each of them a bend, and between them the way is a little less tight than a bend is.
 		double first = Math.toRadians(55), both = 2 * first, x = 12 * Math.sin(first), z = 12 * Math.cos(first);
-		Route.Bend[] bends = through(Terrain.Surface.SNOW, 0, -40, 0, 0, x, z, x + 40 * Math.sin(both), z + 40 * Math.cos(both)).bends();
+		Route.Bend[] bends = through(Surface.SNOW, 0, -40, 0, 0, x, z, x + 40 * Math.sin(both), z + 40 * Math.cos(both)).bends();
 		assertEquals(1, bends.length);
 		assertTrue(bends[0].from() < 40 && bends[0].to() > 52, bends[0].toString());
 	}
 
 	@Test
 	void theEdgesHoldThroughABendAtLessSpeedTheTighterItIsAndTheLessTheyHoldOnWhatItIsOver() {
-		Route.Bend snow = through(Terrain.Surface.SNOW, 0, 0, 0, 40, 40, 40).bends()[0], ice = through(Terrain.Surface.ICE, 0, 0, 0, 40, 40, 40).bends()[0];
+		Route.Bend snow = through(Surface.SNOW, 0, 0, 0, 40, 40, 40).bends()[0], ice = through(Surface.ICE, 0, 0, 0, 40, 40, 40).bends()[0];
 		// Across the way a skier is turned by v²/r, and the edges hold no more than GRIP on snow that is level.
 		assertEquals(Math.sqrt(RouteMotion.GRIP * snow.radius()), snow.limit(), 1.0E-4);
 		assertEquals(snow.radius(), ice.radius());
-		assertEquals(snow.limit() * Math.sqrt(Terrain.Surface.ICE.grip), ice.limit(), 1.0E-4);
+		assertEquals(snow.limit() * Math.sqrt(Surface.ICE.grip), ice.limit(), 1.0E-4);
 		assertTrue(round(5, 180, true).bends()[0].limit() < round(8, 180, true).bends()[0].limit());
 	}
 
@@ -242,7 +242,7 @@ class RouteTest {
 				double high = 240 + (Math.cos(angle) * x + Math.sin(angle) * z) * gradient * scale;
 				ground.height[cell] = (float) (sample % 3 == 0 ? Math.floor(high) : high + random.nextDouble() * 0.3);
 				ground.kind[cell] = random.nextDouble() < 0.08 ? (byte) (1 + random.nextInt(4)) : Route.OPEN;
-				ground.surface[cell] = (byte) (sample % 4 == 0 ? random.nextInt(5) : Terrain.Surface.SNOW.ordinal());
+				ground.surface[cell] = (byte) (sample % 4 == 0 ? random.nextInt(5) : Surface.SNOW.ordinal());
 			}
 			// Include each edge and corner, as well as interior starts and targets beyond the grid.
 			int start = sample % 3 == 0 ? sample % 2 == 0 ? 0 : ground.height.length - 1 : random.nextInt(ground.height.length);

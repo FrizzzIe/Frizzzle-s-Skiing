@@ -7,9 +7,9 @@ import java.util.WeakHashMap;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 
 import dev.ski.Ski;
+import dev.ski.core.terrain.Surface;
 import dev.ski.rider.Gear;
 import dev.ski.rider.RiderState;
-import dev.ski.terrain.Terrain;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -129,10 +129,10 @@ public final class Tracks {
 	}
 
 	/** Lays what there is to lay of the track of a skier who slides on snow, from where they are on top of it. */
-	public static void on(Player player, RiderState state, Terrain.Surface surface, double x, double y, double z) {
+	public static void on(Player player, RiderState state, Surface surface, double x, double y, double z) {
 		Minecraft minecraft = Minecraft.getInstance();
 		double share = SnowSpray.share();
-		if (share <= 0 || surface == Terrain.Surface.ICE || !(player.level() instanceof ClientLevel level)
+		if (share <= 0 || surface == Surface.ICE || !(player.level() instanceof ClientLevel level)
 				|| !(minecraft.getTextureManager().getTexture(TextureAtlas.LOCATION_PARTICLES) instanceof TextureAtlas sheet)
 				|| minecraft.gameRenderer.getMainCamera().getPosition().distanceToSqr(x, y, z) > SEEN * SEEN) {
 			return;
@@ -167,7 +167,7 @@ public final class Tracks {
 		}
 
 		// Skis that go sideways scrape as much of their length as they go so.
-		boolean deep = surface == Terrain.Surface.POWDER;
+		boolean deep = surface == Surface.POWDER;
 		double slips = Math.min(1, trail.slid / length), narrow = board ? BOARD : PAIR;
 		// A board has no snowplough: it brakes by going sideways, which is seen in how far it went so.
 		double wide = board ? Math.max(Math.min(BOARD_LONG, runs + BOARD_LONG * Math.max(0, slips - CLEAN)), deep ? BOARD_TRENCH : 0)

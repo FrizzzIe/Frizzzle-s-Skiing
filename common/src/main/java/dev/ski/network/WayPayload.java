@@ -1,8 +1,8 @@
 package dev.ski.network;
 
 import dev.ski.Ski;
+import dev.ski.core.terrain.Surface;
 import dev.ski.route.Route;
-import dev.ski.terrain.Terrain;
 import org.jetbrains.annotations.Nullable;
 
 import net.minecraft.network.FriendlyByteBuf;
@@ -15,7 +15,7 @@ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
  *
  * @param x       where each point is; and so {@code z}
  * @param ground  how high the ground is taken to be there
- * @param surface which {@link Terrain.Surface} it is taken to have
+ * @param surface which {@link Surface} it is taken to have
  */
 public record WayPayload(double[] x, double[] z, float[] ground, byte[] surface) implements CustomPacketPayload {
 	public static final Type<WayPayload> TYPE = new Type<>(Ski.id("way"));
@@ -35,7 +35,7 @@ public record WayPayload(double[] x, double[] z, float[] ground, byte[] surface)
 			x[i] = i == 0 ? buffer.readDouble() : x[0] + buffer.readFloat();
 			z[i] = i == 0 ? buffer.readDouble() : z[0] + buffer.readFloat();
 			ground[i] = buffer.readFloat();
-			surface[i] = (byte) Math.floorMod(buffer.readByte(), Terrain.Surface.values().length);
+			surface[i] = (byte) Math.floorMod(buffer.readByte(), Surface.values().length);
 		}
 	}
 

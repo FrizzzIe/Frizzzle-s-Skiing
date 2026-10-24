@@ -1,5 +1,7 @@
 package dev.ski.rider;
 
+import dev.ski.core.rider.Forces;
+import dev.ski.core.terrain.Surface;
 import dev.ski.terrain.Terrain;
 import dev.ski.terrain.WallSurface;
 import org.joml.Matrix3f;
@@ -78,7 +80,7 @@ public final class Wall {
 		state.wallLeft = false;
 		state.contact = true;
 		state.airborne = false;
-		state.press = Physics.GRAVITY * Math.max(0, normal.y());
+		state.press = Forces.GRAVITY * Math.max(0, normal.y());
 		state.wallAt.set(at).fma(-off, normal);
 		state.wallNormal.set(normal);
 		along(state.wallForward.set(forward), normal, v);
@@ -192,13 +194,13 @@ public final class Wall {
 			state.gather = 0;
 		}
 
-		Terrain.Surface surface = surface(level, at, normal);
+		Surface surface = surface(level, at, normal);
 		state.surface = surface;
 		double came = v.length();
 
 		// The edges hold by the weight that is on them, which is what the wall pushes back with.
 		Vector3d right = forward.cross(normal, new Vector3d());
-		double weight = Mth.clamp(state.press / Physics.GRAVITY, 0, PRESS_MOST);
+		double weight = Mth.clamp(state.press / Forces.GRAVITY, 0, PRESS_MOST);
 		double ahead = v.dot(forward), across = v.dot(right), out = v.dot(normal);
 		double grip = Physics.GRIP * surface.grip * weight, took = Math.min(Math.abs(across), grip);
 		boolean back = input.z < -1.0E-3;
@@ -225,7 +227,7 @@ public final class Wall {
 		double speed = v.length(), owed = carved;
 		if (speed > 0) {
 			double slowed = Math.max(0, speed - surface.friction * weight);
-			slowed -= (state.tucking ? gear.tuck : Physics.DRAG) * gear.drag(surface) * slowed * slowed * slowed;
+			slowed -= (state.tucking ? gear.tuck : Forces.DRAG) * gear.drag(surface) * slowed * slowed * slowed;
 			owed += speed * speed - slowed * slowed;
 			v.mul(slowed / speed);
 		}
@@ -237,7 +239,7 @@ public final class Wall {
 		along(forward, normal, v);
 
 		// What was kept pays for that as it does on the snow, and for what was climbed, so long as it lasts.
-		owed += 2 * Physics.SLIDE * Math.max(0, at.y - was);
+		owed += 2 * Forces.SLIDE * Math.max(0, at.y - was);
 		double now = v.lengthSquared();
 		if (surface.skiable() && !surface.fluid() && !back && owed > 0 && state.store > 0 && now > 1.0E-12) {
 			double paid = Math.min(state.store, Math.min(owed, Math.max(0, came * came - now)) / 2);
@@ -270,8 +272,8 @@ public final class Wall {
 		Vector3d to = new Vector3d();
 		for (int i = 0; i < steps; i++) {
 			// Down the wall by as much of the slope's gravity as lies along it, and into it or out of it by the rest.
-			v.add(Physics.SLIDE * normal.y * normal.x * step, -Physics.SLIDE * (1 - normal.y * normal.y) * step, Physics.SLIDE * normal.y * normal.z * step);
-			v.fma(-Physics.GRAVITY * normal.y * step, normal);
+			v.add(Forces.SLIDE * normal.y * normal.x * step, -Forces.SLIDE * (1 - normal.y * normal.y) * step, Forces.SLIDE * normal.y * normal.z * step);
+			v.fma(-Forces.GRAVITY * normal.y * step, normal);
 			at.fma(step, v, to);
 			WallSurface.Patch patch = WallSurface.fit(level, to, normal);
 			double clear = patch.valid() ? patch.distance(to) : Double.POSITIVE_INFINITY;
@@ -295,7 +297,7 @@ public final class Wall {
 			// Put back up on it, which is as far again up a curve as along it: that is climbed too.
 			double fast = v.lengthSquared();
 			if (lifted != 0 && fast > 1.0E-12) {
-				v.mul(Math.sqrt(Math.max(0, fast - 2 * Physics.SLIDE * lifted) / fast));
+				v.mul(Math.sqrt(Math.max(0, fast - 2 * Forces.SLIDE * lifted) / fast));
 			}
 			normal.set(onto);
 			at.set(to);
@@ -393,15 +395,15 @@ public final class Wall {
 	}
 
 	/** What the wall is made of, under the skis. */
-	static Terrain.Surface surface(Level level, Vector3dc at, Vector3dc normal) {
+	static Surface surface(Level level, Vector3dc at, Vector3dc normal) {
 		BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
 		for (double in = 0.3; in < 1; in += 0.5) {
-			Terrain.Surface surface = Terrain.surface(level.getBlockState(pos.set(at.x() - normal.x() * in, at.y() - normal.y() * in, at.z() - normal.z() * in)));
-			if (surface != Terrain.Surface.NONE) {
+			Surface surface = Terrain.surface(level.getBlockState(pos.set(at.x() - normal.x() * in, at.y() - normal.y() * in, at.z() - normal.z() * in)));
+			if (surface != Surface.NONE) {
 				return surface;
 			}
 		}
-		return Terrain.Surface.NONE;
+		return Surface.NONE;
 	}
 
 	/**

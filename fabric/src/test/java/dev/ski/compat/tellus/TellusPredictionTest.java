@@ -2,11 +2,11 @@ package dev.ski.compat.tellus;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import dev.ski.core.terrain.Surface;
 import dev.ski.route.Route;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import dev.ski.network.MapPayload;
-import dev.ski.terrain.Terrain;
 import net.minecraft.SharedConstants;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.world.level.block.Blocks;
@@ -52,15 +52,15 @@ public class TellusPredictionTest {
 		guess.at(ground, 0, -17, -33);
 		assertEquals(84, ground.height[0]);
 		assertEquals(Route.WOODED, ground.kind[0]);
-		assertEquals(Terrain.Surface.SNOW.ordinal(), ground.surface[0]);
+		assertEquals(Surface.SNOW.ordinal(), ground.surface[0]);
 		guess.at(ground, 1, 1, -33);
 		assertEquals(144, ground.height[1]);
 		assertEquals(Route.WET, ground.kind[1]);
-		assertEquals(Terrain.Surface.NONE.ordinal(), ground.surface[1]);
+		assertEquals(Surface.NONE.ordinal(), ground.surface[1]);
 		guess.at(ground, 2, 1, 33);
 		assertEquals(102, ground.height[2]);
 		assertEquals(Route.OPEN, ground.kind[2]);
-		assertEquals(Terrain.Surface.POWDER.ordinal(), ground.surface[2]);
+		assertEquals(Surface.POWDER.ordinal(), ground.surface[2]);
 	}
 
 	@Test void parallelMapAndRoutePredictionPreserveObservedCellsAndPayloadFlags() throws Exception {
@@ -70,11 +70,11 @@ public class TellusPredictionTest {
 			Route.Ground ground = new Route.Ground(-7, -11, 16, 1);
 			ground.kind[0] = Route.TREE;
 			ground.height[0] = 217.5F;
-			ground.surface[0] = (byte) Terrain.Surface.ICE.ordinal();
+			ground.surface[0] = (byte) Surface.ICE.ordinal();
 			if (map) guess.map(ground); else ground.guess(guess);
 			assertEquals(217.5F, ground.height[0]);
 			assertEquals(Route.TREE, ground.kind[0]);
-			assertEquals(Terrain.Surface.ICE.ordinal(), ground.surface[0]);
+			assertEquals(Surface.ICE.ordinal(), ground.surface[0]);
 			boolean[] observed = new boolean[ground.kind.length];
 			observed[0] = true;
 			MapPayload payload = MapPayload.of(ground, observed);

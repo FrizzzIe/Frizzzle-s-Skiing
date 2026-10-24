@@ -1,7 +1,7 @@
 package dev.ski.route;
 
-import dev.ski.rider.Physics;
-import dev.ski.terrain.Terrain;
+import dev.ski.core.rider.Forces;
+import dev.ski.core.terrain.Surface;
 
 /** A longitudinal planning estimate, in blocks and ticks; it does not move the player. */
 final class RouteMotion {
@@ -22,7 +22,7 @@ final class RouteMotion {
 	}
 
 	/** A bend of this curvature needs lateral acceleration v²/r; excess speed must be shed. */
-	void turn(double curvature, Terrain.Surface surface, double steep) {
+	void turn(double curvature, Surface surface, double steep) {
 		if (curvature < 1.0E-6) return;
 		double limit = Math.sqrt(GRIP * surface.grip / (Math.sqrt(1 + steep * steep) * curvature));
 		if (speed > limit) {
@@ -39,11 +39,11 @@ final class RouteMotion {
 	 * A concave profile redirects speed without inventing energy. Terrain steps are represented by fitted
 	 * slopes for contact, and actual elevation differences for potential energy.
 	 */
-	void advance(double along, double rise, double beforeSlope, double afterSlope, Terrain.Surface surface) {
+	void advance(double along, double rise, double beforeSlope, double afterSlope, Surface surface) {
 		advance(along, rise, beforeSlope, afterSlope, surface, 1);
 	}
 
-	void advance(double along, double rise, double beforeSlope, double afterSlope, Terrain.Surface surface, int resolution) {
+	void advance(double along, double rise, double beforeSlope, double afterSlope, Surface surface, int resolution) {
 		// A coarse grid has no terrain observations between its samples; integrate at that resolution.
 		int parts = Math.max(1, (int) Math.ceil(along / Math.max(2, resolution)));
 		double ds = along / parts, dh = rise / parts;
@@ -51,13 +51,13 @@ final class RouteMotion {
 			double a = beforeSlope + (afterSlope - beforeSlope) * part / parts;
 			double b = beforeSlope + (afterSlope - beforeSlope) * (part + 1) / parts;
 			double came = speed, dt = ds / Math.max(0.2, speed);
-			boolean flight = air > 0 || speed * speed * (b - a) / ds < -Physics.GRAVITY;
+			boolean flight = air > 0 || speed * speed * (b - a) / ds < -Forces.GRAVITY;
 			if (flight) {
 				if (air <= 0) vertical = speed * a;
 				// Compare flight with the smooth fitted profile, so one-block stairs do not act as ramps.
 				double groundChange = (a + b) * 0.5 * ds;
-				air += vertical * dt - 0.5 * Physics.GRAVITY * dt * dt - groundChange;
-				vertical -= Physics.GRAVITY * dt;
+				air += vertical * dt - 0.5 * Forces.GRAVITY * dt * dt - groundChange;
+				vertical -= Forces.GRAVITY * dt;
 				speed *= Math.exp(-0.004 * dt);
 				airborneTicks += dt;
 				if (air <= 0) {
@@ -70,11 +70,11 @@ final class RouteMotion {
 				}
 			} else {
 				double worth = 1 + a * a, energy = speed * speed * worth / 2;
-				double gravity = -Physics.SLIDE * dh;
+				double gravity = -Forces.SLIDE * dh;
 				// Forward skiing tucks above walking speed, as in Physics.
-				double drag = speed > 0.25 ? Physics.DRAG_TUCK : Physics.DRAG;
+				double drag = speed > 0.25 ? Forces.DRAG_TUCK : Forces.DRAG;
 				double resistance = (surface.friction + drag * surface.drag * speed * speed * speed) * ds * worth;
-				if (surface.skiable() && gravity > 0) store = Math.min(Physics.STORE_MOST, store + Physics.SAVED * Math.min(gravity, resistance));
+				if (surface.skiable() && gravity > 0) store = Math.min(Forces.STORE_MOST, store + Forces.SAVED * Math.min(gravity, resistance));
 				double remaining = Math.max(0, energy + gravity - resistance);
 				if (surface.skiable() && remaining < energy) {
 					double paid = Math.min(store, energy - remaining);

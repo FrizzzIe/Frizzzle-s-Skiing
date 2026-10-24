@@ -2,6 +2,15 @@ package dev.ski.rider;
 
 import java.util.List;
 
+import static dev.ski.core.rider.Forces.DRAG;
+import static dev.ski.core.rider.Forces.DRAG_TUCK;
+import static dev.ski.core.rider.Forces.GRAVITY;
+import static dev.ski.core.rider.Forces.SAVED;
+import static dev.ski.core.rider.Forces.SLIDE;
+import static dev.ski.core.rider.Forces.STORE_MOST;
+
+import dev.ski.core.rider.Forces;
+import dev.ski.core.terrain.Surface;
 import dev.ski.terrain.Terrain;
 import org.joml.Quaternionfc;
 import org.joml.Vector3d;
@@ -26,19 +35,6 @@ import net.minecraft.world.phys.Vec3;
  * <p>Speeds are in blocks per tick, and so accelerations are in blocks per tick per tick.
  */
 public final class Physics {
-	/** Gravity on a skier in the air. Vanilla's is 0.08, with a drag on falling that this does not have. */
-	public static final double GRAVITY = 0.065;
-	/** Gravity as it pulls a skier down a slope: less, or the hills of this world would be too quick. */
-	public static final double SLIDE = 0.05;
-
-	/**
-	 * Drag on snow, as the share of speed lost per tick at a speed of one, standing and in a tuck. That share
-	 * grows as the square of the speed, which is more than air does: so it is a wall to the speed that a long
-	 * slope gets to, and next to nothing to what is left of it on the run-out, where skis are to go on and on.
-	 * Friction, and how other ground compares, is in {@link Terrain.Surface}.
-	 */
-	// With cubic drag, one eighth of the standing drag gives twice its terminal downhill speed.
-	public static final double DRAG = 0.007, DRAG_TUCK = DRAG / 8;
 	/** In the air there is the drag and nothing else. */
 	private static final double AIR_DRAG = 0.004;
 	/**
@@ -63,28 +59,8 @@ public final class Physics {
 	 * does, but nobody gets higher than they were for it. At {@link #SPENT} or slower nothing is owed.
 	 */
 	private static final double KEPT = 0.8, RELIEF = 0.5, SPENT = 0.25;
-	/**
-	 * The drag is there for the game's sake: a hill goes on making a skier faster for longer than this lets it,
-	 * and that would be faster than is any good to play. So what a hill cannot give as speed it gives to be
-	 * kept. Of what the slope gave in a tick and the snow took in the same one, this share is put by, as
-	 * energy: half the square of a speed, as that speed is along the slope and not as it shows on the map.
-	 *
-	 * <p>What the snow and the hills take of the skier's speed after that is paid for out of it for as long as
-	 * it lasts, and they go on as fast as they were: friction and drag, what a clean turn costs, and a hill to
-	 * go up. So a long way down
-	 * is good for a long way on from the foot of it, as it would be for one who had come down as fast as all
-	 * that. It is never speed that was not there before, and nothing is put by that a hill did not give, so
-	 * nobody gets higher than they were for it either.
-	 *
-	 * <p>What a skier does to go slower it does not pay for, or they could not: a turn that slides, and
-	 * braking, and for as long as they brake it pays for nothing else either, and nothing is put by. Nor does
-	 * it pay for ground that skis do not slide on, nor for what water takes, which is what there is to bring a
-	 * skier down into it. Those take as much of what is kept as they do of what the
-	 * skier has. Neither is there ever more of it than {@link #STORE_MOST}, nor more than would have a skier
-	 * going {@link #OVER} times as fast as they are, which is for what stops them all at once: a landing, or
-	 * something run into.
-	 */
-	public static final double SAVED = 0.6, STORE_MOST = 4, OVER = 2;
+	/** The most that what is put by would have a skier going, as so many times as fast as they are: see {@link Forces#SAVED}. */
+	static final double OVER = 2;
 
 	/**
 	 * Skis go the way they point for as long as their edges hold, and edges hold only so hard: {@link #GRIP} is
@@ -535,7 +511,7 @@ public final class Physics {
 			state.sentClimb = velocity.y;
 			state.gradX = state.gradZ = 0;
 			state.from = state.low = state.height;
-			state.surface = Terrain.Surface.SNOW;
+			state.surface = Surface.SNOW;
 			state.flip = state.spin = 0;
 			state.wheel = state.wheeling = 0;
 			state.twist = state.yawing = 0;
@@ -626,7 +602,7 @@ public final class Physics {
 			state.askew = 0;
 		}
 
-		Terrain.Surface surface = state.surface;
+		Surface surface = state.surface;
 		boolean poled = state.poling;
 		state.poling = false;
 		state.braking = false;

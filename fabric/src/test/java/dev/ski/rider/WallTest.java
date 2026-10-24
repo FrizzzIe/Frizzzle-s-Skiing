@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import java.util.function.BiPredicate;
 
+import dev.ski.core.rider.Forces;
 import dev.ski.terrain.WallSurface;
 import org.joml.Vector3d;
 import org.joml.Vector3dc;
@@ -116,7 +117,7 @@ class WallTest {
 		assertTrue(steepest > 80, "steepest " + steepest);
 		assertTrue(v.y > 0.3 && Math.abs(v.x) < 0.25, "straight up: " + v);
 		// What the blocks are of a circle costs a little, and that is all.
-		double given = 0.5 * 1.2 * 1.2, kept = 0.5 * v.lengthSquared() + Physics.SLIDE * at.y;
+		double given = 0.5 * 1.2 * 1.2, kept = 0.5 * v.lengthSquared() + Forces.SLIDE * at.y;
 		assertTrue(kept > 0.85 * given && kept < 1.01 * given, "kept " + kept / given);
 	}
 

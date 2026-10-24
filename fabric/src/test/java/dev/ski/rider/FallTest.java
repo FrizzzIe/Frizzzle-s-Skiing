@@ -1,5 +1,7 @@
 package dev.ski.rider;
 
+import dev.ski.core.rider.Forces;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 import org.junit.jupiter.api.Test;
@@ -9,7 +11,7 @@ class FallTest {
 	private static double fallen(double forward, int ticks) {
 		double climb = 0;
 		for (int falling = 0; falling < ticks; falling++) {
-			climb -= Physics.GRAVITY;
+			climb -= Forces.GRAVITY;
 			climb *= 1 - Physics.lift(falling, forward);
 		}
 		return -climb;
@@ -20,7 +22,7 @@ class FallTest {
 		for (int falling = 0; falling <= Physics.FREE; falling++) {
 			assertEquals(0, Physics.lift(falling, 3), "held up at tick " + falling);
 		}
-		assertEquals(Physics.FREE * Physics.GRAVITY, fallen(3, Physics.FREE), 1.0E-9);
+		assertEquals(Physics.FREE * Forces.GRAVITY, fallen(3, Physics.FREE), 1.0E-9);
 	}
 
 	@Test

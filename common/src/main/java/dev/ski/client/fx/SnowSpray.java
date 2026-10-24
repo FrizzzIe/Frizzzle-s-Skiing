@@ -1,5 +1,6 @@
 package dev.ski.client.fx;
 
+import dev.ski.core.terrain.Surface;
 import org.jetbrains.annotations.Nullable;
 
 import com.mojang.blaze3d.vertex.VertexConsumer;
@@ -8,7 +9,6 @@ import dev.ski.Ski;
 import dev.ski.client.config.ClientConfig;
 import dev.ski.rider.Gear;
 import dev.ski.rider.RiderState;
-import dev.ski.terrain.Terrain;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -162,11 +162,11 @@ public final class SnowSpray {
 	 * <p>Of the player of this client it is known how fast the skis slip and whether they brake. Of anyone else
 	 * there is only how they are seen to move, and what they throw is made out from that as well as it can be.
 	 */
-	public static void thrown(Player player, RiderState state, Terrain.Surface surface, double x, double y, double z) {
+	public static void thrown(Player player, RiderState state, Surface surface, double x, double y, double z) {
 		if (!ready(player, x, y, z)) {
 			return;
 		}
-		boolean powder = surface == Terrain.Surface.POWDER, ice = surface == Terrain.Surface.ICE, board = state.gear == Gear.BOARD;
+		boolean powder = surface == Surface.POWDER, ice = surface == Surface.ICE, board = state.gear == Gear.BOARD;
 		float yaw = state.heading * Mth.DEG_TO_RAD;
 		double headX = -Mth.sin(yaw), headZ = Mth.cos(yaw), rightX = -headZ, rightZ = headX;
 		double speed = Math.min(FAST, state.speed);

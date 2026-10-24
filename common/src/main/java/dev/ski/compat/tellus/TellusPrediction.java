@@ -4,6 +4,7 @@ import java.lang.reflect.Method;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import dev.ski.Ski;
+import dev.ski.core.terrain.Surface;
 import dev.ski.route.Route;
 import dev.ski.terrain.Terrain;
 import org.jetbrains.annotations.Nullable;
@@ -73,7 +74,7 @@ public final class TellusPrediction extends Route.Guess {
 			int high = (wet ? Math.max(ground, (int) waterSurface.invoke(column)) : ground) + 1;
 			if (high <= bottom || high > top) return;
 			// Tellus's surface is the occupied block's Y; ski stores the top of that block.
-			Terrain.Surface surface = Terrain.Surface.NONE;
+			Surface surface = Surface.NONE;
 			if (!wet) surface = Terrain.surface((BlockState) material.invoke(generator, x, z, ground, false));
 			country.height[cell] = high;
 			country.surface[cell] = (byte) surface.ordinal();

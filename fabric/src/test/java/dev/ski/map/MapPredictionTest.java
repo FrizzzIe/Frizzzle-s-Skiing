@@ -5,8 +5,8 @@ import static org.junit.jupiter.api.Assertions.*;
 import java.util.Arrays;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import dev.ski.core.terrain.Surface;
 import dev.ski.route.Route;
-import dev.ski.terrain.Terrain;
 import org.junit.jupiter.api.Test;
 
 class MapPredictionTest {
@@ -20,21 +20,21 @@ class MapPredictionTest {
 		for (int cell = 0; cell < ground.kind.length; cell += 7) {
 			ground.height[cell] = 317.5F;
 			ground.kind[cell] = Route.TREE;
-			ground.surface[cell] = (byte) Terrain.Surface.POWDER.ordinal();
+			ground.surface[cell] = (byte) Surface.POWDER.ordinal();
 		}
 		AtomicInteger sampled = new AtomicInteger();
 		MapPrediction.fill(ground, (preview, cell, x, z) -> {
 			sampled.incrementAndGet();
 			preview.height[cell] = plane(x, z);
 			preview.kind[cell] = Route.OPEN;
-			preview.surface[cell] = (byte) Terrain.Surface.SNOW.ordinal();
+			preview.surface[cell] = (byte) Surface.SNOW.ordinal();
 		});
 		assertTrue(sampled.get() > 0 && sampled.get() < ground.kind.length / 12);
 		for (int cell = 0; cell < ground.kind.length; cell++) {
 			if (cell % 7 == 0) {
 				assertEquals(317.5F, ground.height[cell]);
 				assertEquals(Route.TREE, ground.kind[cell]);
-				assertEquals(Terrain.Surface.POWDER.ordinal(), ground.surface[cell]);
+				assertEquals(Surface.POWDER.ordinal(), ground.surface[cell]);
 			} else {
 				assertEquals(plane(ground.fromX + cell % ground.side, ground.fromZ + cell / ground.side), ground.height[cell], 0.0001F);
 				assertEquals(Route.OPEN, ground.kind[cell]);
@@ -73,7 +73,7 @@ class MapPredictionTest {
 		MapPrediction.fill(ground, (preview, cell, x, z) -> {
 			preview.height[cell] = x < 0 ? 63 : 100;
 			preview.kind[cell] = x < 0 ? Route.WET : Route.OPEN;
-			preview.surface[cell] = (byte) Terrain.Surface.GRASS.ordinal();
+			preview.surface[cell] = (byte) Surface.GRASS.ordinal();
 		});
 		for (int cell = 0; cell < ground.kind.length; cell++) {
 			int x = ground.fromX + cell % ground.side;

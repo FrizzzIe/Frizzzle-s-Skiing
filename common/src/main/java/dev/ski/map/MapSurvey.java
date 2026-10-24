@@ -13,7 +13,7 @@ import dev.ski.network.MapAskPayload;
 import dev.ski.network.MapPayload;
 import dev.ski.probe.Probes;
 import dev.ski.route.Route;
-import dev.ski.terrain.TerrainSource;
+import dev.ski.core.terrain.TerrainSource;
 import net.minecraft.Util;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.Level;

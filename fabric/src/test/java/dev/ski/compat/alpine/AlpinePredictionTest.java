@@ -73,7 +73,7 @@ class AlpinePredictionTest {
 		return new AlpinePrediction(model, new FixedBiomeSource(biome), null, sea, -1280, 1984);
 	}
 	private static Route.Ground ground() { return new Route.Ground(0, 0, 16, 1); }
-	private static void expect(Route.Ground ground, int cell, float height, byte kind, dev.ski.terrain.Terrain.Surface surface) {
+	private static void expect(Route.Ground ground, int cell, float height, byte kind, dev.ski.core.terrain.Surface surface) {
 		assertEquals(height, ground.height[cell]);
 		assertEquals(kind, ground.kind[cell]);
 		assertEquals(surface.ordinal(), ground.surface[cell]);
@@ -86,25 +86,25 @@ class AlpinePredictionTest {
 		for (int material = 0; material <= 8; material++) {
 			terrain.point = new Surface(500.25, material, Double.NaN, 0, 0, false);
 			guess.at(ground, material, -17, 31);
-			dev.ski.terrain.Terrain.Surface expected = switch (material) {
-				case 0 -> dev.ski.terrain.Terrain.Surface.GRASS;
-				case 1 -> dev.ski.terrain.Terrain.Surface.SNOW;
-				case 2, 3 -> dev.ski.terrain.Terrain.Surface.ICE;
-				default -> dev.ski.terrain.Terrain.Surface.NONE;
+			dev.ski.core.terrain.Surface expected = switch (material) {
+				case 0 -> dev.ski.core.terrain.Surface.GRASS;
+				case 1 -> dev.ski.core.terrain.Surface.SNOW;
+				case 2, 3 -> dev.ski.core.terrain.Surface.ICE;
+				default -> dev.ski.core.terrain.Surface.NONE;
 			};
 			expect(ground, material, 501, Route.OPEN, expected);
 		}
 		for (int material : new int[] {0, 4, 5, 6, 7, 8}) {
 			terrain.point = new Surface(500.25, material, Double.NaN, 0, 3, true);
 			guess.at(ground, 9 + material, 17, -31);
-			expect(ground, 9 + material, 501, Route.OPEN, dev.ski.terrain.Terrain.Surface.SNOW);
+			expect(ground, 9 + material, 501, Route.OPEN, dev.ski.core.terrain.Surface.SNOW);
 		}
 		terrain.point = new Surface(500.25, 6, Double.NaN, 0, 16, true);
 		guess.at(ground, 20, 0, 0);
-		expect(ground, 20, 501, Route.OPEN, dev.ski.terrain.Terrain.Surface.SNOW);
+		expect(ground, 20, 501, Route.OPEN, dev.ski.core.terrain.Surface.SNOW);
 		terrain.point = new Surface(500.25, 7, Double.NaN, 0, 3, false);
 		guess.at(ground, 21, 0, 0);
-		expect(ground, 21, 501, Route.OPEN, dev.ski.terrain.Terrain.Surface.NONE);
+		expect(ground, 21, 501, Route.OPEN, dev.ski.core.terrain.Surface.NONE);
 	}
 
 	@Test void negativeGroundAndLocalWaterUseWorldSettingsAndSlopeSnowClimate() throws Exception {
@@ -113,22 +113,22 @@ class AlpinePredictionTest {
 		AlpinePrediction guess = prediction(terrain, cold, -1000);
 		terrain.point = new Surface(-400.25, 0, Double.NaN, 0, 0, false);
 		guess.at(ground, 0, 0, 0);
-		expect(ground, 0, -400, Route.OPEN, dev.ski.terrain.Terrain.Surface.GRASS);
+		expect(ground, 0, -400, Route.OPEN, dev.ski.core.terrain.Surface.GRASS);
 		terrain.point = new Surface(-1050.25, 0, -1000, 0, 0, false);
 		guess.at(ground, 1, 0, 0);
-		expect(ground, 1, -1000, Route.WET, dev.ski.terrain.Terrain.Surface.NONE);
+		expect(ground, 1, -1000, Route.WET, dev.ski.core.terrain.Surface.NONE);
 		terrain.point = new Surface(-400.25, 5, -352, 0, 0, false);
 		guess.at(ground, 2, 0, 0);
-		expect(ground, 2, -352, Route.WET, dev.ski.terrain.Terrain.Surface.NONE);
+		expect(ground, 2, -352, Route.WET, dev.ski.core.terrain.Surface.NONE);
 		terrain.point = new Surface(500.25, 5, 520, 0, 0, true);
 		prediction(terrain, warm, -1000).at(ground, 3, 0, 0);
-		expect(ground, 3, 520, Route.OPEN, dev.ski.terrain.Terrain.Surface.ICE);
+		expect(ground, 3, 520, Route.OPEN, dev.ski.core.terrain.Surface.ICE);
 		terrain.point = new Surface(500.25, 5, 2500, 0, 0, false);
 		guess.at(ground, 4, 0, 0);
 		assertEquals(Route.UNSEEN, ground.kind[4], "Water must also respect the dimension ceiling");
 		terrain.point = new Surface(-1050.25, 5, -1000, 0, -1, false);
 		guess.at(ground, 5, 0, 0);
-		expect(ground, 5, -1000, Route.OPEN, dev.ski.terrain.Terrain.Surface.ICE);
+		expect(ground, 5, -1000, Route.OPEN, dev.ski.core.terrain.Surface.ICE);
 	}
 
 	@Test void treeMaskKeepsOpenSlopesOpenAndSnowyGrovesWooded() throws Exception {
@@ -139,7 +139,7 @@ class AlpinePredictionTest {
 			terrain.point = new Surface(500.25, cell < 2 ? 0 : 6, Double.NaN, cell % 2 == 0 ? .04 : .8, cell < 2 ? 0 : 16, true);
 			guess.at(ground, cell, 0, 0);
 			expect(ground, cell, 501, cell % 2 == 0 ? Route.OPEN : Route.WOODED,
-					cell < 2 ? dev.ski.terrain.Terrain.Surface.GRASS : dev.ski.terrain.Terrain.Surface.SNOW);
+					cell < 2 ? dev.ski.core.terrain.Surface.GRASS : dev.ski.core.terrain.Surface.SNOW);
 		}
 	}
 
@@ -148,9 +148,9 @@ class AlpinePredictionTest {
 			AlpinePrediction guess = prediction(new LegacyTerrain(version), cold, 63);
 			Route.Ground ground = ground();
 			guess.at(ground, 0, -17, -31);
-			expect(ground, 0, 63, Route.OPEN, dev.ski.terrain.Terrain.Surface.ICE);
+			expect(ground, 0, 63, Route.OPEN, dev.ski.core.terrain.Surface.ICE);
 			guess.at(ground, 1, 17, 31);
-			expect(ground, 1, 701, Route.OPEN, version == 4 ? dev.ski.terrain.Terrain.Surface.SNOW : dev.ski.terrain.Terrain.Surface.NONE);
+			expect(ground, 1, 701, Route.OPEN, version == 4 ? dev.ski.core.terrain.Surface.SNOW : dev.ski.core.terrain.Surface.NONE);
 		}
 	}
 
@@ -234,11 +234,11 @@ class AlpinePredictionTest {
 					scree |= material == 7;
 					soil |= material == 8;
 					if (material == 6 && layers > 0) {
-						assertEquals(dev.ski.terrain.Terrain.Surface.SNOW.ordinal(), ground.surface[0]);
+						assertEquals(dev.ski.core.terrain.Surface.SNOW.ordinal(), ground.surface[0]);
 						snowy = true;
 					}
-					if (material == 0 && layers == 0) assertEquals(dev.ski.terrain.Terrain.Surface.GRASS.ordinal(), ground.surface[0]);
-					if ((material == 7 || material == 8) && layers == 0) assertEquals(dev.ski.terrain.Terrain.Surface.NONE.ordinal(), ground.surface[0]);
+					if (material == 0 && layers == 0) assertEquals(dev.ski.core.terrain.Surface.GRASS.ordinal(), ground.surface[0]);
+					if ((material == 7 || material == 8) && layers == 0) assertEquals(dev.ski.core.terrain.Surface.NONE.ordinal(), ground.surface[0]);
 				}
 			}
 		}

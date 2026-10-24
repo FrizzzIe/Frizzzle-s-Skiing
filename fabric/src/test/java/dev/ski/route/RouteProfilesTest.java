@@ -4,7 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import java.util.Arrays;
 import java.util.function.DoubleBinaryOperator;
-import dev.ski.terrain.Terrain;
+import dev.ski.core.terrain.Surface;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 
@@ -12,7 +12,7 @@ class RouteProfilesTest {
 	static Route.Ground terrain(int reach, int scale, DoubleBinaryOperator height) {
 		Route.Ground ground = new Route.Ground(0, 0, reach, scale);
 		Arrays.fill(ground.kind, Route.OPEN);
-		Arrays.fill(ground.surface, (byte) Terrain.Surface.SNOW.ordinal());
+		Arrays.fill(ground.surface, (byte) Surface.SNOW.ordinal());
 		for (int cell = 0; cell < ground.height.length; cell++) {
 			double x = ground.fromX + (cell % ground.side + 0.5) * scale;
 			double z = ground.fromZ + (cell / ground.side + 0.5) * scale;
@@ -92,8 +92,8 @@ class RouteProfilesTest {
 	@Test
 	void flightKeepsVerticalGravityButDoesNotReceiveGroundAcceleration() {
 		RouteMotion convex = new RouteMotion(2), concave = new RouteMotion(2);
-		convex.advance(10, -5, 0, -1, Terrain.Surface.SNOW);
-		concave.advance(10, -5, -1, 0, Terrain.Surface.SNOW);
+		convex.advance(10, -5, 0, -1, Surface.SNOW);
+		concave.advance(10, -5, -1, 0, Surface.SNOW);
 		assertTrue(convex.airborneTicks > 0);
 		assertEquals(0, concave.airborneTicks);
 		assertTrue(convex.vertical < 0);
@@ -129,8 +129,8 @@ class RouteProfilesTest {
 	@Test
 	void broadTurnsRetainMoreSpeedThanRightAngleCorners() {
 		RouteMotion broad = new RouteMotion(1.4), sharp = new RouteMotion(1.4);
-		broad.turn(1.0 / 40, Terrain.Surface.SNOW, 0.3);
-		sharp.turn(Math.PI / 2 / 2, Terrain.Surface.SNOW, 0.3);
+		broad.turn(1.0 / 40, Surface.SNOW, 0.3);
+		sharp.turn(Math.PI / 2 / 2, Surface.SNOW, 0.3);
 		assertTrue(broad.speed > sharp.speed * 2);
 		assertTrue(sharp.ticks > broad.ticks);
 	}
@@ -138,9 +138,9 @@ class RouteProfilesTest {
 	@Test
 	void longDownhillCarriesSpeedOntoTheRunout() {
 		RouteMotion motion = new RouteMotion(0);
-		motion.advance(80, -40, -0.5, -0.5, Terrain.Surface.SNOW);
+		motion.advance(80, -40, -0.5, -0.5, Surface.SNOW);
 		double fast = motion.speed;
-		motion.advance(30, 0, 0, 0, Terrain.Surface.SNOW);
+		motion.advance(30, 0, 0, 0, Surface.SNOW);
 		assertTrue(motion.speed > 0.8 * fast);
 	}
 

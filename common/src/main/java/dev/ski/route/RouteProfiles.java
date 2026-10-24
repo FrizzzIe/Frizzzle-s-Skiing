@@ -6,15 +6,15 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.PriorityQueue;
 
+import dev.ski.core.terrain.Surface;
 import dev.ski.route.Route.Ground;
 import dev.ski.route.Route.Mode;
 import dev.ski.route.Route.Wish;
-import dev.ski.terrain.Terrain;
 
 /** Direction- and speed-aware, bounded multi-label planning for the two optional route profiles. */
 final class RouteProfiles {
 	private static final int LABELS = 6, MAX_EXPANDED = 160_000;
-	private static final Terrain.Surface[] SURFACES = Terrain.Surface.values();
+	private static final Surface[] SURFACES = Surface.values();
 	private static final double[][] ANGLES = new double[40][40];
 	private static final int[] HEADINGS = new int[40];
 	static {
@@ -87,7 +87,7 @@ final class RouteProfiles {
 					if (!step(ground, previous, cell)) { valid = false; break; }
 					double along = length / Route.STEPS[move].length, rise = ground.height[cell] - ground.height[previous];
 					double slope = slope(ground, cell, move), before = slope(ground, previous, move);
-					Terrain.Surface surface = SURFACES[ground.surface[cell]];
+					Surface surface = SURFACES[ground.surface[cell]];
 					motion.advance(along, rise, before, slope, surface, scale);
 					double rough = Math.max(0, ground.rough[cell] - 0.25);
 					double trees = ground.near[cell] == 1 ? 0.8 : ground.near[cell] == 2 ? 0.2 : ground.kind[cell] == Route.WOODED ? 0.12 : 0;
@@ -263,7 +263,7 @@ final class RouteProfiles {
 			if (along < 1.0E-6) { route.speed[i] = route.speed[i - 1]; continue; }
 			dx /= along; dz /= along;
 			int from = g.at(route.x[i - 1], route.z[i - 1]), to = g.at(route.x[i], route.z[i]);
-			Terrain.Surface surface = SURFACES[route.surface[i]];
+			Surface surface = SURFACES[route.surface[i]];
 			if (previousLength > 0) {
 				double angle = Math.acos(Math.max(-1, Math.min(1, dx * previousX + dz * previousZ)));
 				motion.turn(2 * angle / (along + previousLength), surface, g.steep[from]);

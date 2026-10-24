@@ -3,8 +3,8 @@ package dev.ski.network;
 import java.util.Arrays;
 
 import dev.ski.Ski;
+import dev.ski.core.terrain.Surface;
 import dev.ski.route.Route;
-import dev.ski.terrain.Terrain;
 import org.jetbrains.annotations.Nullable;
 
 import io.netty.handler.codec.DecoderException;
@@ -35,7 +35,7 @@ public record MapPayload(int fromX, int fromZ, int scale, int side, short[] heig
 	private static final int CACHED = 0x80;
 	/** Sent in place of how much higher a cell is than the one before it, where that is more than there is room to say: how high it is comes after. */
 	private static final int CLIFF = Byte.MIN_VALUE;
-	private static final Terrain.Surface[] SURFACES = Terrain.Surface.values();
+	private static final Surface[] SURFACES = Surface.values();
 
 	public MapPayload {
 		if (scale < 1 || scale > MapAskPayload.SCALE_MOST || Integer.bitCount(scale) != 1 || side < 1 || side > DISPLAY_SIDE_MOST
@@ -106,7 +106,7 @@ public record MapPayload(int fromX, int fromZ, int scale, int side, short[] heig
 			map.height[cell] = country.kind[cell] != Route.UNSEEN ? (short) Math.round(country.height[cell] * 2)
 					: cell % map.side != 0 ? map.height[cell - 1] : cell >= map.side ? map.height[cell - map.side] : 0;
 			// Adding one complete set of surfaces preserves surface() even for older clients.
-			map.land[cell] = (byte) (country.kind[cell] | (country.surface[cell] + (observed == null || observed[cell] ? Terrain.Surface.LAND : 0)) << SURFACE);
+			map.land[cell] = (byte) (country.kind[cell] | (country.surface[cell] + (observed == null || observed[cell] ? Surface.LAND : 0)) << SURFACE);
 			if (cached != null && cached[cell]) map.land[cell] |= (byte) CACHED;
 		}
 		return map;
@@ -132,7 +132,7 @@ public record MapPayload(int fromX, int fromZ, int scale, int side, short[] heig
 					Arrays.fill(map.land, (byte) Route.UNSEEN);
 				}
 				map.height[cell] = (short) Math.round(country.height[source] * 2);
-				map.land[cell] = (byte) (country.kind[source] | (country.surface[source] + Terrain.Surface.LAND) << SURFACE);
+				map.land[cell] = (byte) (country.kind[source] | (country.surface[source] + Surface.LAND) << SURFACE);
 			}
 		}
 		return map;
@@ -146,7 +146,7 @@ public record MapPayload(int fromX, int fromZ, int scale, int side, short[] heig
 		for (int z = 0; z < height; z++) for (int x = 0; x < width; x++) {
 			int source = x0 + x + (z0 + z) * ground.side, cell = x + z * side;
 			map.height[cell] = (short) Math.round(ground.height[source] * 2);
-			map.land[cell] = (byte) (ground.kind[source] | (ground.surface[source] + (observed[source] ? Terrain.Surface.LAND : 0)) << SURFACE);
+			map.land[cell] = (byte) (ground.kind[source] | (ground.surface[source] + (observed[source] ? Surface.LAND : 0)) << SURFACE);
 		}
 		return map;
 	}
@@ -163,7 +163,7 @@ public record MapPayload(int fromX, int fromZ, int scale, int side, short[] heig
 
 	/** Whether this cell was sampled from real blocks, rather than predicted from world generation. */
 	public boolean observed(int cell) {
-		return seen(cell) && ((land[cell] & 0x7F) >> SURFACE) >= Terrain.Surface.LAND;
+		return seen(cell) && ((land[cell] & 0x7F) >> SURFACE) >= Surface.LAND;
 	}
 
 	public boolean cached(int cell) { return seen(cell) && (land[cell] & CACHED) != 0; }
@@ -180,8 +180,8 @@ public record MapPayload(int fromX, int fromZ, int scale, int side, short[] heig
 	}
 
 	/** What skis would be on there. */
-	public Terrain.Surface surface(int cell) {
-		return SURFACES[((land[cell] & 0x7F) >> SURFACE) % Terrain.Surface.LAND];
+	public Surface surface(int cell) {
+		return SURFACES[((land[cell] & 0x7F) >> SURFACE) % Surface.LAND];
 	}
 
 	@Override

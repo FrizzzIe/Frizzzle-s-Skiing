@@ -2,6 +2,7 @@ package dev.ski.client;
 
 import java.util.Locale;
 
+import dev.ski.core.terrain.Surface;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Quaternionf;
 
@@ -243,11 +244,11 @@ public final class RiderClient {
 		double x = player.getX(), y = player.getY() + state.lift(player, 1) + state.sunk(1), z = player.getZ();
 		float yaw = state.heading * Mth.DEG_TO_RAD;
 		double headX = -Mth.sin(yaw), headZ = Mth.cos(yaw);
-		Terrain.Surface surface = Terrain.surface(player);
-		boolean powder = surface == Terrain.Surface.POWDER, snow = powder || surface == Terrain.Surface.SNOW;
-		boolean lava = surface == Terrain.Surface.LAVA;
+		Surface surface = Terrain.surface(player);
+		boolean powder = surface == Surface.POWDER, snow = powder || surface == Surface.SNOW;
+		boolean lava = surface == Surface.LAVA;
 		BlockState under = level.getBlockState(player.getOnPos());
-		SoundEvent fall = powder ? SoundEvents.POWDER_SNOW_FALL : snow ? SoundEvents.SNOW_FALL : surface == Terrain.Surface.GRASS ? SoundEvents.GRASS_FALL
+		SoundEvent fall = powder ? SoundEvents.POWDER_SNOW_FALL : snow ? SoundEvents.SNOW_FALL : surface == Surface.GRASS ? SoundEvents.GRASS_FALL
 				: lava ? SoundEvents.BUCKET_EMPTY_LAVA : surface.fluid() ? SoundEvents.PLAYER_SPLASH : SoundEvents.GENERIC_SMALL_FALL;
 
 		if (state.hit > 0.12F) {
@@ -309,7 +310,7 @@ public final class RiderClient {
 						(float) (1.1 + Math.min(0.6, state.speed * 0.5) + random.nextFloat() * 0.15), false);
 			}
 		} else if (surface.skiable()) {
-			if (surface != Terrain.Surface.GRASS) {
+			if (surface != Surface.GRASS) {
 				SnowSpray.thrown(player, state, surface, x, y, z);
 				Tracks.on(player, state, surface, x, y, z);
 			} else if (!under.isAir()) {

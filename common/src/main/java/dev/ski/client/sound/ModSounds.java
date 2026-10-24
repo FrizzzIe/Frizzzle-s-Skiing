@@ -1,9 +1,9 @@
 package dev.ski.client.sound;
 
+import dev.ski.core.terrain.Surface;
 import org.jetbrains.annotations.Nullable;
 
 import dev.ski.Ski;
-import dev.ski.terrain.Terrain;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.resources.sounds.TickableSoundInstance;
 import net.minecraft.sounds.SoundEvent;
@@ -35,7 +35,7 @@ public final class ModSounds {
 	}
 
 	/** Which of the kinds of ground that are heard a surface is: powder snow is snow, only duller. Negative for what skis do not slide on, and for water and lava, which are heard as themselves. */
-	public static int ground(Terrain.Surface surface) {
+	public static int ground(Surface surface) {
 		return switch (surface) {
 			case SNOW, POWDER -> 0;
 			case ICE -> 1;

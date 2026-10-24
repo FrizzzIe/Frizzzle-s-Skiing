@@ -1,0 +1,26 @@
+plugins {
+	id 'java-library'
+}
+
+// What needs nothing of the game: built here against nothing of it, and for the oldest Java that any version of
+// the game this is for runs on, so that nothing gets in that would tie it to one. The loaders build the same
+// sources into their own jars, as they do those of common/.
+
+repositories {
+	mavenCentral()
+}
+
+dependencies {
+	compileOnly 'org.jetbrains:annotations:24.1.0'
+	testImplementation 'org.junit.jupiter:junit-jupiter:5.11.4'
+	testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+tasks.withType(JavaCompile).configureEach {
+	it.options.release = 17
+	it.options.encoding = 'UTF-8'
+}
+
+test {
+	useJUnitPlatform()
+}

@@ -4,6 +4,7 @@ import java.util.BitSet;
 import java.util.IdentityHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 
+import dev.ski.core.terrain.Surface;
 import dev.ski.route.Route;
 import net.minecraft.core.BlockPos;
 import net.minecraft.tags.BlockTags;
@@ -78,7 +79,7 @@ public final class Observations {
 		if (!reused) {
 			height[column] = 0;
 			kind[column] = Route.UNSEEN;
-			surface[column] = (byte) Terrain.Surface.NONE.ordinal();
+			surface[column] = (byte) Surface.NONE.ordinal();
 			if (scan(level, chunk, pos, x, z, column)) valid.set(column);
 		}
 		heights[cell] = height[column];
@@ -132,7 +133,7 @@ public final class Observations {
 				continue;
 			}
 			height[cell] = (float) (y + high);
-			surface[cell] = above.surface != Terrain.Surface.NONE.ordinal() ? above.surface : block.surface;
+			surface[cell] = above.surface != Surface.NONE.ordinal() ? above.surface : block.surface;
 			kind[cell] = trunk || roof < y + 3 ? Route.TREE : Route.OPEN;
 			return reusable;
 		}

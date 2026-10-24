@@ -12,6 +12,8 @@ import java.util.function.IntToDoubleFunction;
 import java.util.function.IntUnaryOperator;
 
 import dev.ski.Ski;
+import dev.ski.core.rider.Forces;
+import dev.ski.core.terrain.Surface;
 import dev.ski.map.MapSurvey;
 import dev.ski.network.AttitudePayload;
 import dev.ski.network.MapAskPayload;
@@ -530,7 +532,7 @@ public final class RideProbe {
 					offZ = player.getZ();
 					offHeight = highest = state.height;
 					offSpeed = state.speed;
-					offClimb = state.climb + Physics.GRAVITY;
+					offClimb = state.climb + Forces.GRAVITY;
 				}
 				highest = Math.max(highest, state.height);
 			} else if (wasFlying) {
@@ -732,7 +734,7 @@ public final class RideProbe {
 			for (int time = 0; time < TOPS; time++) {
 				int top = -1;
 				for (int cell = 0; cell < around.kind.length; cell++) {
-					if (around.kind[cell] == Route.OPEN && Terrain.Surface.values()[around.surface[cell]].skiable() && (top < 0 || around.height[cell] > around.height[top])) {
+					if (around.kind[cell] == Route.OPEN && Surface.values()[around.surface[cell]].skiable() && (top < 0 || around.height[cell] > around.height[top])) {
 						top = cell;
 					}
 				}
@@ -795,7 +797,7 @@ public final class RideProbe {
 		for (int x = (chunkX << 4) - 40; x <= (chunkX << 4) + 40; x++) {
 			for (int z = (chunkZ << 4) - 40; z <= (chunkZ << 4) + 40; z++) {
 				int cell = country.at(x, z);
-				if (country.kind[cell] == Route.OPEN && country.height[cell] > startY && Terrain.Surface.values()[country.surface[cell]].skiable()) {
+				if (country.kind[cell] == Route.OPEN && country.height[cell] > startY && Surface.values()[country.surface[cell]].skiable()) {
 					startX = x;
 					startY = country.height[cell];
 					startZ = z;
@@ -1057,7 +1059,7 @@ public final class RideProbe {
 				if (rowX >= country.fromX && rowZ >= country.fromZ && rowX < country.fromX + country.side && rowZ < country.fromZ + country.side && country.kind[cell] != Route.UNSEEN) {
 					int figure = Math.floorMod(Mth.floor(country.height[cell] / 2), 10);
 					drawn = country.kind[cell] == Route.TREE ? 'T' : country.kind[cell] == Route.WET ? '~'
-							: (char) ((Terrain.Surface.values()[country.surface[cell]].skiable() ? '0' : 'a') + figure);
+							: (char) ((Surface.values()[country.surface[cell]].skiable() ? '0' : 'a') + figure);
 				}
 				for (int i = 0; i < route.size; i++) {
 					if (route.x[i] >= rowX && route.x[i] < rowX + stepX && route.z[i] >= rowZ && route.z[i] < rowZ + stepZ) {

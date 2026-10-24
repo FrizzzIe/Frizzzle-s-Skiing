@@ -2,6 +2,7 @@ package dev.ski.client.fx;
 
 import java.util.Arrays;
 
+import dev.ski.core.terrain.Surface;
 import dev.ski.terrain.Terrain;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -32,8 +33,8 @@ final class TrackSurface {
 			if (state.isAir()) continue;
 			VoxelShape shape = shape(state, level, pos);
 			if (shape.isEmpty()) continue;
-			Terrain.Surface surface = Terrain.surface(state);
-			boolean snow = surface == Terrain.Surface.SNOW || surface == Terrain.Surface.POWDER;
+			Surface surface = Terrain.surface(state);
+			boolean snow = surface == Surface.SNOW || surface == Surface.POWDER;
 			for (int cell = 0; cell < CELLS; cell++) {
 				if ((left & 1 << cell) == 0) continue;
 				double high = shape.max(Direction.Axis.Y, (cell / SIZE + 0.5) / SIZE, (cell % SIZE + 0.5) / SIZE);

@@ -1,5 +1,7 @@
 package dev.ski.rider;
 
+import dev.ski.core.rider.Forces;
+
 import net.minecraft.util.Mth;
 
 /**
@@ -170,7 +172,7 @@ public final class Body {
 		float open = 0;
 		if (air && !Double.isNaN(seen.clear)) {
 			double high = Math.max(0, seen.clear), up = seen.climb - seen.rise;
-			double left = (up + Math.sqrt(up * up + 2 * Physics.GRAVITY * high)) / Physics.GRAVITY;
+			double left = (up + Math.sqrt(up * up + 2 * Forces.GRAVITY * high)) / Forces.GRAVITY;
 			open = (float) Mth.clamp(1 - (left - NEAR) / (FAR - NEAR), 0, 1);
 		}
 		reach += (open - reach) * 0.4F;

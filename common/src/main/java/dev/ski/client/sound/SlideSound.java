@@ -4,6 +4,7 @@ import java.util.IdentityHashMap;
 import java.util.Map;
 
 import dev.ski.client.RiderClient;
+import dev.ski.core.terrain.Surface;
 import dev.ski.rider.RiderState;
 import dev.ski.terrain.Terrain;
 import net.minecraft.client.Minecraft;
@@ -60,7 +61,7 @@ public class SlideSound extends AbstractTickableSoundInstance {
 	}
 
 	/** Sees to it that a skier is heard on the ground that they are on, if it has a sound. */
-	public static void on(Player player, Terrain.Surface surface) {
+	public static void on(Player player, Surface surface) {
 		int ground = ModSounds.ground(surface);
 		if (ground < 0) {
 			return;
@@ -87,7 +88,7 @@ public class SlideSound extends AbstractTickableSoundInstance {
 		y = player.getY();
 		z = player.getZ();
 
-		Terrain.Surface surface = Terrain.surface(player);
+		Surface surface = Terrain.surface(player);
 		float speed = state.rush(1), run = Mth.clamp(speed / FAST, 0, 1);
 		float heard = 0;
 		if (state.skiing && ModSounds.ground(surface) == ground) {
@@ -104,7 +105,7 @@ public class SlideSound extends AbstractTickableSoundInstance {
 			heard *= 0.15F + run * 0.4F;
 			pitch = 0.9F + run * 0.2F;
 		}
-		if (surface == Terrain.Surface.POWDER) {
+		if (surface == Surface.POWDER) {
 			// The skis run in it, out of sight and half out of hearing.
 			pitch *= 0.85F;
 		}

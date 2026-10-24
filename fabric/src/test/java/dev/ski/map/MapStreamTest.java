@@ -9,6 +9,7 @@ import java.util.Queue;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import dev.ski.core.terrain.Surface;
 import dev.ski.network.MapAskPayload;
 import dev.ski.network.MapPartPayload;
 import dev.ski.network.MapPayload;
@@ -16,7 +17,6 @@ import dev.ski.network.MapStreamAskPayload;
 import dev.ski.route.Route;
 import dev.ski.compat.tellus.TellusPrediction;
 import dev.ski.compat.tellus.TellusPredictionTest;
-import dev.ski.terrain.Terrain;
 import io.netty.buffer.Unpooled;
 import net.minecraft.SharedConstants;
 import net.minecraft.network.FriendlyByteBuf;
@@ -56,7 +56,7 @@ class MapStreamTest {
 			Route.Ground ground = new Route.Ground(area.x(), area.z(), area.half() * scale, scale);
 			ground.kind[0] = Route.TREE;
 			ground.height[0] = 217.5F;
-			ground.surface[0] = (byte) Terrain.Surface.ICE.ordinal();
+			ground.surface[0] = (byte) Surface.ICE.ordinal();
 			var generator = new TellusPredictionTest.Gullies();
 			var guess = new TellusPrediction(generator, -64, 320);
 			Queue<Runnable> worker = new ArrayDeque<>(), owner = new ArrayDeque<>();

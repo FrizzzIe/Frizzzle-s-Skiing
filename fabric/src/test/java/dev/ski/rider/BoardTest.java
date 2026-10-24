@@ -2,7 +2,8 @@ package dev.ski.rider;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-import dev.ski.terrain.Terrain;
+import dev.ski.core.rider.Forces;
+import dev.ski.core.terrain.Surface;
 import net.minecraft.util.Mth;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
@@ -33,16 +34,16 @@ class BoardTest {
 		assertTrue(Gear.SKIS.poles && Gear.SKIS.climbs && Gear.SKIS.sidesteps && !Gear.SKIS.across);
 		assertFalse(Gear.BOARD.poles || Gear.BOARD.climbs || Gear.BOARD.sidesteps || !Gear.BOARD.across);
 		assertEquals(Physics.SKIM, Gear.SKIS.skim);
-		assertEquals(Physics.DRAG_TUCK, Gear.SKIS.tuck);
-		for (Terrain.Surface surface : Terrain.Surface.values()) {
+		assertEquals(Forces.DRAG_TUCK, Gear.SKIS.tuck);
+		for (Surface surface : Surface.values()) {
 			assertEquals(surface.drag, Gear.SKIS.drag(surface));
-			assertEquals(surface == Terrain.Surface.POWDER ? 0.95 : surface.drag, Gear.BOARD.drag(surface));
+			assertEquals(surface == Surface.POWDER ? 0.95 : surface.drag, Gear.BOARD.drag(surface));
 		}
 		// A foot gets a board to less than poles get skis to, and more slowly; it is the slower in a tuck, lets go
 		// the sooner, and is held up by water and by powder the more easily.
-		assertEquals(0.12, Terrain.Surface.SNOW.push * Gear.BOARD.push, 1.0E-9);
+		assertEquals(0.12, Surface.SNOW.push * Gear.BOARD.push, 1.0E-9);
 		assertTrue(Gear.BOARD.shove < Gear.SKIS.shove);
-		assertTrue(Gear.BOARD.tuck > Gear.SKIS.tuck && Gear.BOARD.tuck < Physics.DRAG);
+		assertTrue(Gear.BOARD.tuck > Gear.SKIS.tuck && Gear.BOARD.tuck < Forces.DRAG);
 		assertTrue(Gear.BOARD.loose < Gear.SKIS.loose);
 		assertTrue(Gear.BOARD.skim < Gear.SKIS.skim);
 		assertTrue(Gear.BOARD.sink < Gear.SKIS.sink);

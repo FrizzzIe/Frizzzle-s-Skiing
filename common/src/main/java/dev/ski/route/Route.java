@@ -10,13 +10,14 @@ import java.util.stream.IntStream;
 
 import dev.ski.Ski;
 import dev.ski.compat.WorldGenCompat;
+import dev.ski.core.rider.Forces;
+import dev.ski.core.terrain.Surface;
 import dev.ski.map.MapPrediction;
 import dev.ski.network.MapAskPayload;
 import dev.ski.network.MapPayload;
-import dev.ski.rider.Physics;
 import dev.ski.terrain.Observations;
 import dev.ski.terrain.Terrain;
-import dev.ski.terrain.TerrainSource;
+import dev.ski.core.terrain.TerrainSource;
 import org.jetbrains.annotations.Nullable;
 
 import net.minecraft.Util;
@@ -157,7 +158,7 @@ public final class Route {
 
 	/** Open ground, a tree, water, what has not been seen, and trees that were not told apart: ground among them is open, at a price. */
 	public static final byte OPEN = 0, TREE = 1, WET = 2, UNSEEN = 3, WOODED = 4;
-	private static final Terrain.Surface[] SURFACES = Terrain.Surface.values();
+	private static final Surface[] SURFACES = Surface.values();
 
 	/** The eight steps from a cell to one next to it. */
 	static final int[] STEP_X = {-1, -1, -1, 0, 0, 1, 1, 1}, STEP_Z = {-1, 0, 1, -1, 1, -1, 0, 1};
@@ -271,7 +272,7 @@ public final class Route {
 	public final int seen;
 	/** Whether there was a plan for it to go by, and it could not: the skier is far from that, or there is no getting to it. */
 	public final boolean lost;
-	/** Which {@link Terrain.Surface} is under each point. */
+	/** Which {@link Surface} is under each point. */
 	public final byte[] surface;
 	@Nullable
 	private final Ground country;
@@ -304,7 +305,7 @@ public final class Route {
 		// The speed, as the search reckoned it, but along the way as it came out.
 		double energy = speed * speed / 2, length = 0;
 		for (int i = 1; i < size; i++) {
-			Terrain.Surface under = SURFACES[surface[i]];
+			Surface under = SURFACES[surface[i]];
 			double along = Math.hypot(x[i] - x[i - 1], z[i] - z[i - 1]), rise = ground[i] - ground[i - 1];
 			energy = glide(energy, under, along, rise);
 			length += along;
@@ -448,9 +449,9 @@ public final class Route {
 	}
 
 	/** What is left of the energy of a skier, which is half the square of their speed, after sliding on. */
-	private static double glide(double energy, Terrain.Surface surface, double along, double rise) {
+	private static double glide(double energy, Surface surface, double along, double rise) {
 		double speed = Math.sqrt(2 * Math.max(0, energy));
-		return energy - Physics.SLIDE * rise - (surface.friction + Physics.DRAG * surface.drag * speed * speed * speed) * Math.sqrt(along * along + rise * rise);
+		return energy - Forces.SLIDE * rise - (surface.friction + Forces.DRAG * surface.drag * speed * speed * speed) * Math.sqrt(along * along + rise * rise);
 	}
 
 	/**
@@ -754,7 +755,7 @@ public final class Route {
 							continue moving;
 						}
 						double along = (stepX != 0 && stepZ != 0 ? Mth.SQRT_OF_TWO : 1) * scale;
-						Terrain.Surface surface = SURFACES[country.surface[to]];
+						Surface surface = SURFACES[country.surface[to]];
 						costs += along * terrain[to] + FALL * Math.max(0, -rise - scale);
 						double glided = glide(left, surface, along, rise);
 						if (!surface.skiable()) {
@@ -1001,9 +1002,9 @@ public final class Route {
 				above = state;
 				continue;
 			}
-			Terrain.Surface lying = Terrain.surface(above);
+			Surface lying = Terrain.surface(above);
 			height[cell] = (float) (blockY + level(shape));
-			surface[cell] = (byte) (lying != Terrain.Surface.NONE ? lying : Terrain.surface(state)).ordinal();
+			surface[cell] = (byte) (lying != Surface.NONE ? lying : Terrain.surface(state)).ordinal();
 			// A trunk is in the way, and so are branches with no room to stand under them.
 			kind[cell] = trunk || roof < blockY + 3 ? TREE : OPEN;
 			return;
@@ -1038,7 +1039,7 @@ public final class Route {
 		public int sampled, reused;
 		/** How high the top of the ground is, where that has been seen. */
 		public final float[] height;
-		/** What is to be said of each cell as a place to ski, and which {@link Terrain.Surface} it has. */
+		/** What is to be said of each cell as a place to ski, and which {@link Surface} it has. */
 		public final byte[] kind, surface;
 		/** Whether a cell is next to a tree, 1, or next but one, 2. */
 		byte[] near;
@@ -1064,7 +1065,7 @@ public final class Route {
 			this.kind = new byte[side * side];
 			this.surface = new byte[side * side];
 			Arrays.fill(kind, UNSEEN);
-			Arrays.fill(surface, (byte) Terrain.Surface.NONE.ordinal());
+			Arrays.fill(surface, (byte) Surface.NONE.ordinal());
 		}
 
 		/**
@@ -1348,14 +1349,14 @@ public final class Route {
 				// Water, with ice on it where it is cold enough.
 				country.height[cell] = sea;
 				country.kind[cell] = cold ? OPEN : WET;
-				country.surface[cell] = (byte) Terrain.Surface.ICE.ordinal();
+				country.surface[cell] = (byte) Surface.ICE.ordinal();
 				return;
 			}
 			country.height[cell] = (float) high;
 			country.kind[cell] = biome.is(BiomeTags.IS_FOREST) || biome.is(BiomeTags.IS_TAIGA) || biome.is(BiomeTags.IS_JUNGLE) ? WOODED : OPEN;
-			country.surface[cell] = (byte) (cold ? Terrain.Surface.SNOW
-					: !biome.value().hasPrecipitation() || biome.is(BiomeTags.IS_BEACH) || biome.is(Biomes.STONY_PEAKS) || biome.is(Biomes.STONY_SHORE) ? Terrain.Surface.NONE
-							: Terrain.Surface.GRASS).ordinal();
+			country.surface[cell] = (byte) (cold ? Surface.SNOW
+					: !biome.value().hasPrecipitation() || biome.is(BiomeTags.IS_BEACH) || biome.is(Biomes.STONY_PEAKS) || biome.is(Biomes.STONY_SHORE) ? Surface.NONE
+							: Surface.GRASS).ordinal();
 		}
 	}
 

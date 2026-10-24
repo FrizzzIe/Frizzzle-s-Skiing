@@ -3,8 +3,8 @@ package dev.ski.client.map;
 import java.util.ArrayList;
 import java.util.List;
 
+import dev.ski.core.terrain.Surface;
 import dev.ski.network.MapPayload;
-import dev.ski.terrain.Terrain;
 import net.minecraft.util.Mth;
 
 /** CPU-only shaded relief, prepared on the map worker before a texture is uploaded. */
@@ -88,7 +88,7 @@ final class MapRaster {
 	private static final float LINE = 0.8F;
 
 	/** The colour of ground with something on it, as red, green and blue. */
-	private static int colour(Terrain.Surface surface) {
+	private static int colour(Surface surface) {
 		return switch (surface) {
 			case SNOW -> 0xEEF2F6;
 			case POWDER -> 0xDCE7F4;

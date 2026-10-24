@@ -6,19 +6,19 @@ import java.util.HashSet;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import dev.ski.core.terrain.Surface;
 import dev.ski.network.MapAskPayload;
 import dev.ski.network.MapPayload;
 import dev.ski.network.PlanTerrainAskPayload;
 import dev.ski.network.PlanTerrainPayload;
-import dev.ski.terrain.Terrain;
-import dev.ski.terrain.TerrainSource;
+import dev.ski.core.terrain.TerrainSource;
 import io.netty.buffer.Unpooled;
 import net.minecraft.network.FriendlyByteBuf;
 import org.junit.jupiter.api.Test;
 
 class CachedTerrainTest {
 	private static TerrainSource.Sample snow(int x, int z, int scale) {
-		return new TerrainSource.Sample(200 - z / 2F, TerrainSource.Kind.OPEN, Terrain.Surface.SNOW, scale);
+		return new TerrainSource.Sample(200 - z / 2F, TerrainSource.Kind.OPEN, Surface.SNOW, scale);
 	}
 
 	@Test void tiledSamplingVisitsEveryNegativeCoordinateOnceAtAllScales() {
@@ -42,10 +42,10 @@ class CachedTerrainTest {
 		int live = ground.at(0, 0);
 		ground.kind[live] = Route.OPEN;
 		ground.height[live] = 123.125F;
-		ground.cached((x, z, scale) -> new TerrainSource.Sample(333, TerrainSource.Kind.TREE, Terrain.Surface.ICE, 4), () -> false);
+		ground.cached((x, z, scale) -> new TerrainSource.Sample(333, TerrainSource.Kind.TREE, Surface.ICE, 4), () -> false);
 		assertEquals(123.125F, ground.height[live]);
 		for (int cell = 0; cell < ground.kind.length; cell++) if (cell != live) assertEquals(Route.UNSEEN, ground.kind[cell]);
-		boolean[] cached = ground.cached((x, z, scale) -> new TerrainSource.Sample(222, TerrainSource.Kind.TREE, Terrain.Surface.SNOW, 1), () -> false);
+		boolean[] cached = ground.cached((x, z, scale) -> new TerrainSource.Sample(222, TerrainSource.Kind.TREE, Surface.SNOW, 1), () -> false);
 		assertFalse(cached[live]);
 		assertEquals(Route.WOODED, ground.kind[0]);
 	}
@@ -58,7 +58,7 @@ class CachedTerrainTest {
 		Route.Ground server = new Route.Ground(-8, -8, 16, 2);
 		java.util.Arrays.fill(server.kind, Route.OPEN);
 		java.util.Arrays.fill(server.height, 90);
-		java.util.Arrays.fill(server.surface, (byte) Terrain.Surface.GRASS.ordinal());
+		java.util.Arrays.fill(server.surface, (byte) Surface.GRASS.ordinal());
 		ground.fallback(MapPayload.of(server, new boolean[server.kind.length]), saved);
 		assertEquals(123.125F, ground.height[0]);
 		for (int cell = 1; cell < saved.length; cell++) {
@@ -72,7 +72,7 @@ class CachedTerrainTest {
 	@Test void cachedGroundActuallyDrivesThePlannerAndKeepsWaterBlocked() {
 		Route.Ground ground = new Route.Ground(0, 0, 96, 2);
 		ground.cached((x, z, scale) -> z >= 30 && z <= 40 && x < 12
-				? new TerrainSource.Sample(190, TerrainSource.Kind.WET, Terrain.Surface.NONE, 1) : snow(x, z, 1), () -> false);
+				? new TerrainSource.Sample(190, TerrainSource.Kind.WET, Surface.NONE, 1) : snow(x, z, 1), () -> false);
 		Route route = Route.find(ground, 0, 200, 0, 0, null, Route.Wish.to(Route.GENTLE, 0, 80));
 		assertNotNull(route);
 		assertFalse(route.lost);
@@ -99,7 +99,7 @@ class CachedTerrainTest {
 	@Test void cachedSurfaceBitsAndRouteTerrainPacketRoundTrip() {
 		Route.Ground ground = new Route.Ground(-19, -7, 32, 2);
 		boolean[] cached = ground.cached((x, z, scale) -> new TerrainSource.Sample(-60.25F, TerrainSource.Kind.OPEN,
-				Terrain.Surface.values()[Math.floorMod(x, 5)], 1), () -> false);
+				Surface.values()[Math.floorMod(x, 5)], 1), () -> false);
 		MapPayload map = MapPayload.of(ground, new boolean[cached.length], cached);
 		FriendlyByteBuf buffer = new FriendlyByteBuf(Unpooled.buffer());
 		try {
