@@ -1,4 +1,4 @@
-package dev.ski.route;
+package dev.ski.core.route;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -7,9 +7,8 @@ import java.util.Comparator;
 import java.util.PriorityQueue;
 
 import dev.ski.core.terrain.Surface;
-import dev.ski.route.Route.Ground;
-import dev.ski.route.Route.Mode;
-import dev.ski.route.Route.Wish;
+import dev.ski.core.route.Route.Mode;
+import dev.ski.core.route.Route.Wish;
 
 /** Direction- and speed-aware, bounded multi-label planning for the two optional route profiles. */
 final class RouteProfiles {
@@ -19,9 +18,9 @@ final class RouteProfiles {
 	private static final int[] HEADINGS = new int[40];
 	static {
 		for (int a = 0; a < 40; a++) {
-			HEADINGS[a] = Math.floorMod((int) Math.round(Math.atan2(Route.MOVE_Z[a], Route.MOVE_X[a]) * 8 / Math.PI), 16);
+			HEADINGS[a] = Math.floorMod((int) Math.round(Math.atan2(RouteFinder.MOVE_Z[a], RouteFinder.MOVE_X[a]) * 8 / Math.PI), 16);
 			for (int b = 0; b < 40; b++) ANGLES[a][b] = Math.acos(Math.max(-1, Math.min(1,
-					Route.MOVE_X[a] * Route.MOVE_X[b] + Route.MOVE_Z[a] * Route.MOVE_Z[b])));
+					RouteFinder.MOVE_X[a] * RouteFinder.MOVE_X[b] + RouteFinder.MOVE_Z[a] * RouteFinder.MOVE_Z[b])));
 		}
 	}
 
@@ -68,24 +67,24 @@ final class RouteProfiles {
 			double worth = (safe ? drop : 0.6 * drop + 0.20 * outward) - at.cost;
 			if (drop >= 6 && at.length >= 24 && worth > best) { best = worth; end = at; }
 			int atX = at.cell % ground.side, atZ = at.cell / ground.side;
-			for (int move = 0; move < Route.STEPS.length; move++) {
-				int toX = atX + Route.MOVE_CELL_X[move], toZ = atZ + Route.MOVE_CELL_Z[move];
+			for (int move = 0; move < RouteFinder.STEPS.length; move++) {
+				int toX = atX + RouteFinder.MOVE_CELL_X[move], toZ = atZ + RouteFinder.MOVE_CELL_Z[move];
 				if (toX < 0 || toZ < 0 || toX >= ground.side || toZ >= ground.side) continue;
 				int to = toX + toZ * ground.side;
 				if (to == start || !open(ground.kind[to])) continue;
-				double length = Route.MOVE_LENGTH[move] * scale;
+				double length = RouteFinder.MOVE_LENGTH[move] * scale;
 				double angle = at.move < 0 ? 0 : ANGLES[at.move][move];
 				if (angle > Math.PI * 0.76 || at.motion.air > 0 && angle > 0.08) continue;
-				double span = at.move < 0 ? length : (length + Route.MOVE_LENGTH[at.move] * scale) / 2;
+				double span = at.move < 0 ? length : (length + RouteFinder.MOVE_LENGTH[at.move] * scale) / 2;
 				motion.set(at.motion);
 				motion.turn(angle / span, SURFACES[ground.surface[at.cell]], ground.steep[at.cell]);
 				double extra = (safe ? 8 : 1.5) * angle * angle / span + (safe ? 0.3 : 0.08) * angle;
 				int previous = at.cell;
 				boolean valid = true;
-				for (byte step : Route.STEPS[move]) {
-					int cell = previous + Route.STEP_X[step] + Route.STEP_Z[step] * ground.side;
+				for (byte step : RouteFinder.STEPS[move]) {
+					int cell = previous + RouteFinder.STEP_X[step] + RouteFinder.STEP_Z[step] * ground.side;
 					if (!step(ground, previous, cell)) { valid = false; break; }
-					double along = length / Route.STEPS[move].length, rise = ground.height[cell] - ground.height[previous];
+					double along = length / RouteFinder.STEPS[move].length, rise = ground.height[cell] - ground.height[previous];
 					double slope = slope(ground, cell, move), before = slope(ground, previous, move);
 					Surface surface = SURFACES[ground.surface[cell]];
 					motion.advance(along, rise, before, slope, surface, scale);
@@ -166,7 +165,7 @@ final class RouteProfiles {
 	private static double distance(Ground g, int a, int b) { return Math.hypot(a % g.side - b % g.side, a / g.side - b / g.side) * g.scale; }
 	private static double worldX(Ground g, int cell) { return g.fromX + (cell % g.side + 0.5) * g.scale; }
 	private static double worldZ(Ground g, int cell) { return g.fromZ + (cell / g.side + 0.5) * g.scale; }
-	private static double slope(Ground g, int cell, int move) { return g.gradX[cell] * Route.MOVE_X[move] + g.gradZ[cell] * Route.MOVE_Z[move]; }
+	private static double slope(Ground g, int cell, int move) { return g.gradX[cell] * RouteFinder.MOVE_X[move] + g.gradZ[cell] * RouteFinder.MOVE_Z[move]; }
 	private static boolean open(byte kind) { return kind == Route.OPEN || kind == Route.WOODED; }
 
 	private static boolean step(Ground g, int from, int to) {
@@ -200,8 +199,8 @@ final class RouteProfiles {
 			double x = worldX(g, a), z = worldZ(g, a), toX = worldX(g, b), toZ = worldZ(g, b);
 			// A slanted grid move may need its staircase to avoid a corner obstacle.
 			if (clear(g, x, z, toX, toZ)) append(points, x, z, toX, toZ);
-			else for (byte step : Route.STEPS[labels.get(i + 1).move]) {
-				int next = a + Route.STEP_X[step] + Route.STEP_Z[step] * g.side;
+			else for (byte step : RouteFinder.STEPS[labels.get(i + 1).move]) {
+				int next = a + RouteFinder.STEP_X[step] + RouteFinder.STEP_Z[step] * g.side;
 				append(points, worldX(g, a), worldZ(g, a), worldX(g, next), worldZ(g, next));
 				a = next;
 			}

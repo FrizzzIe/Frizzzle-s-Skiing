@@ -6,6 +6,9 @@ import java.util.HashSet;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import dev.ski.core.route.Ground;
+import dev.ski.core.route.Route;
+import dev.ski.core.route.RouteFinder;
 import dev.ski.core.terrain.Surface;
 import dev.ski.network.MapAskPayload;
 import dev.ski.network.MapPayload;
@@ -23,7 +26,7 @@ class CachedTerrainTest {
 
 	@Test void tiledSamplingVisitsEveryNegativeCoordinateOnceAtAllScales() {
 		for (int scale : new int[] {1, 2, 4, 8, 16, 32}) {
-			Route.Ground ground = new Route.Ground(-37, -63, 32 * scale, scale);
+			Ground ground = new Ground(-37, -63, 32 * scale, scale);
 			Set<String> points = new HashSet<>();
 			boolean[] cached = ground.cached((x, z, s) -> {
 				assertTrue(points.add(x + ":" + z));
@@ -38,7 +41,7 @@ class CachedTerrainTest {
 	}
 
 	@Test void liveSamplesWinAndCoarserOrMissingColumnsStayUnknown() {
-		Route.Ground ground = new Route.Ground(0, 0, 8, 2);
+		Ground ground = new Ground(0, 0, 8, 2);
 		int live = ground.at(0, 0);
 		ground.kind[live] = Route.OPEN;
 		ground.height[live] = 123.125F;
@@ -51,29 +54,29 @@ class CachedTerrainTest {
 	}
 
 	@Test void serverPredictionFillsGapsAndLiveServerDataRefreshesSavedColumns() {
-		Route.Ground ground = new Route.Ground(-8, -8, 16, 2);
+		Ground ground = new Ground(-8, -8, 16, 2);
 		ground.height[0] = 123.125F;
 		ground.kind[0] = Route.OPEN;
 		boolean[] saved = ground.cached((x, z, scale) -> x < -8 ? snow(x, z, 1) : null, () -> false);
-		Route.Ground server = new Route.Ground(-8, -8, 16, 2);
+		Ground server = new Ground(-8, -8, 16, 2);
 		java.util.Arrays.fill(server.kind, Route.OPEN);
 		java.util.Arrays.fill(server.height, 90);
 		java.util.Arrays.fill(server.surface, (byte) Surface.GRASS.ordinal());
-		ground.fallback(MapPayload.of(server, new boolean[server.kind.length]), saved);
+		RemoteSearch.fill(ground, MapPayload.of(server, new boolean[server.kind.length]), saved);
 		assertEquals(123.125F, ground.height[0]);
 		for (int cell = 1; cell < saved.length; cell++) {
 			assertEquals(saved[cell] ? 200 - (ground.fromZ + cell / ground.side * 2 + 1) / 2F : 90, ground.height[cell]);
 		}
-		ground.fallback(MapPayload.of(server), saved);
+		RemoteSearch.fill(ground, MapPayload.of(server), saved);
 		assertEquals(123.125F, ground.height[0]);
 		for (int cell = 1; cell < saved.length; cell++) if (saved[cell]) assertEquals(90, ground.height[cell]);
 	}
 
 	@Test void cachedGroundActuallyDrivesThePlannerAndKeepsWaterBlocked() {
-		Route.Ground ground = new Route.Ground(0, 0, 96, 2);
+		Ground ground = new Ground(0, 0, 96, 2);
 		ground.cached((x, z, scale) -> z >= 30 && z <= 40 && x < 12
 				? new TerrainSource.Sample(190, TerrainSource.Kind.WET, Surface.NONE, 1) : snow(x, z, 1), () -> false);
-		Route route = Route.find(ground, 0, 200, 0, 0, null, Route.Wish.to(Route.GENTLE, 0, 80));
+		Route route = RouteFinder.find(ground, 0, 200, 0, 0, null, Route.Wish.to(Route.GENTLE, 0, 80));
 		assertNotNull(route);
 		assertFalse(route.lost);
 		for (int point = 0; point < route.size; point++) assertNotEquals(Route.WET, ground.kind[ground.at(route.x[point], route.z[point])]);
@@ -86,10 +89,10 @@ class CachedTerrainTest {
 			public Sample at(int x, int z, int scale) { reads.incrementAndGet(); return snow(x, z, 1); }
 			public void close() { closes.incrementAndGet(); }
 		};
-		Route.Ground ground = new Route.Ground(0, 0, 16, 2);
+		Ground ground = new Ground(0, 0, 16, 2);
 		ground.cached(source, () -> true);
 		assertEquals(0, reads.get());
-		Route.RemoteSearch job = new Route.RemoteSearch(-33, 200, -17, 0, 4096, Route.Wish.down(Route.GENTLE), source);
+		RemoteSearch job = new RemoteSearch(-33, 200, -17, 0, 4096, Route.Wish.down(Route.GENTLE), source);
 		assertEquals(513, 2 * job.area().half() + 1);
 		assertEquals(16, job.area().scale());
 		job.cancel(); job.cancel();
@@ -97,7 +100,7 @@ class CachedTerrainTest {
 	}
 
 	@Test void cachedSurfaceBitsAndRouteTerrainPacketRoundTrip() {
-		Route.Ground ground = new Route.Ground(-19, -7, 32, 2);
+		Ground ground = new Ground(-19, -7, 32, 2);
 		boolean[] cached = ground.cached((x, z, scale) -> new TerrainSource.Sample(-60.25F, TerrainSource.Kind.OPEN,
 				Surface.values()[Math.floorMod(x, 5)], 1), () -> false);
 		MapPayload map = MapPayload.of(ground, new boolean[cached.length], cached);

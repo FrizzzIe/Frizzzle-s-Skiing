@@ -9,13 +9,13 @@ import java.util.Arrays;
 import java.util.Properties;
 import java.util.StringJoiner;
 
+import dev.ski.core.route.Route;
 import org.jetbrains.annotations.Nullable;
 
 import dev.ski.Ski;
 import dev.ski.client.input.Radio;
 import dev.ski.rider.Physics;
 import dev.ski.rider.Wall;
-import dev.ski.route.Route;
 import net.minecraft.util.Mth;
 
 /** What a player has set for themselves, kept in a file between one time that the game is played and the next. */

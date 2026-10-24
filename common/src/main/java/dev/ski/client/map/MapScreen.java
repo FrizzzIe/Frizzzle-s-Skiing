@@ -3,13 +3,13 @@ package dev.ski.client.map;
 import java.util.ArrayList;
 import java.util.List;
 
+import dev.ski.core.route.Route;
 import org.jetbrains.annotations.Nullable;
 import org.lwjgl.glfw.GLFW;
 
 import dev.ski.client.config.ClientConfig;
 import dev.ski.client.guide.RouteGuide;
 import dev.ski.network.MapAskPayload;
-import dev.ski.route.Route;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;

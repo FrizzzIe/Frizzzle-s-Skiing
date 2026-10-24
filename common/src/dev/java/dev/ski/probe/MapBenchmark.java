@@ -3,15 +3,17 @@ package dev.ski.probe;
 import java.util.Arrays;
 import java.util.Locale;
 import dev.ski.Ski;
-import dev.ski.route.Route;
+import dev.ski.core.route.Ground;
+import dev.ski.core.route.Guess;
+import dev.ski.core.route.Route;
 
 /** Opt-in development measurement against the previous per-cell prediction, using the same world noise. */
 public final class MapBenchmark {
 	private MapBenchmark() {}
 
-	public static void compare(Route.Ground observed, Route.Guess guess) {
+	public static void compare(Ground observed, Guess guess) {
 		long[] before = new long[5], after = new long[5];
-		Route.Ground reference = null, preview = null;
+		Ground reference = null, preview = null;
 		for (int run = -2; run < before.length; run++) {
 			reference = copy(observed);
 			preview = copy(observed);
@@ -50,9 +52,9 @@ public final class MapBenchmark {
 				count == 0 ? 0 : sum / count, count == 0 ? 0 : errors[(count - 1) * 95 / 100], count == 0 ? 0 : errors[count - 1], categories, coverage));
 	}
 
-	private static Route.Ground copy(Route.Ground country) {
+	private static Ground copy(Ground country) {
 		int reach = country.side / 2 * country.scale;
-		Route.Ground copy = new Route.Ground(country.fromX + reach + country.scale / 2,
+		Ground copy = new Ground(country.fromX + reach + country.scale / 2,
 				country.fromZ + reach + country.scale / 2, reach, country.scale);
 		System.arraycopy(country.height, 0, copy.height, 0, country.height.length);
 		System.arraycopy(country.kind, 0, copy.kind, 0, country.kind.length);

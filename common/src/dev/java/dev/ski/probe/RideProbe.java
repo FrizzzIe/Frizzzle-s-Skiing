@@ -13,6 +13,10 @@ import java.util.function.IntUnaryOperator;
 
 import dev.ski.Ski;
 import dev.ski.core.rider.Forces;
+import dev.ski.core.route.Ground;
+import dev.ski.core.route.Guess;
+import dev.ski.core.route.Route;
+import dev.ski.core.route.RouteFinder;
 import dev.ski.core.terrain.Surface;
 import dev.ski.map.MapSurvey;
 import dev.ski.network.AttitudePayload;
@@ -24,8 +28,11 @@ import dev.ski.rider.Attitude;
 import dev.ski.rider.GearItem;
 import dev.ski.rider.Physics;
 import dev.ski.rider.RiderState;
-import dev.ski.route.Route;
+import dev.ski.route.Planner;
+import dev.ski.route.Search;
+import dev.ski.terrain.Guesses;
 import dev.ski.terrain.Terrain;
+import dev.ski.terrain.WorldGround;
 import org.joml.Quaternionf;
 
 import org.spongepowered.asm.mixin.MixinEnvironment;
@@ -687,8 +694,8 @@ public final class RideProbe {
 		to(level, "on that, to 40 across and 100 down it", COUNTRY_X + 0.5, Y, COUNTRY_Z + 2.5, COUNTRY_X + 40.5, COUNTRY_Z + 100.5, true);
 		to(level, "on that, from the flat at the foot of it back to the top", COUNTRY_X + 0.5, Y - 60, COUNTRY_Z + 150.5, COUNTRY_X + 0.5, COUNTRY_Z + 2.5, false);
 		to(level, "on that, to a place that is off it, 300 across", COUNTRY_X + 0.5, Y, COUNTRY_Z + 2.5, COUNTRY_X + 300.5, COUNTRY_Z + 60.5, false);
-		Route.Ground wide = new Route.Ground(COUNTRY_X, COUNTRY_Z + 80, MapAskPayload.HALF_MOST, 1);
-		wide.survey(level, Long.MAX_VALUE);
+		Ground wide = new Ground(COUNTRY_X, COUNTRY_Z + 80, MapAskPayload.HALF_MOST, 1);
+		WorldGround.survey(wide, level, Long.MAX_VALUE);
 		mapped("that, and what is around it", wide);
 		mapSurvey(level, wide);
 		country(level, "the same, with a belt of trees across it at 50 that has a gap from x 20 to 27", slope,
@@ -726,9 +733,9 @@ public final class RideProbe {
 
 		// And from the tops of the highest ground for a long way around, as far as that can be told without going to look:
 		// with no more of the world there than a server keeps about a player who cannot see far.
-		Route.Guess guess = Route.Guess.of(level);
+		Guess guess = Guesses.of(level);
 		if (guess != null) {
-			Route.Ground around = new Route.Ground(0, 0, Route.REACH_MOST, 32);
+			Ground around = new Ground(0, 0, Route.REACH_MOST, 32);
 			around.guess(guess);
 			mapped("the country for " + Route.REACH_MOST + " around, as it is told without going to look", around);
 			for (int time = 0; time < TOPS; time++) {
@@ -790,8 +797,8 @@ public final class RideProbe {
 			}
 		}
 		// From the highest place around that is open and that skis slide on.
-		Route.Ground country = new Route.Ground(chunkX << 4, chunkZ << 4, Route.REACH, 1);
-		country.survey(level, Long.MAX_VALUE);
+		Ground country = new Ground(chunkX << 4, chunkZ << 4, Route.REACH, 1);
+		WorldGround.survey(country, level, Long.MAX_VALUE);
 		int startX = 0, startZ = 0;
 		float startY = Float.NEGATIVE_INFINITY;
 		for (int x = (chunkX << 4) - 40; x <= (chunkX << 4) + 40; x++) {
@@ -812,14 +819,14 @@ public final class RideProbe {
 
 	/** The way down from a place as a server plans it, and as the client that asked for it then has it. */
 	private static Route planned(ServerLevel level, double x, double y, double z, int reach) {
-		Route.Ground country = Route.Ground.far(x, z, reach);
-		country.survey(level, Long.MAX_VALUE);
-		Route.Guess guess = Route.Guess.of(level);
+		Ground country = Ground.far(x, z, reach);
+		WorldGround.survey(country, level, Long.MAX_VALUE);
+		Guess guess = Guesses.of(level);
 		if (guess != null) {
 			country.guess(guess);
 		}
 		FriendlyByteBuf buffer = new FriendlyByteBuf(Unpooled.buffer());
-		WayPayload.CODEC.encode(buffer, WayPayload.of(Route.find(country, x, y, z, 0, null, DOWN)));
+		WayPayload.CODEC.encode(buffer, WayPayload.of(RouteFinder.find(country, x, y, z, 0, null, DOWN)));
 		return WayPayload.CODEC.decode(buffer).route();
 	}
 
@@ -830,12 +837,12 @@ public final class RideProbe {
 	 */
 	private static void far(ServerLevel level, String name, double x, double y, double z) {
 		Ski.LOGGER.info("[probe] ---- way down, planned: {} ----", name);
-		Route.Guess guess = Route.Guess.of(level);
+		Guess guess = Guesses.of(level);
 		Route direct = null;
 		for (int reach : new int[] {512, 1024, 2048, 4096}) {
 			long before = System.nanoTime();
-			Route.Ground country = Route.Ground.far(x, z, reach);
-			country.survey(level, Long.MAX_VALUE);
+			Ground country = Ground.far(x, z, reach);
+			WorldGround.survey(country, level, Long.MAX_VALUE);
 			long surveyed = System.nanoTime();
 			int seen = 0, unknown = 0;
 			for (byte kind : country.kind) {
@@ -848,7 +855,7 @@ public final class RideProbe {
 			for (byte kind : country.kind) {
 				unknown += kind == Route.UNSEEN ? 1 : 0;
 			}
-			Route plan = Route.find(country, x, y, z, 0, null, DOWN);
+			Route plan = RouteFinder.find(country, x, y, z, 0, null, DOWN);
 			long found = System.nanoTime();
 			if (reach == FAR) {
 				direct = plan;
@@ -862,7 +869,7 @@ public final class RideProbe {
 		// As a server that has a game to run meanwhile plans it: a little of the country at a time, and the rest elsewhere.
 		ArrayDeque<Runnable> later = new ArrayDeque<>();
 		long began = System.nanoTime();
-		CompletableFuture<Route> planning = Route.plan(level, x, y, z, 0, FAR, DOWN, later::add);
+		CompletableFuture<Route> planning = Planner.plan(level, x, y, z, 0, FAR, DOWN, later::add);
 		int looks = 1;
 		while (!planning.isDone()) {
 			Runnable next = later.poll();
@@ -910,7 +917,7 @@ public final class RideProbe {
 				}
 			}
 			long before = System.nanoTime();
-			Route.Search search = new Route.Search(atX, atY, atZ, 0, FAR, plan, DOWN);
+			Search search = new Search(atX, atY, atZ, 0, FAR, plan, DOWN);
 			while (!search.look(level, 1_000_000_000L)) {
 				Thread.onSpinWait();
 			}
@@ -972,7 +979,7 @@ public final class RideProbe {
 		double sum = 0, off = 0, most = 0;
 		int there = 0;
 		for (int i = 0; i < first.size; i++) {
-			float real = Route.ground(level, first.x[i], first.z[i]);
+			float real = WorldGround.height(level, first.x[i], first.z[i]);
 			if (!Float.isNaN(real)) {
 				sum += first.ground[i] - real;
 				off += Math.abs(first.ground[i] - real);
@@ -986,20 +993,20 @@ public final class RideProbe {
 
 	private static void way(ServerLevel level, String name, double x, double y, double z) {
 		Route route = null;
-		Route.Ground country = null;
+		Ground country = null;
 		long survey = 0, search = 0;
 		// A few times over, for the time that it takes once it has been done before.
 		for (int time = 0; time < 4; time++) {
 			long before = System.nanoTime();
-			country = new Route.Ground(Mth.floor(x), Mth.floor(z), Route.REACH, 1);
-			country.survey(level, Long.MAX_VALUE);
+			country = new Ground(Mth.floor(x), Mth.floor(z), Route.REACH, 1);
+			WorldGround.survey(country, level, Long.MAX_VALUE);
 			long between = System.nanoTime();
-			route = Route.find(country, x, y, z, 0, null, DOWN);
+			route = RouteFinder.find(country, x, y, z, 0, null, DOWN);
 			survey = between - before;
 			search = System.nanoTime() - between;
 		}
 		// And as a game that is being played finds it: a little of the country at a time, and the rest elsewhere.
-		Route.Search piecemeal = new Route.Search(x, y, z, 0, Route.REACH, null, DOWN);
+		Search piecemeal = new Search(x, y, z, 0, Route.REACH, null, DOWN);
 		int looks = 1;
 		long began = System.nanoTime(), longest = 0;
 		for (long before = began; !piecemeal.look(level, 2_000_000); looks++) {
@@ -1040,7 +1047,7 @@ public final class RideProbe {
 	}
 
 	/** Draws a way from above: a figure for the height of the ground, a letter where skis do not slide on it, and # for the way. */
-	private static void drawn(Route.Ground country, Route route, double x, double z) {
+	private static void drawn(Ground country, Route route, double x, double z) {
 		int fromX = Integer.MAX_VALUE, toX = Integer.MIN_VALUE, fromZ = Integer.MAX_VALUE, toZ = Integer.MIN_VALUE;
 		for (int i = 0; i < route.size; i++) {
 			fromX = Math.min(fromX, Mth.floor(route.x[i]) - 12);
@@ -1130,10 +1137,10 @@ public final class RideProbe {
 
 	/** Looks for the way from a place to another that was picked out, which need not be down from it, and sends a skier along it if that is asked for. */
 	private static void to(ServerLevel level, String name, double x, double y, double z, double toX, double toZ, boolean follow) {
-		Route.Ground country = new Route.Ground(Mth.floor(x), Mth.floor(z), Route.REACH, 1);
-		country.survey(level, Long.MAX_VALUE);
+		Ground country = new Ground(Mth.floor(x), Mth.floor(z), Route.REACH, 1);
+		WorldGround.survey(country, level, Long.MAX_VALUE);
 		long before = System.nanoTime();
-		Route route = Route.find(country, x, y, z, 0, null, Route.Wish.to(Route.GENTLE, toX, toZ));
+		Route route = RouteFinder.find(country, x, y, z, 0, null, Route.Wish.to(Route.GENTLE, toX, toZ));
 		Ski.LOGGER.info("[probe] ---- way to a place: {} ----", name);
 		Ski.LOGGER.info("[probe] looked for the way in {} ms", String.format("%.1f", (System.nanoTime() - before) / 1.0E6));
 		if (route == null) {
@@ -1160,7 +1167,7 @@ public final class RideProbe {
 	}
 
 	/** Verify sliced sampling and that prediction preserves the actual observations. */
-	private static void mapSurvey(ServerLevel level, Route.Ground country) {
+	private static void mapSurvey(ServerLevel level, Ground country) {
 		ObservationBenchmark.verify(level, country);
 		MapAskPayload asked = new MapAskPayload(country.fromX + country.side / 2 * country.scale + country.scale / 2,
 				country.fromZ + country.side / 2 * country.scale + country.scale / 2, country.scale, country.side / 2);
@@ -1204,7 +1211,7 @@ public final class RideProbe {
 	}
 
 	/** The map of a country as a player who asked for it is sent it, and has it. */
-	private static void mapped(String name, Route.Ground country) {
+	private static void mapped(String name, Ground country) {
 		MapPayload map = MapPayload.of(country);
 		FriendlyByteBuf buffer = new FriendlyByteBuf(Unpooled.buffer());
 		MapPayload.CODEC.encode(buffer, map);

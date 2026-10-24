@@ -1,7 +1,9 @@
-package dev.ski.map;
+package dev.ski.core.map;
 
 import java.util.stream.IntStream;
-import dev.ski.route.Route;
+
+import dev.ski.core.route.Ground;
+import dev.ski.core.route.Route;
 
 /** Map-only previews of unexplored ground. Actual observations and route planning retain their resolution. */
 public final class MapPrediction {
@@ -9,12 +11,12 @@ public final class MapPrediction {
 
 	@FunctionalInterface
 	public interface Sampler {
-		void at(Route.Ground country, int cell, int x, int z);
+		void at(Ground country, int cell, int x, int z);
 	}
 
 	private MapPrediction() {}
 
-	public static void fill(Route.Ground country, Sampler sampler) {
+	public static void fill(Ground country, Sampler sampler) {
 		boolean missing = false;
 		for (byte kind : country.kind) {
 			if (kind == Route.UNSEEN) {
@@ -31,7 +33,7 @@ public final class MapPrediction {
 		int firstX = Math.floorDiv(country.fromX + country.scale / 2 - PREVIEW_SCALE / 2, PREVIEW_SCALE) * PREVIEW_SCALE + PREVIEW_SCALE / 2 - PREVIEW_SCALE;
 		int firstZ = Math.floorDiv(country.fromZ + country.scale / 2 - PREVIEW_SCALE / 2, PREVIEW_SCALE) * PREVIEW_SCALE + PREVIEW_SCALE / 2 - PREVIEW_SCALE;
 		int half = (int) Math.ceil((country.side * country.scale + 3.0 * PREVIEW_SCALE) / (2 * PREVIEW_SCALE));
-		Route.Ground preview = new Route.Ground(firstX + half * PREVIEW_SCALE, firstZ + half * PREVIEW_SCALE, half * PREVIEW_SCALE, PREVIEW_SCALE);
+		Ground preview = new Ground(firstX + half * PREVIEW_SCALE, firstZ + half * PREVIEW_SCALE, half * PREVIEW_SCALE, PREVIEW_SCALE);
 		predict(preview, sampler);
 		IntStream.range(0, country.side).parallel().forEach(z -> {
 			for (int x = 0; x < country.side; x++) {
@@ -52,7 +54,7 @@ public final class MapPrediction {
 		});
 	}
 
-	private static void predict(Route.Ground country, Sampler sampler) {
+	private static void predict(Ground country, Sampler sampler) {
 		IntStream.range(0, country.side).parallel().forEach(z -> {
 			for (int x = 0; x < country.side; x++) {
 				int cell = x + z * country.side;
@@ -62,7 +64,7 @@ public final class MapPrediction {
 		});
 	}
 
-	private static boolean homogeneous(Route.Ground country, int x, int z) {
+	private static boolean homogeneous(Ground country, int x, int z) {
 		int cx = Math.floorDiv(x - country.fromX - country.scale / 2, country.scale);
 		int cz = Math.floorDiv(z - country.fromZ - country.scale / 2, country.scale);
 		int cell = cx + cz * country.side, east = cell + 1, south = cell + country.side, southeast = south + 1;

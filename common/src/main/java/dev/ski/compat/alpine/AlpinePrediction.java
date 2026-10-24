@@ -4,8 +4,10 @@ import java.lang.reflect.Method;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import dev.ski.Ski;
+import dev.ski.core.route.Ground;
+import dev.ski.core.route.Guess;
+import dev.ski.core.route.Route;
 import dev.ski.core.terrain.Surface;
-import dev.ski.route.Route;
 import org.jetbrains.annotations.Nullable;
 
 import net.minecraft.core.BlockPos;
@@ -19,7 +21,7 @@ import net.minecraft.world.level.chunk.ChunkGenerator;
 import net.minecraft.world.level.levelgen.RandomState;
 
 /** Optional bridge to the seed-bound model used by Alpine's predictable terrain and glaciers. */
-public final class AlpinePrediction extends Route.Guess {
+public final class AlpinePrediction extends Guess {
 	private static final String BIOMES = "dev.nano.alpine.world.AlpineBiomeSource";
 	private final Object terrain;
 	private final Method sample, height, cover, column, columnCover, waterLevel, snowLayers, snowfall, forestFactor;
@@ -89,13 +91,13 @@ public final class AlpinePrediction extends Route.Guess {
 	}
 
 	@Override
-	public void map(Route.Ground country) {
+	public void map(Ground country) {
 		// Preserve the requested resolution, including one-block gullies, instead of interpolating a preview.
 		country.guess(this);
 	}
 
 	@Override
-	public void at(Route.Ground country, int cell, int x, int z) {
+	public void at(Ground country, int cell, int x, int z) {
 		if (failed.get() || country.kind[cell] != Route.UNSEEN) return;
 		try {
 			Object point = sample.invoke(terrain, (double) x, (double) z, true);

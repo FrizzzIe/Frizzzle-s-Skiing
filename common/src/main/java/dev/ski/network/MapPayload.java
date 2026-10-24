@@ -3,8 +3,9 @@ package dev.ski.network;
 import java.util.Arrays;
 
 import dev.ski.Ski;
+import dev.ski.core.route.Ground;
+import dev.ski.core.route.Route;
 import dev.ski.core.terrain.Surface;
-import dev.ski.route.Route;
 import org.jetbrains.annotations.Nullable;
 
 import io.netty.handler.codec.DecoderException;
@@ -91,15 +92,15 @@ public record MapPayload(int fromX, int fromZ, int scale, int side, short[] heig
 	}
 
 	/** The map of a country that has been made out. */
-	public static MapPayload of(Route.Ground country) {
+	public static MapPayload of(Ground country) {
 		return of(country, null);
 	}
 
-	public static MapPayload of(Route.Ground country, boolean[] observed) {
+	public static MapPayload of(Ground country, boolean[] observed) {
 		return of(country, observed, null);
 	}
 
-	public static MapPayload of(Route.Ground country, boolean[] observed, boolean[] cached) {
+	public static MapPayload of(Ground country, boolean[] observed, boolean[] cached) {
 		MapPayload map = new MapPayload(country.fromX, country.fromZ, country.scale, country.side);
 		for (int cell = 0; cell < map.height.length; cell++) {
 			// What has not been seen is put down as no higher or lower than what is next to it, which is the least to send.
@@ -114,7 +115,7 @@ public record MapPayload(int fromX, int fromZ, int scale, int side, short[] heig
 
 	/** Copies a finished chunk while the world thread still owns the survey; no mutable arrays escape. */
 	@Nullable
-	public static MapPayload ofChunk(Route.Ground country, int chunkX, int chunkZ) {
+	public static MapPayload ofChunk(Ground country, int chunkX, int chunkZ) {
 		int scale = country.scale;
 		int firstX = Math.max(0, Math.floorDiv((chunkX << 4) - country.fromX - scale / 2 + scale - 1, scale));
 		int firstZ = Math.max(0, Math.floorDiv((chunkZ << 4) - country.fromZ - scale / 2 + scale - 1, scale));
@@ -139,7 +140,7 @@ public record MapPayload(int fromX, int fromZ, int scale, int side, short[] heig
 	}
 
 	/** Copies only a completed rectangle; square padding remains unknown. */
-	public static MapPayload ofRegion(Route.Ground ground, boolean[] observed, int x0, int z0, int width, int height) {
+	public static MapPayload ofRegion(Ground ground, boolean[] observed, int x0, int z0, int width, int height) {
 		int side = Math.max(width, height);
 		MapPayload map = new MapPayload(ground.fromX + x0 * ground.scale, ground.fromZ + z0 * ground.scale, ground.scale, side);
 		Arrays.fill(map.land, (byte) Route.UNSEEN);

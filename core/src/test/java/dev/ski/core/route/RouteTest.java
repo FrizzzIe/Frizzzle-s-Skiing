@@ -1,4 +1,4 @@
-package dev.ski.route;
+package dev.ski.core.route;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -17,8 +17,8 @@ import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 class RouteTest {
 
 	record Case(String name, int reach, int scale, int terrain, double speed, Route.Wish wish, int planKind) {
-		Route.Ground ground() {
-			Route.Ground ground = new Route.Ground(-37, 19, reach, scale);
+		Ground ground() {
+			Ground ground = new Ground(-37, 19, reach, scale);
 			Random random = new Random(731L + terrain);
 			for (int cell = 0; cell < ground.height.length; cell++) {
 				int x = cell % ground.side - ground.side / 2, z = cell / ground.side - ground.side / 2;
@@ -42,8 +42,8 @@ class RouteTest {
 		}
 
 		Route route() {
-			Route.Ground ground = ground();
-			return Route.find(ground, -36.5, ground.height[ground.at(-36.5, 19.5)], 19.5, speed, plan(), wish);
+			Ground ground = ground();
+			return RouteFinder.find(ground, -36.5, ground.height[ground.at(-36.5, 19.5)], 19.5, speed, plan(), wish);
 		}
 
 		Route plan() {
@@ -88,23 +88,6 @@ class RouteTest {
 		}
 		digest.update(data.array(), 0, data.position());
 		return HexFormat.of().formatHex(digest.digest());
-	}
-
-	@Test
-	void theCountryIsLookedAtForLongerAtATimeBehindAnOpenMapAndNoLongerOnceItIsShut() {
-		try {
-			for (long asked : new long[] {0, 1_500_000, 2_000_000, 3_000_000, 8_000_000}) {
-				Route.hurried = false;
-				assertEquals(asked, Route.slice(asked));
-				Route.hurried = true;
-				// Most of a tick, and not all of one.
-				assertEquals(30_000_000, Route.slice(asked));
-			}
-			// What was to be looked at for longer than that still is.
-			assertEquals(1_000_000_000L, Route.slice(1_000_000_000L));
-		} finally {
-			Route.hurried = false;
-		}
 	}
 
 	/** A way over level ground through these places, on one kind of ground. */
@@ -235,7 +218,7 @@ class RouteTest {
 		for (int sample = 0; sample < 160; sample++) {
 			int scale = 1 << (sample % 5);
 			int radius = sample < 12 ? 1 + sample % 4 : 24;
-			Route.Ground ground = new Route.Ground(-1000, -2000, radius * scale, scale);
+			Ground ground = new Ground(-1000, -2000, radius * scale, scale);
 			double angle = random.nextDouble() * Math.PI * 2, gradient = random.nextDouble() * 1.2;
 			for (int cell = 0; cell < ground.height.length; cell++) {
 				int x = cell % ground.side, z = cell / ground.side;
@@ -253,7 +236,7 @@ class RouteTest {
 			Route.Wish wish = sample % 2 == 0 ? Route.Wish.down(gentle)
 					: Route.Wish.to(gentle, ground.fromX + random.nextDouble() * ground.side * scale * 1.5,
 							ground.fromZ + random.nextDouble() * ground.side * scale * 1.5);
-			Route route = Route.find(ground, x, ground.height[start], z, random.nextDouble() * 2, null, wish);
+			Route route = RouteFinder.find(ground, x, ground.height[start], z, random.nextDouble() * 2, null, wish);
 			if (route != null) routes++;
 			digest.update(fingerprint(route).getBytes(java.nio.charset.StandardCharsets.UTF_8));
 		}
@@ -269,10 +252,10 @@ class RouteTest {
 			long[] times = new long[7];
 			String expected = fingerprint(sample.route());
 			for (int run = 0; run < times.length; run++) {
-				Route.Ground ground = sample.ground();
+				Ground ground = sample.ground();
 				Route plan = sample.plan();
 				long before = System.nanoTime();
-				Route route = Route.find(ground, -36.5, ground.height[ground.at(-36.5, 19.5)], 19.5, sample.speed, plan, sample.wish);
+				Route route = RouteFinder.find(ground, -36.5, ground.height[ground.at(-36.5, 19.5)], 19.5, sample.speed, plan, sample.wish);
 				times[run] = System.nanoTime() - before;
 				assertEquals(expected, fingerprint(route), sample.name);
 			}

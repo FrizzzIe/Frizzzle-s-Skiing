@@ -1,4 +1,4 @@
-package dev.ski.route;
+package dev.ski.core.route;
 
 import dev.ski.core.rider.Forces;
 import dev.ski.core.terrain.Surface;

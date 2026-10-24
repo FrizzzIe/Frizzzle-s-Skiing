@@ -4,15 +4,17 @@ import java.lang.reflect.Method;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import dev.ski.Ski;
+import dev.ski.core.route.Ground;
+import dev.ski.core.route.Guess;
+import dev.ski.core.route.Route;
 import dev.ski.core.terrain.Surface;
-import dev.ski.route.Route;
 import dev.ski.terrain.Terrain;
 import org.jetbrains.annotations.Nullable;
 
 import net.minecraft.world.level.block.state.BlockState;
 
 /** Optional Tellus 0.8.3 bridge. Its public LOD methods share the generator's DEM and water settings. */
-public final class TellusPrediction extends Route.Guess {
+public final class TellusPrediction extends Guess {
 	private static final String GENERATOR = "com.yucareux.tellus.worldgen.EarthChunkGenerator";
 	private final Object generator;
 	private final Method cover, water, material, hasWater, terrainSurface, waterSurface;
@@ -57,13 +59,13 @@ public final class TellusPrediction extends Route.Guess {
 	}
 
 	@Override
-	public void map(Route.Ground country) {
+	public void map(Ground country) {
 		// Every cell gets Tellus's native terrain data, including small gullies missed by a 4-block preview.
 		country.guess(this);
 	}
 
 	@Override
-	public void at(Route.Ground country, int cell, int x, int z) {
+	public void at(Ground country, int cell, int x, int z) {
 		if (failed.get() || country.kind[cell] != Route.UNSEEN) return;
 		try {
 			// Scale is meters per Minecraft block. Keep Tellus's native DEM resolution for route accuracy.

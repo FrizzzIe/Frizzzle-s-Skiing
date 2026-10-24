@@ -2,8 +2,10 @@ package dev.ski.compat.tellus;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import dev.ski.core.route.Ground;
+import dev.ski.core.route.Route;
+import dev.ski.core.route.RouteFinder;
 import dev.ski.core.terrain.Surface;
-import dev.ski.route.Route;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import dev.ski.network.MapPayload;
@@ -48,7 +50,7 @@ public class TellusPredictionTest {
 	@Test void predictsBlockTopWaterAndSnowWithoutVanillaSeaLevelAssumptions() throws Exception {
 		Generator generator = new Generator();
 		TellusPrediction guess = new TellusPrediction(generator, -64, 320);
-		Route.Ground ground = new Route.Ground(0, 0, 16, 1);
+		Ground ground = new Ground(0, 0, 16, 1);
 		guess.at(ground, 0, -17, -33);
 		assertEquals(84, ground.height[0]);
 		assertEquals(Route.WOODED, ground.kind[0]);
@@ -67,7 +69,7 @@ public class TellusPredictionTest {
 		Generator generator = new Generator();
 		TellusPrediction guess = new TellusPrediction(generator, -64, 320);
 		for (boolean map : new boolean[] {false, true}) {
-			Route.Ground ground = new Route.Ground(-7, -11, 16, 1);
+			Ground ground = new Ground(-7, -11, 16, 1);
 			ground.kind[0] = Route.TREE;
 			ground.height[0] = 217.5F;
 			ground.surface[0] = (byte) Surface.ICE.ordinal();
@@ -90,7 +92,7 @@ public class TellusPredictionTest {
 	@Test void invalidBoundsAndApiFailuresLeaveCellsUnknown() throws Exception {
 		Generator generator = new Generator();
 		TellusPrediction guess = new TellusPrediction(generator, -64, 320);
-		Route.Ground ground = new Route.Ground(0, 0, 16, 1);
+		Ground ground = new Ground(0, 0, 16, 1);
 		guess.at(ground, 0, 220, 0);
 		assertEquals(Route.UNSEEN, ground.kind[0]);
 		guess.at(ground, 0, -165, 0);
@@ -110,9 +112,9 @@ public class TellusPredictionTest {
 
 	@Test void distantRouteCanUsePredictedTellusSnow() throws Exception {
 		TellusPrediction guess = new TellusPrediction(new Generator(), -64, 320);
-		Route.Ground ground = new Route.Ground(48, 48, 32, 2);
+		Ground ground = new Ground(48, 48, 32, 2);
 		ground.guess(guess);
-		Route route = Route.find(ground, 71, 172, 49, 3, null, Route.Wish.to(2, 25, 49));
+		Route route = RouteFinder.find(ground, 71, 172, 49, 3, null, Route.Wish.to(2, 25, 49));
 		assertNotNull(route, "An entirely unobserved Tellus slope should support distant route planning");
 		assertTrue(route.length > 24);
 	}
@@ -131,7 +133,7 @@ public class TellusPredictionTest {
 		for (int scale : new int[] {1, 2, 4, 8}) {
 			Gullies generator = new Gullies();
 			TellusPrediction guess = new TellusPrediction(generator, -64, 320);
-			Route.Ground ground = new Route.Ground(16, 16, 16, scale);
+			Ground ground = new Ground(16, 16, 16, scale);
 			ground.kind[0] = Route.TREE;
 			ground.height[0] = 217.5F;
 			guess.map(ground);

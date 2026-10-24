@@ -9,12 +9,14 @@ import java.util.Queue;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import dev.ski.core.route.Ground;
+import dev.ski.core.route.Guess;
+import dev.ski.core.route.Route;
 import dev.ski.core.terrain.Surface;
 import dev.ski.network.MapAskPayload;
 import dev.ski.network.MapPartPayload;
 import dev.ski.network.MapPayload;
 import dev.ski.network.MapStreamAskPayload;
-import dev.ski.route.Route;
 import dev.ski.compat.tellus.TellusPrediction;
 import dev.ski.compat.tellus.TellusPredictionTest;
 import io.netty.buffer.Unpooled;
@@ -28,9 +30,9 @@ class MapStreamTest {
 	@BeforeAll static void bootstrap() { SharedConstants.tryDetectVersion(); Bootstrap.bootStrap(); }
 
 	@Test void publishesCentreBeforeFullMapAndWaitsForDeliveryBeforeSchedulingMore() {
-		Route.Ground ground = new Route.Ground(-19, -7, 32, 1);
+		Ground ground = new Ground(-19, -7, 32, 1);
 		AtomicInteger calls = new AtomicInteger();
-		Route.Guess guess = constant(calls);
+		Guess guess = constant(calls);
 		Queue<Runnable> worker = new ArrayDeque<>(), owner = new ArrayDeque<>();
 		List<MapPayload> parts = new ArrayList<>();
 		var result = MapStream.predict(ground, guess, worker::add, owner::add, parts::add, () -> false);
@@ -53,7 +55,7 @@ class MapStreamTest {
 	@Test void everyFineCellSurvivesStreamingIncludingEdgesNegativeCoordinatesAndObservations() throws Exception {
 		for (int scale : new int[] {1, 2, 4, 8, 16, 32}) {
 			MapAskPayload area = MapAskPayload.aligned(-19, -7, scale, 16);
-			Route.Ground ground = new Route.Ground(area.x(), area.z(), area.half() * scale, scale);
+			Ground ground = new Ground(area.x(), area.z(), area.half() * scale, scale);
 			ground.kind[0] = Route.TREE;
 			ground.height[0] = 217.5F;
 			ground.surface[0] = (byte) Surface.ICE.ordinal();
@@ -88,12 +90,12 @@ class MapStreamTest {
 
 	@Test void cancellationStopsWithinTileAndDiscardsQueuedPatch() {
 		for (boolean duringSample : new boolean[] {false, true}) {
-			var ground = new Route.Ground(0, 0, 32, 1);
+			var ground = new Ground(0, 0, 32, 1);
 			AtomicBoolean cancelled = new AtomicBoolean();
 			AtomicInteger calls = new AtomicInteger();
 			var delegate = constant(calls);
-			var guess = new Route.Guess() {
-				@Override public void at(Route.Ground country, int cell, int x, int z) {
+			var guess = new Guess() {
+				@Override public void at(Ground country, int cell, int x, int z) {
 					delegate.at(country, cell, x, z);
 					if (duringSample && calls.get() == 7) cancelled.set(true);
 				}
@@ -116,7 +118,7 @@ class MapStreamTest {
 
 	@Test void codecRoundTripsProgressCompletionAndCancellationAndRejectsStaleOrOutOfAreaPatches() {
 		MapAskPayload area = MapAskPayload.aligned(-19, -7, 2, 16);
-		Route.Ground ground = new Route.Ground(area.x(), area.z(), 32, 2);
+		Ground ground = new Ground(area.x(), area.z(), 32, 2);
 		ground.kind[0] = Route.OPEN;
 		ground.height[0] = 100.5F;
 		MapPayload patch = MapPayload.ofRegion(ground, new boolean[ground.kind.length], 0, 0, 16, 16);
@@ -148,9 +150,9 @@ class MapStreamTest {
 		} finally { buffer.release(); }
 	}
 
-	private static Route.Guess constant(AtomicInteger calls) {
-		return new Route.Guess() {
-			@Override public void at(Route.Ground ground, int cell, int x, int z) {
+	private static Guess constant(AtomicInteger calls) {
+		return new Guess() {
+			@Override public void at(Ground ground, int cell, int x, int z) {
 				calls.incrementAndGet();
 				ground.height[cell] = 101;
 				ground.kind[cell] = Route.OPEN;

@@ -5,8 +5,8 @@ import java.util.WeakHashMap;
 import java.util.function.Consumer;
 
 import dev.ski.Ski;
+import dev.ski.core.route.Route;
 import dev.ski.map.MapSurvey;
-import dev.ski.route.Route;
 import io.netty.buffer.ByteBuf;
 import net.minecraft.network.codec.ByteBufCodecs;
 import net.minecraft.network.codec.StreamCodec;

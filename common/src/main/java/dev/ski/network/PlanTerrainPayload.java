@@ -1,6 +1,7 @@
 package dev.ski.network;
 
 import dev.ski.Ski;
+import dev.ski.core.route.Route;
 import io.netty.handler.codec.DecoderException;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;

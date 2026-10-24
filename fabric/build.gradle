@@ -108,10 +108,6 @@ test {
 		systemProperty 'ski.lod.api.validation', 'true'
 		systemProperty 'ski.lod.api.directory', rootProject.file('libs/lod-api').absolutePath
 	}
-	if (project.hasProperty('skiRouteBenchmark')) {
-		systemProperty 'ski.route.benchmark', 'true'
-		testLogging.showStandardStreams = true
-	}
 	if (project.hasProperty('skiMapBenchmark')) {
 		systemProperty 'ski.map.benchmark', 'true'
 		testLogging.showStandardStreams = true

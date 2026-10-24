@@ -1,12 +1,13 @@
-package dev.ski.map;
+package dev.ski.core.map;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.util.Arrays;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import dev.ski.core.route.Ground;
+import dev.ski.core.route.Route;
 import dev.ski.core.terrain.Surface;
-import dev.ski.route.Route;
 import org.junit.jupiter.api.Test;
 
 class MapPredictionTest {
@@ -16,7 +17,7 @@ class MapPredictionTest {
 
 	@Test
 	void finePreviewUsesFewerSamplesAndPreservesActualTerrain() {
-		Route.Ground ground = new Route.Ground(-101, 33, 256, 1);
+		Ground ground = new Ground(-101, 33, 256, 1);
 		for (int cell = 0; cell < ground.kind.length; cell += 7) {
 			ground.height[cell] = 317.5F;
 			ground.kind[cell] = Route.TREE;
@@ -44,7 +45,7 @@ class MapPredictionTest {
 
 	@Test
 	void completeObservedMapNeedsNoPrediction() {
-		Route.Ground ground = new Route.Ground(-1, -1, 16, 1);
+		Ground ground = new Ground(-1, -1, 16, 1);
 		Arrays.fill(ground.kind, Route.OPEN);
 		MapPrediction.fill(ground, (preview, cell, x, z) -> fail("Observed ground should never be predicted"));
 	}
@@ -52,7 +53,7 @@ class MapPredictionTest {
 	@Test
 	void coarseMapsRetainTheirOriginalPointSamples() {
 		for (int scale : new int[] {4, 8, 16, 32}) {
-			Route.Ground ground = new Route.Ground(-17, 7, 16 * scale, scale);
+			Ground ground = new Ground(-17, 7, 16 * scale, scale);
 			AtomicInteger sampled = new AtomicInteger();
 			MapPrediction.fill(ground, (preview, cell, x, z) -> {
 				sampled.incrementAndGet();
@@ -69,7 +70,7 @@ class MapPredictionTest {
 
 	@Test
 	void coastlinesKeepWaterLevelAndDoNotBlendIntoDryGround() {
-		Route.Ground ground = new Route.Ground(0, 0, 16, 1);
+		Ground ground = new Ground(0, 0, 16, 1);
 		MapPrediction.fill(ground, (preview, cell, x, z) -> {
 			preview.height[cell] = x < 0 ? 63 : 100;
 			preview.kind[cell] = x < 0 ? Route.WET : Route.OPEN;
@@ -84,7 +85,7 @@ class MapPredictionTest {
 
 	@Test
 	void unsupportedPredictionsStayUnknown() {
-		Route.Ground ground = new Route.Ground(-11, -19, 16, 1);
+		Ground ground = new Ground(-11, -19, 16, 1);
 		MapPrediction.fill(ground, (preview, cell, x, z) -> {});
 		for (byte kind : ground.kind) assertEquals(Route.UNSEEN, kind);
 	}

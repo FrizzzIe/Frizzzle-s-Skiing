@@ -5,8 +5,9 @@ import java.util.WeakHashMap;
 import java.util.function.Consumer;
 
 import dev.ski.Ski;
+import dev.ski.core.route.Route;
 import dev.ski.rider.RiderState;
-import dev.ski.route.Route;
+import dev.ski.route.Planner;
 import io.netty.buffer.ByteBuf;
 import net.minecraft.network.codec.ByteBufCodecs;
 import net.minecraft.network.codec.StreamCodec;
@@ -64,7 +65,7 @@ public record WayAskPayload(int reach, float speed, float gentle, boolean there,
 		}
 		asked[0] = server.getTickCount();
 		asked[1] = 1;
-		Route.plan(player.serverLevel(), player.getX(), player.getY(), player.getZ(), Float.isFinite(speed) ? Mth.clamp(speed, 0, FASTEST) : 0, reach, wish(player.getX(), player.getZ()).withMode(mode),
+		Planner.plan(player.serverLevel(), player.getX(), player.getY(), player.getZ(), Float.isFinite(speed) ? Mth.clamp(speed, 0, FASTEST) : 0, reach, wish(player.getX(), player.getZ()).withMode(mode),
 				task -> server.tell(new TickTask(server.getTickCount(), task))).thenAccept(route -> server.execute(() -> {
 					asked[1] = 0;
 					if (!player.hasDisconnected()) {

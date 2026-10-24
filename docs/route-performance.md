@@ -59,12 +59,12 @@
 python tools/compare_routes.py
 ```
 
-该脚本从 Git 读取历史源码，生成到被忽略的 `build/route-reference/`，同时运行新旧算法的完整回归与基准。不会替换生产源码。也可传入其他 Git ref；若路线行为不同，固定结果断言会失败。
+该脚本从 Git 读取历史版本的 `dev.ski.core.route` 与 `dev.ski.core.map` 两个包，改名为 `dev.ski.core.reference.*` 后生成到被忽略的 `build/route-reference/`，在 `:core:test` 上同时运行新旧算法的完整回归与基准。对照版本须是路线算法移入 `core/` 之后的提交。不会替换生产源码。也可传入其他 Git ref；若路线行为不同，固定结果断言会失败。
 
 仅运行当前版本基准：
 
 ```powershell
-./gradlew.bat :fabric:test --tests dev.ski.route.RouteTest -PskiRouteBenchmark --rerun-tasks
+./gradlew.bat :core:test --tests dev.ski.core.route.RouteTest -PskiRouteBenchmark --rerun-tasks
 ```
 
-普通 `:fabric:test` 会运行结果回归，跳过耗时基准。构建产物分别为 `fabric/build/libs/ski-fabric-1.21.1-0.1.0.jar` 和 `neoforge/build/libs/ski-neoforge-1.21.1-0.1.0.jar`。
+普通 `:core:test` 会运行结果回归，跳过耗时基准。构建产物分别为 `fabric/build/libs/ski-fabric-1.21.1-0.1.0.jar` 和 `neoforge/build/libs/ski-neoforge-1.21.1-0.1.0.jar`。

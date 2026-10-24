@@ -1,4 +1,4 @@
-package dev.ski.route;
+package dev.ski.core.route;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -9,8 +9,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 
 class RouteProfilesTest {
-	static Route.Ground terrain(int reach, int scale, DoubleBinaryOperator height) {
-		Route.Ground ground = new Route.Ground(0, 0, reach, scale);
+	static Ground terrain(int reach, int scale, DoubleBinaryOperator height) {
+		Ground ground = new Ground(0, 0, reach, scale);
 		Arrays.fill(ground.kind, Route.OPEN);
 		Arrays.fill(ground.surface, (byte) Surface.SNOW.ordinal());
 		for (int cell = 0; cell < ground.height.length; cell++) {
@@ -21,8 +21,8 @@ class RouteProfilesTest {
 		return ground;
 	}
 
-	static Route find(Route.Ground ground, double x, double z, double speed, Route.Wish wish) {
-		return Route.find(ground, x, ground.height[ground.at(x, z)], z, speed, null, wish);
+	static Route find(Ground ground, double x, double z, double speed, Route.Wish wish) {
+		return RouteFinder.find(ground, x, ground.height[ground.at(x, z)], z, speed, null, wish);
 	}
 
 	static double meanGrade(Route route) { return Arrays.stream(toDouble(route.slope)).map(Math::abs).average().orElseThrow(); }
@@ -43,7 +43,7 @@ class RouteProfilesTest {
 
 	@Test
 	void fastestChoosesEarlyAccelerationBetweenEqualLengthBranches() {
-		Route.Ground g = terrain(48, 1, (x, z) -> {
+		Ground g = terrain(48, 1, (x, z) -> {
 			double t = Math.max(0, Math.min(1, (z + 40) / 80));
 			return 200 - 30 * (x < 0 ? 2 * t - t * t : t * t);
 		});
@@ -63,7 +63,7 @@ class RouteProfilesTest {
 
 	@Test
 	void safeRoundsTheBendAndDoesNotSmoothThroughTrees() {
-		Route.Ground g = terrain(48, 1, (x, z) -> 200 - z * 0.18);
+		Ground g = terrain(48, 1, (x, z) -> 200 - z * 0.18);
 		for (int cell = 0; cell < g.height.length; cell++) {
 			int x = g.fromX + cell % g.side, z = g.fromZ + cell / g.side;
 			if (z >= -3 && z <= 3 && x < 14) g.kind[cell] = Route.TREE;
@@ -104,8 +104,8 @@ class RouteProfilesTest {
 	void localProfilesJoinAndContinueTheCoarsePlan() {
 		Route plan = Route.of(new double[] {0.5, 0.5}, new double[] {-30.5, 149.5}, new float[] {206.1F, 170.1F}, new byte[] {0, 0});
 		for (Route.Mode mode : new Route.Mode[] {Route.Mode.SAFE, Route.Mode.FAST}) {
-			Route.Ground g = terrain(48, 1, (x, z) -> 200 - z * 0.2);
-			Route route = Route.find(g, 0.5, g.height[g.at(0.5, -30.5)], -30.5, 0.7, plan, Route.Wish.down(0.3F).withMode(mode));
+			Ground g = terrain(48, 1, (x, z) -> 200 - z * 0.2);
+			Route route = RouteFinder.find(g, 0.5, g.height[g.at(0.5, -30.5)], -30.5, 0.7, plan, Route.Wish.down(0.3F).withMode(mode));
 			assertNotNull(route);
 			assertFalse(route.lost);
 			assertTrue(route.seen > 24 && route.seen < route.size);
@@ -117,7 +117,7 @@ class RouteProfilesTest {
 	@Test
 	void unreachableDestinationsStopBeforeWaterAndUnknownTerrain() {
 		for (byte obstacle : new byte[] {Route.WET, Route.UNSEEN}) for (Route.Mode mode : new Route.Mode[] {Route.Mode.SAFE, Route.Mode.FAST}) {
-			Route.Ground g = terrain(24, 1, (x, z) -> 200 - z * 0.2);
+			Ground g = terrain(24, 1, (x, z) -> 200 - z * 0.2);
 			for (int cell = 0; cell < g.kind.length; cell++) if (g.fromZ + cell / g.side >= 0) g.kind[cell] = obstacle;
 			Route route = find(g, 0.5, -20.5, 0.5, Route.Wish.to(0.3F, 0.5, 20.5).withMode(mode));
 			assertNotNull(route);
@@ -156,7 +156,7 @@ class RouteProfilesTest {
 		}
 	}
 
-	static void assertClear(Route.Ground g, Route route) {
+	static void assertClear(Ground g, Route route) {
 		for (int i = 1; i < route.size; i++) assertTrue(RouteProfiles.clear(g, route.x[i - 1], route.z[i - 1], route.x[i], route.z[i]), "Obstacle on segment " + i);
 	}
 }

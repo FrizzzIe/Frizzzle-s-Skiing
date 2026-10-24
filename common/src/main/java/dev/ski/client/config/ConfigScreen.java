@@ -1,9 +1,9 @@
 package dev.ski.client.config;
 
+import dev.ski.core.route.Route;
 import org.jetbrains.annotations.Nullable;
 
 import dev.ski.client.input.RadioScreen;
-import dev.ski.route.Route;
 
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.AbstractSliderButton;

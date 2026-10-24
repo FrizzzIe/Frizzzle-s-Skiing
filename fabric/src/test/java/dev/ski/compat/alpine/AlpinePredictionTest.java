@@ -3,8 +3,10 @@ package dev.ski.compat.alpine;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.mojang.serialization.Lifecycle;
-import dev.ski.route.Route;
 import java.util.concurrent.atomic.AtomicInteger;
+
+import dev.ski.core.route.Ground;
+import dev.ski.core.route.Route;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.Holder;
 import net.minecraft.core.MappedRegistry;
@@ -72,8 +74,8 @@ class AlpinePredictionTest {
 	private static AlpinePrediction prediction(Object model, Holder<Biome> biome, int sea) throws Exception {
 		return new AlpinePrediction(model, new FixedBiomeSource(biome), null, sea, -1280, 1984);
 	}
-	private static Route.Ground ground() { return new Route.Ground(0, 0, 16, 1); }
-	private static void expect(Route.Ground ground, int cell, float height, byte kind, dev.ski.core.terrain.Surface surface) {
+	private static Ground ground() { return new Ground(0, 0, 16, 1); }
+	private static void expect(Ground ground, int cell, float height, byte kind, dev.ski.core.terrain.Surface surface) {
 		assertEquals(height, ground.height[cell]);
 		assertEquals(kind, ground.kind[cell]);
 		assertEquals(surface.ordinal(), ground.surface[cell]);
@@ -82,7 +84,7 @@ class AlpinePredictionTest {
 	@Test void newCoversAndThinSnowDoNotDisableTheMap() throws Exception {
 		Terrain terrain = new Terrain();
 		AlpinePrediction guess = prediction(terrain, cold, -1000);
-		Route.Ground ground = ground();
+		Ground ground = ground();
 		for (int material = 0; material <= 8; material++) {
 			terrain.point = new Surface(500.25, material, Double.NaN, 0, 0, false);
 			guess.at(ground, material, -17, 31);
@@ -109,7 +111,7 @@ class AlpinePredictionTest {
 
 	@Test void negativeGroundAndLocalWaterUseWorldSettingsAndSlopeSnowClimate() throws Exception {
 		Terrain terrain = new Terrain();
-		Route.Ground ground = ground();
+		Ground ground = ground();
 		AlpinePrediction guess = prediction(terrain, cold, -1000);
 		terrain.point = new Surface(-400.25, 0, Double.NaN, 0, 0, false);
 		guess.at(ground, 0, 0, 0);
@@ -134,7 +136,7 @@ class AlpinePredictionTest {
 	@Test void treeMaskKeepsOpenSlopesOpenAndSnowyGrovesWooded() throws Exception {
 		Terrain terrain = new Terrain();
 		AlpinePrediction guess = prediction(terrain, grove, -1000);
-		Route.Ground ground = ground();
+		Ground ground = ground();
 		for (int cell = 0; cell < 4; cell++) {
 			terrain.point = new Surface(500.25, cell < 2 ? 0 : 6, Double.NaN, cell % 2 == 0 ? .04 : .8, cell < 2 ? 0 : 16, true);
 			guess.at(ground, cell, 0, 0);
@@ -146,7 +148,7 @@ class AlpinePredictionTest {
 	@Test void algorithmsFourThroughSevenStillWorkWithoutOptionalEcologyMethods() throws Exception {
 		for (int version = 4; version <= 7; version++) {
 			AlpinePrediction guess = prediction(new LegacyTerrain(version), cold, 63);
-			Route.Ground ground = ground();
+			Ground ground = ground();
 			guess.at(ground, 0, -17, -31);
 			expect(ground, 0, 63, Route.OPEN, dev.ski.core.terrain.Surface.ICE);
 			guess.at(ground, 1, 17, 31);
@@ -162,7 +164,7 @@ class AlpinePredictionTest {
 					return new Surface(x == -17 && z == -19 ? 80.25 : 100 + x * .25 + z * .5, 6, Double.NaN, 0, 16, true);
 				}
 			};
-			Route.Ground ground = new Route.Ground(-16, -16, 32, scale);
+			Ground ground = new Ground(-16, -16, 32, scale);
 			ground.kind[0] = Route.TREE;
 			ground.height[0] = 123.5F;
 			prediction(terrain, warm, -1000).map(ground);
@@ -180,7 +182,7 @@ class AlpinePredictionTest {
 	@Test void failedAndInvalidModelsLeaveUnknownCellsWithoutRepeatedCalls() throws Exception {
 		Terrain terrain = new Terrain();
 		AlpinePrediction guess = prediction(terrain, warm, -1000);
-		Route.Ground ground = ground();
+		Ground ground = ground();
 		for (double high : new double[] {-1281, 1985, Double.NaN, Double.POSITIVE_INFINITY}) {
 			terrain.point = new Surface(high, 0, Double.NaN, 0, 0, false);
 			guess.at(ground, 0, 0, 0);
@@ -214,7 +216,7 @@ class AlpinePredictionTest {
 			Object terrain = constructor.newInstance(8691716290065098958L, 7, settings);
 			int sea = (int) settingsType.getMethod("seaLevel").invoke(settings);
 			AlpinePrediction guess = prediction(terrain, warm, sea);
-			Route.Ground ground = ground();
+			Ground ground = ground();
 			for (int z = -6144; z <= 6144; z += 256) for (int x = -6144; x <= 6144; x += 256) {
 				Object point = sample.invoke(terrain, (double) x, (double) z, true);
 				double high = Math.ceil((double) height.invoke(point));

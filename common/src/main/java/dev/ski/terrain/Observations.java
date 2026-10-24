@@ -4,8 +4,8 @@ import java.util.BitSet;
 import java.util.IdentityHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 
+import dev.ski.core.route.Route;
 import dev.ski.core.terrain.Surface;
-import dev.ski.route.Route;
 import net.minecraft.core.BlockPos;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.level.EmptyBlockGetter;
@@ -126,7 +126,7 @@ public final class Observations {
 				// Position- or block-entity-dependent shapes must be queried again even in an unchanged chunk.
 				reusable = false;
 				VoxelShape shape = state.getCollisionShape(level, pos.set(x, y, z));
-				high = shape.isEmpty() ? Double.NEGATIVE_INFINITY : Route.level(shape);
+				high = shape.isEmpty() ? Double.NEGATIVE_INFINITY : WorldGround.level(shape);
 			}
 			if (high == Double.NEGATIVE_INFINITY) {
 				above = block;
@@ -164,7 +164,7 @@ public final class Observations {
 			if (powder) high = 1;
 			else if (!air && !leaves && !log && !wet && !dynamic) {
 				VoxelShape shape = state.getCollisionShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO);
-				if (!shape.isEmpty()) high = Route.level(shape);
+				if (!shape.isEmpty()) high = WorldGround.level(shape);
 			}
 			Profile block = new Profile(air, leaves, log, wet, dynamic, high, (byte) Terrain.surface(state).ordinal());
 			blocks.put(state, block);

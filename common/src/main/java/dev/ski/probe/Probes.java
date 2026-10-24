@@ -2,7 +2,9 @@ package dev.ski.probe;
 
 import java.util.ServiceLoader;
 
-import dev.ski.route.Route;
+import dev.ski.core.route.Ground;
+import dev.ski.core.route.Guess;
+
 import net.minecraft.server.MinecraftServer;
 
 /**
@@ -24,7 +26,7 @@ public interface Probes {
 	}
 
 	/** The guess of a country's ground has been made, and is about to be drawn over what was seen of it. */
-	default void guessed(Route.Ground seen, Route.Guess guess) {
+	default void guessed(Ground seen, Guess guess) {
 	}
 
 	static Probes get() {

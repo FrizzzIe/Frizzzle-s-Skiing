@@ -1,8 +1,9 @@
 package dev.ski.network;
 
+import dev.ski.core.route.Route;
+
 import static org.junit.jupiter.api.Assertions.*;
 
-import dev.ski.route.Route;
 import io.netty.buffer.Unpooled;
 import net.minecraft.network.FriendlyByteBuf;
 import org.junit.jupiter.api.Test;

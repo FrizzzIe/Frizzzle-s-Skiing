@@ -2,7 +2,7 @@ package dev.ski.compat;
 
 import dev.ski.compat.alpine.AlpinePrediction;
 import dev.ski.compat.tellus.TellusPrediction;
-import dev.ski.route.Route;
+import dev.ski.core.route.Guess;
 import org.jetbrains.annotations.Nullable;
 
 import net.minecraft.world.level.chunk.ChunkGenerator;
@@ -23,7 +23,7 @@ public final class WorldGenCompat {
 
 	/** Null if the bridge cannot read this version of the mod: then nothing is guessed. */
 	@Nullable
-	public static Route.Guess guess(ChunkGenerator generator, RandomState random, int bottom, int top) {
+	public static Guess guess(ChunkGenerator generator, RandomState random, int bottom, int top) {
 		if (TellusPrediction.supports(generator)) return TellusPrediction.of(generator, bottom, top);
 		if (AlpinePrediction.supports(generator)) return AlpinePrediction.of(generator, random, bottom, top);
 		return null;

@@ -1,8 +1,9 @@
 package dev.ski.network;
 
+import dev.ski.core.route.Ground;
+
 import static org.junit.jupiter.api.Assertions.*;
 
-import dev.ski.route.Route;
 import io.netty.buffer.Unpooled;
 import io.netty.handler.codec.DecoderException;
 import net.minecraft.network.FriendlyByteBuf;
@@ -12,7 +13,7 @@ class MapPayloadTest {
 	@Test
 	void chunkSnapshotsPreserveEveryObservationAndNeverInventEdgeCells() {
 		for (int scale : new int[] {1, 2, 4, 8, 16, 32}) {
-			Route.Ground ground = new Route.Ground(-19, -7, 16 * scale, scale);
+			Ground ground = new Ground(-19, -7, 16 * scale, scale);
 			for (int cell = 0; cell < ground.kind.length; cell++) {
 				ground.height[cell] = (cell % 768 - 128) / 2F;
 				ground.kind[cell] = (byte) (cell % 5);
@@ -45,7 +46,7 @@ class MapPayloadTest {
 
 	@Test
 	void codecPreservesObservedAndPredictedCellsAndLegacySurfaceColours() {
-		Route.Ground ground = new Route.Ground(-200, 100, 1, 1);
+		Ground ground = new Ground(-200, 100, 1, 1);
 		boolean[] observed = new boolean[ground.kind.length];
 		for (int i = 0; i < ground.kind.length; i++) {
 			ground.height[i] = i % 2 == 0 ? -60.5F : 319.5F;
@@ -73,7 +74,7 @@ class MapPayloadTest {
 	@Test
 	void alignsNegativeCoordinatesAndRejectsStaleRepliesFromAnotherPosition() {
 		MapAskPayload request = MapAskPayload.aligned(-1, -101, 8, 16);
-		Route.Ground ground = new Route.Ground(request.x(), request.z(), request.half() * request.scale(), request.scale());
+		Ground ground = new Ground(request.x(), request.z(), request.half() * request.scale(), request.scale());
 		MapPayload map = MapPayload.of(ground);
 		assertEquals(0, Math.floorMod(map.fromX(), 8));
 		assertEquals(0, Math.floorMod(map.fromZ(), 8));

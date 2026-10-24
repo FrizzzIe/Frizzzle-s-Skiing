@@ -1,6 +1,8 @@
 package dev.ski.probe;
 
-import dev.ski.route.Route;
+import dev.ski.core.route.Ground;
+import dev.ski.core.route.Guess;
+
 import net.minecraft.server.MinecraftServer;
 
 /** Each probe, run only when the system property for it is set: see the runs in fabric/ and neoforge/build.gradle. */
@@ -23,7 +25,7 @@ public final class DevProbes implements Probes {
 	}
 
 	@Override
-	public void guessed(Route.Ground seen, Route.Guess guess) {
+	public void guessed(Ground seen, Guess guess) {
 		if (Boolean.getBoolean("ski.map.benchmark")) MapBenchmark.compare(seen, guess);
 	}
 }

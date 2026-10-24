@@ -9,31 +9,36 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.stream.IntStream;
 
+import dev.ski.core.route.Ground;
+import dev.ski.core.route.Guess;
+import dev.ski.core.route.Route;
 import dev.ski.network.MapAskPayload;
 import dev.ski.network.MapPayload;
 import dev.ski.probe.Probes;
-import dev.ski.route.Route;
 import dev.ski.core.terrain.TerrainSource;
+import dev.ski.route.Planner;
+import dev.ski.terrain.Guesses;
+import dev.ski.terrain.WorldGround;
 import net.minecraft.Util;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.Level;
 
-/** Samples loaded chunks only, on their owning thread, in resumable slices: short ones, unless the map is {@linkplain Route#hurried open}. */
+/** Samples loaded chunks only, on their owning thread, in resumable slices: short ones, unless the map is {@linkplain Planner#hurried open}. */
 public final class MapSurvey {
-	private final Route.Ground country;
+	private final Ground country;
 	private final int[] order;
 	private int published;
 
 	public MapSurvey(MapAskPayload asked) {
-		country = new Route.Ground(asked.x(), asked.z(), asked.half() * asked.scale(), asked.scale());
+		country = new Ground(asked.x(), asked.z(), asked.half() * asked.scale(), asked.scale());
 		order = chunkOrder(country, asked.x() >> 4, asked.z() >> 4);
 	}
 
 	public boolean look(Level level, long nanos) {
-		return country.survey(level, System.nanoTime() + Route.slice(Math.max(0, Math.min(nanos, 2_000_000L))), order);
+		return WorldGround.survey(country, level, System.nanoTime() + Planner.slice(Math.max(0, Math.min(nanos, 2_000_000L))), order);
 	}
 
-	static int[] chunkOrder(Route.Ground country, int centreX, int centreZ) {
+	static int[] chunkOrder(Ground country, int centreX, int centreZ) {
 		// Fine maps cover only a few thousand chunks. Avoid building/sorting an enormous list for wide maps.
 		if (country.scale > 2) return null;
 		int firstX = country.fromX >> 4, firstZ = country.fromZ >> 4;
@@ -67,7 +72,7 @@ public final class MapSurvey {
 	public List<MapPayload> drain() {
 		List<MapPayload> maps = new ArrayList<>();
 		int across = ((country.fromX + country.side * country.scale - 1) >> 4) - (country.fromX >> 4) + 1;
-		for (; published < country.surveyedChunks(); published++) {
+		for (; published < country.surveyed; published++) {
 			int chunk = order == null ? published : order[published];
 			MapPayload map = MapPayload.ofChunk(country, (country.fromX >> 4) + chunk % across,
 					(country.fromZ >> 4) + chunk / across);
@@ -83,7 +88,7 @@ public final class MapSurvey {
 	public static CompletableFuture<MapPayload> make(ServerLevel level, MapAskPayload asked, Executor later,
 			Consumer<MapPayload> publish, BooleanSupplier cancelled) {
 		MapSurvey survey = new MapSurvey(asked);
-		Route.Guess guess = Route.Guess.of(level);
+		Guess guess = Guesses.of(level);
 		CompletableFuture<MapPayload> result = new CompletableFuture<>();
 		new Runnable() {
 			@Override

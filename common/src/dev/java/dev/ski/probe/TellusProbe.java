@@ -15,10 +15,13 @@ import com.mojang.serialization.Codec;
 import com.mojang.serialization.JsonOps;
 
 import dev.ski.Ski;
+import dev.ski.core.route.Ground;
+import dev.ski.core.route.Guess;
+import dev.ski.core.route.Route;
 import dev.ski.map.MapStream;
 import dev.ski.network.MapPayload;
-import dev.ski.route.Route;
 import dev.ski.compat.tellus.TellusPrediction;
+import dev.ski.terrain.Guesses;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;
@@ -50,16 +53,16 @@ final class TellusProbe {
 		ChunkGenerator generator = (ChunkGenerator) type.getConstructor(BiomeSource.class, settingsType).newInstance(biome, settings);
 		seedElevation(type);
 		seedCover(type, 30);
-		Route.Guess guess = Route.Guess.of(generator, null, level.getMinBuildHeight(), level.getMaxBuildHeight(), false);
+		Guess guess = Guesses.of(generator, null, level.getMinBuildHeight(), level.getMaxBuildHeight(), false);
 		require(guess instanceof TellusPrediction, "Tellus was not selected");
-		require(Route.Guess.of(generator, null, -64, 320, true) == null, "Ceiling dimension was predicted");
+		require(Guesses.of(generator, null, -64, 320, true) == null, "Ceiling dimension was predicted");
 		int compared = 0;
 		for (int cx = -1; cx <= 1; cx++) {
 			ProtoChunk chunk = new ProtoChunk(new ChunkPos(cx, 0), UpgradeData.EMPTY, level,
 					level.registryAccess().registryOrThrow(Registries.BIOME), null);
 			generator.createBiomes(level.getChunkSource().randomState(), Blender.empty(), level.structureManager(), chunk).join();
 			generator.fillFromNoise(Blender.empty(), level.getChunkSource().randomState(), level.structureManager(), chunk).join();
-			Route.Ground ground = new Route.Ground(cx * 16 + 8, 8, 8, 1);
+			Ground ground = new Ground(cx * 16 + 8, 8, 8, 1);
 			for (int z = 0; z < 16; z++) for (int x = cx * 16; x < cx * 16 + 16; x++) {
 				int cell = ground.at(x, z);
 				guess.at(ground, cell, x, z);
@@ -71,7 +74,7 @@ final class TellusProbe {
 				compared++;
 			}
 		}
-		Route.Ground map = new Route.Ground(-9, -13, 32, 1);
+		Ground map = new Ground(-9, -13, 32, 1);
 		map.kind[0] = Route.TREE;
 		map.height[0] = 217.5F;
 		guess.map(map);
@@ -86,7 +89,7 @@ final class TellusProbe {
 			int exact = generator.getBaseHeight(x, z, Heightmap.Types.WORLD_SURFACE_WG, level, level.getChunkSource().randomState());
 			require(map.height[cell] == exact, "Fine map interpolated Tellus's integer surface at " + x + "," + z);
 		}
-		Route.Ground streamed = new Route.Ground(-9, -13, 32, 1);
+		Ground streamed = new Ground(-9, -13, 32, 1);
 		streamed.kind[0] = Route.TREE;
 		streamed.height[0] = 217.5F;
 		Queue<Runnable> worker = new ArrayDeque<>(), owner = new ArrayDeque<>();
@@ -115,7 +118,7 @@ final class TellusProbe {
 		}
 		for (boolean seen : visited) require(seen, "Streaming missed an edge cell");
 		seedCover(type, 80);
-		Route.Ground wet = new Route.Ground(0, 0, 8, 1);
+		Ground wet = new Ground(0, 0, 8, 1);
 		guess.at(wet, 0, 0, 0);
 		Object column = type.getMethod("resolveLodWaterColumn", int.class, int.class, int.class, boolean.class, double.class).invoke(generator, 0, 0, 80, true, 30.0);
 		boolean hasWater = (boolean) column.getClass().getMethod("hasWater").invoke(column);

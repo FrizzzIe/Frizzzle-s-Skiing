@@ -2,6 +2,10 @@ package dev.ski.client.guide;
 
 import dev.ski.client.ClientNetwork;
 
+import dev.ski.core.route.Route;
+import dev.ski.route.RemoteSearch;
+import dev.ski.route.Search;
+import dev.ski.terrain.WorldGround;
 import org.jetbrains.annotations.Nullable;
 
 import org.lwjgl.glfw.GLFW;
@@ -19,7 +23,6 @@ import dev.ski.network.ProfileWayPayload;
 import dev.ski.network.WayAskPayload;
 import dev.ski.network.WayPayload;
 import dev.ski.rider.RiderState;
-import dev.ski.route.Route;
 import net.minecraft.client.Camera;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
@@ -44,7 +47,7 @@ public final class RouteGuide {
 
 	/**
 	 * For how long in a tick, in nanoseconds, the country is looked at for a way that was asked for, and for
-	 * one that is only kept up; which is longer behind an open {@linkplain Route#hurried map}.
+	 * one that is only kept up; which is longer behind an open {@linkplain dev.ski.route.Planner#hurried map}.
 	 */
 	private static final long ASKED = 8_000_000, KEPT = 2_000_000;
 	/** How many ticks there are at the least from looking for a way to looking for another. */
@@ -139,8 +142,8 @@ public final class RouteGuide {
 	@Nullable
 	private static Route route;
 	@Nullable
-	private static Route.Search search;
-	private static Route.RemoteSearch remote;
+	private static Search search;
+	private static RemoteSearch remote;
 	private static Route serverPlan;
 	private static boolean terrainWaiting;
 	private static int terrainRequest;
@@ -292,7 +295,7 @@ public final class RouteGuide {
 			var source = LodTerrain.open(player.level());
 			boolean sent;
 			if (source != null) {
-				remote = new Route.RemoteSearch(player.getX(), player.getY(), player.getZ(), request.speed(), reach,
+				remote = new RemoteSearch(player.getX(), player.getY(), player.getZ(), request.speed(), reach,
 						request.wish(player.getX(), player.getZ()).withMode(routeMode), source);
 				serverPlan = null;
 				terrainWaiting = ClientNetwork.send(new PlanTerrainAskPayload(++terrainRequest, remote.area()));
@@ -332,7 +335,7 @@ public final class RouteGuide {
 		boolean comes = there && route != null && route.seen >= route.size && Math.hypot(route.x[route.size - 1] - thereX, route.z[route.size - 1] - thereZ) < COME;
 		if (search == null && grounded && !(asked && (remote != null || awaited >= 0 && awaited < HELD))
 				&& (route == null || fresh || since >= AGAIN && (off > STRAYED || !comes && at >= (route.seen < route.size ? route.seen : route.size) - RUNNING_OUT))) {
-			search = new Route.Search(player.getX(), player.getY(), player.getZ(), state.skiing ? state.speed : 0, there ? Route.REACH : reach, plan, wish);
+			search = new Search(player.getX(), player.getY(), player.getZ(), state.skiing ? state.speed : 0, there ? Route.REACH : reach, plan, wish);
 			guided = plan != null;
 			fresh = false;
 			since = 0;
@@ -402,12 +405,12 @@ public final class RouteGuide {
 	/** How high the ground is at a place: as it was looked at for the way, or as the world has it there now, or NaN if it has not. */
 	private static float ground(Route route, Level level, double x, double z) {
 		float ground = route.ground(x, z);
-		return Float.isNaN(ground) ? Route.ground(level, x, z) : ground;
+		return Float.isNaN(ground) ? WorldGround.height(level, x, z) : ground;
 	}
 
 	/** How high the ground is under a point of the way: what was planned is over ground that was guessed at, until the world is there to say better. */
 	private static float ground(Route route, Level level, int point) {
-		float ground = point < route.seen ? route.ground[point] : Route.ground(level, route.x[point], route.z[point]);
+		float ground = point < route.seen ? route.ground[point] : WorldGround.height(level, route.x[point], route.z[point]);
 		return Float.isNaN(ground) ? route.ground[point] : ground;
 	}
 

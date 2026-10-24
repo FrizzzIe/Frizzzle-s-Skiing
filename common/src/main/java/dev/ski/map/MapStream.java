@@ -6,15 +6,17 @@ import java.util.concurrent.Executor;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.stream.IntStream;
+import dev.ski.core.route.Ground;
+import dev.ski.core.route.Guess;
+import dev.ski.core.route.Route;
 import dev.ski.network.MapPayload;
-import dev.ski.route.Route;
 
 /** One worker slice or immutable patch in flight, with the centre of the map sampled first. */
 public final class MapStream {
 	static final int TILE = 16;
 	private MapStream() {}
 
-	public static CompletableFuture<MapPayload> predict(Route.Ground ground, Route.Guess guess,
+	public static CompletableFuture<MapPayload> predict(Ground ground, Guess guess,
 			Executor worker, Executor owner, Consumer<MapPayload> publish, BooleanSupplier cancelled) {
 		CompletableFuture<MapPayload> result = new CompletableFuture<>();
 		boolean[] observed = new boolean[ground.kind.length];

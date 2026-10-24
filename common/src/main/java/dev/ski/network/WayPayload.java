@@ -1,8 +1,8 @@
 package dev.ski.network;
 
 import dev.ski.Ski;
+import dev.ski.core.route.Route;
 import dev.ski.core.terrain.Surface;
-import dev.ski.route.Route;
 import org.jetbrains.annotations.Nullable;
 
 import net.minecraft.network.FriendlyByteBuf;

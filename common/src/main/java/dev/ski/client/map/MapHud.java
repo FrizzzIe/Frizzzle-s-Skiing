@@ -9,6 +9,8 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
+import dev.ski.core.route.Route;
+import dev.ski.route.Planner;
 import org.jetbrains.annotations.Nullable;
 
 import org.lwjgl.glfw.GLFW;
@@ -30,7 +32,6 @@ import dev.ski.network.MapPartPayload;
 import dev.ski.network.MapPayload;
 import dev.ski.network.MapStreamAskPayload;
 import dev.ski.rider.RiderState;
-import dev.ski.route.Route;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
@@ -326,7 +327,7 @@ public final class MapHud {
 			}
 		}
 		// With the map open there is nothing behind it to be kept smooth, and the country is looked at as fast as it can be.
-		Route.hurried = minecraft.screen instanceof MapScreen;
+		Planner.hurried = minecraft.screen instanceof MapScreen;
 		collect(player);
 		NEAR.age++;
 		WIDE.age++;
@@ -391,7 +392,7 @@ public final class MapHud {
 		cancelRequest();
 		NEAR.clear();
 		WIDE.clear();
-		Route.hurried = false;
+		Planner.hurried = false;
 		if (session != null) { session.active = false; saving = session.flush(); }
 		session = null;
 		level = null;

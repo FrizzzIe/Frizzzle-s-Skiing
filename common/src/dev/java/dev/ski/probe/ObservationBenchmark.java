@@ -8,10 +8,11 @@ import java.util.Locale;
 import java.util.Map;
 
 import dev.ski.Ski;
+import dev.ski.core.route.Ground;
 import dev.ski.core.terrain.Surface;
-import dev.ski.route.Route;
 import dev.ski.terrain.Observations;
 import dev.ski.terrain.Terrain;
+import dev.ski.terrain.WorldGround;
 import io.netty.buffer.Unpooled;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -34,9 +35,9 @@ import net.minecraft.world.level.levelgen.Heightmap;
 final class ObservationBenchmark {
 	private ObservationBenchmark() {}
 
-	static void verify(ServerLevel level, Route.Ground template) {
+	static void verify(ServerLevel level, Ground template) {
 		for (int scale : new int[] {1, 2, 4, 8, 16, 32}) {
-			Route.Ground grid = new Route.Ground(-1, -1, 32 * scale, scale);
+			Ground grid = new Ground(-1, -1, 32 * scale, scale);
 			identical(sample(level, grid, false), sample(level, grid, true));
 			identical(sample(level, grid, false), sample(level, grid, true));
 		}
@@ -45,22 +46,22 @@ final class ObservationBenchmark {
 		Ski.LOGGER.info("[probe] exact observation checks: cold/warm grids, negative coordinates, surfaces, trees, edits, packets, section replacement, chunk ownership, dynamic shapes and tag reloads passed");
 	}
 
-	private static Route.Ground sample(ServerLevel level, Route.Ground template, boolean reuse) {
+	private static Ground sample(ServerLevel level, Ground template, boolean reuse) {
 		int reach = template.side / 2 * template.scale;
-		Route.Ground grid = new Route.Ground(template.fromX + reach + template.scale / 2,
+		Ground grid = new Ground(template.fromX + reach + template.scale / 2,
 				template.fromZ + reach + template.scale / 2, reach, template.scale);
-		grid.survey(level, Long.MAX_VALUE, null, reuse);
+		WorldGround.survey(grid, level, Long.MAX_VALUE, null, reuse);
 		return grid;
 	}
 
-	private static void identical(Route.Ground expected, Route.Ground actual) {
+	private static void identical(Ground expected, Ground actual) {
 		if (!Arrays.equals(expected.height, actual.height) || !Arrays.equals(expected.kind, actual.kind)
 				|| !Arrays.equals(expected.surface, actual.surface)) {
 			throw new IllegalStateException("Cached observations differ from original world scan at scale " + actual.scale);
 		}
 	}
 
-	private static void clear(ServerLevel level, Route.Ground grid) {
+	private static void clear(ServerLevel level, Ground grid) {
 		for (int z = grid.fromZ >> 4; z <= (grid.fromZ + grid.side * grid.scale - 1) >> 4; z++) {
 			for (int x = grid.fromX >> 4; x <= (grid.fromX + grid.side * grid.scale - 1) >> 4; x++) {
 				LevelChunk chunk = level.getChunkSource().getChunkNow(x, z);
@@ -72,17 +73,17 @@ final class ObservationBenchmark {
 		}
 	}
 
-	private static void measure(ServerLevel level, Route.Ground template) {
+	private static void measure(ServerLevel level, Ground template) {
 		long[][] times = new long[3][11];
-		Route.Ground[] samples = new Route.Ground[3];
+		Ground[] samples = new Ground[3];
 		for (int run = -5; run < times[0].length; run++) {
 			for (int mode = 0; mode < times.length; mode++) {
 				if (mode == 1) clear(level, template);
 				int reach = template.side / 2 * template.scale;
-				Route.Ground grid = new Route.Ground(template.fromX + reach + template.scale / 2,
+				Ground grid = new Ground(template.fromX + reach + template.scale / 2,
 						template.fromZ + reach + template.scale / 2, reach, template.scale);
 				long before = System.nanoTime();
-				grid.survey(level, Long.MAX_VALUE, null, mode != 0);
+				WorldGround.survey(grid, level, Long.MAX_VALUE, null, mode != 0);
 				if (run >= 0) times[mode][run] = System.nanoTime() - before;
 				samples[mode] = grid;
 				if (mode > 0) identical(samples[0], grid);
@@ -95,11 +96,11 @@ final class ObservationBenchmark {
 				(double) times[0][5] / Math.max(1, times[1][5]), times[2][5] / 1e6,
 				(double) times[0][5] / Math.max(1, times[2][5]), samples[1].sampled, samples[1].reused, samples[2].sampled, samples[2].reused));
 		clear(level, template);
-		Route.Ground local = new Route.Ground(template.fromX + template.side / 2, template.fromZ + template.side / 2, 48, 1);
+		Ground local = new Ground(template.fromX + template.side / 2, template.fromZ + template.side / 2, 48, 1);
 		sample(level, local, true);
-		Route.Ground moved = new Route.Ground(template.fromX + template.side / 2,
+		Ground moved = new Ground(template.fromX + template.side / 2,
 				template.fromZ + template.side / 2 + 32, 48, 1);
-		Route.Ground actual = sample(level, moved, true);
+		Ground actual = sample(level, moved, true);
 		identical(sample(level, moved, false), actual);
 		if (actual.sampled == 0 || actual.reused == 0) throw new IllegalStateException("Moving should sample the new edge and reuse overlapping columns");
 		Ski.LOGGER.info("[probe] moved observation grid 97x97 by 32 blocks: {} columns scanned, {} reused; identical to original scan", actual.sampled, actual.reused);
@@ -121,19 +122,19 @@ final class ObservationBenchmark {
 		BlockState previousRoof = level.getBlockState(pos.set(x + 12, 313, z));
 		// Scaffolding itself does not enter MOTION_BLOCKING; leaves make the original scanner visit it.
 		level.setBlock(pos, Blocks.OAK_LEAVES.defaultBlockState(), Block.UPDATE_CLIENTS);
-		Route.Ground grid = new Route.Ground(x + states.length / 2, z, 16, 1);
+		Ground grid = new Ground(x + states.length / 2, z, 16, 1);
 		try {
 			identical(sample(level, grid, false), sample(level, grid, true));
-			Route.Ground warm = sample(level, grid, true);
+			Ground warm = sample(level, grid, true);
 			identical(sample(level, grid, false), warm);
 			if (warm.reused == 0 || warm.sampled == 0) throw new IllegalStateException("Dynamic shapes must be sampled while fixed columns are reused");
 			BlockPos boxPos = new BlockPos(x + 13, 310, z);
 			ShulkerBoxBlockEntity box = (ShulkerBoxBlockEntity) level.getBlockEntity(boxPos);
 			box.triggerEvent(1, 1);
 			ShulkerBoxBlockEntity.tick(level, boxPos, states[13], box);
-			Route.Ground beforeOpening = sample(level, grid, true);
+			Ground beforeOpening = sample(level, grid, true);
 			for (int tick = 0; tick < 5; tick++) ShulkerBoxBlockEntity.tick(level, boxPos, states[13], box);
-			Route.Ground afterOpening = sample(level, grid, true);
+			Ground afterOpening = sample(level, grid, true);
 			identical(sample(level, grid, false), afterOpening);
 			if (beforeOpening.height[beforeOpening.at(boxPos.getX(), z)] >= afterOpening.height[afterOpening.at(boxPos.getX(), z)]) {
 				throw new IllegalStateException("An animated block entity kept its old observed collision height");
@@ -178,7 +179,7 @@ final class ObservationBenchmark {
 			try {
 				BuiltInRegistries.BLOCK.bindTags(changed);
 				identical(sample(level, grid, false), sample(level, grid, true));
-				Route.Ground tagged = sample(level, grid, true);
+				Ground tagged = sample(level, grid, true);
 				if (tagged.surface[tagged.at(x, z)] != Surface.SNOW.ordinal()) throw new IllegalStateException("Tag reload did not update the observed surface");
 			} finally {
 				BuiltInRegistries.BLOCK.bindTags(tags);
