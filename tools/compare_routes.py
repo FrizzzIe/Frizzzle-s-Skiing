@@ -2,12 +2,15 @@
 
 Usage: python tools/compare_routes.py [git-ref]
 The reference must come after the package refactor: older planners name classes that no longer exist.
+The copy is renamed whole, so it compiles only while no other class shares Route's nested types;
+today the predictions extend Route.Guess, and the copy needs those edges cut by hand first.
 Generated Java sources and Gradle configuration stay under build/.
 """
 
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 
@@ -19,6 +22,7 @@ source = subprocess.check_output(
     cwd=root, encoding="utf-8",
 )
 generated = root / "build" / "route-reference"
+shutil.rmtree(generated, ignore_errors=True)
 package = generated / "dev" / "ski" / "route"
 package.mkdir(parents=True, exist_ok=True)
 (package / "RouteReference.java").write_text(
