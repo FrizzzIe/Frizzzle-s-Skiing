@@ -1,0 +1,40 @@
+// What every node builds the same way, whatever its loader: applied by build.fabric.gradle and build.neoforge.gradle.
+// Stonecutter has already given the node src/main, src/dev and src/test, as they are for its version and loader.
+
+ext.loader = stonecutter.current.project.substring(stonecutter.current.project.lastIndexOf('-') + 1)
+ext.minecraft_version = stonecutter.current.version
+
+version = mod_version
+group = maven_group
+
+base {
+	archivesName = "${archives_base_name}-${loader}-${minecraft_version}"
+}
+
+sourceSets.main {
+	java.srcDir rootProject.file('core/src/main/java')
+}
+
+// The probes and benchmarks, on top of the mod: in every run started from here, and in no jar.
+sourceSets.create('dev') {
+	compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
+	runtimeClasspath += sourceSets.main.output + sourceSets.main.runtimeClasspath
+}
+
+tasks.withType(JavaCompile).configureEach {
+	it.options.release = 21
+	it.options.encoding = "UTF-8"
+}
+
+java {
+	sourceCompatibility = JavaVersion.VERSION_21
+	targetCompatibility = JavaVersion.VERSION_21
+}
+
+processResources {
+	inputs.property "version", project.version
+
+	filesMatching(["fabric.mod.json", "META-INF/neoforge.mods.toml"]) {
+		expand "version": inputs.properties.version
+	}
+}

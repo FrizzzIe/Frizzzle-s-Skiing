@@ -33,7 +33,7 @@ Minecraft 1.21.1，Fabric / NeoForge。客户端自动检测 `voxy` 和 `distant
 ## 验证
 
 ```powershell
-./gradlew.bat :fabric:test :fabric:build :neoforge:build -PskiLodApiValidation
+./gradlew.bat :1.21.1-fabric:test :1.21.1-fabric:build :1.21.1-neoforge:build -PskiLodApiValidation
 ```
 
 新增测试覆盖所有采样尺度的负坐标与完整访问、观测/缓存/预测优先级、服务端真实数据更新、缓存地形驱动路线绕水、过粗样本拒绝、取消与资源释放、请求限额、网络编解码与地表颜色、磁盘缓存重启恢复。

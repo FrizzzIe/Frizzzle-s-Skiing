@@ -2,8 +2,17 @@ plugins {
 	id 'net.neoforged.moddev'
 }
 
+apply from: rootProject.file('build.shared.gradle')
+
+// What is Fabric's in src/ is left out of this one, and so are the tests, which are run on Fabric.
+sourceSets.main {
+	java.exclude 'dev/ski/fabric/**'
+	resources.exclude 'fabric.mod.json'
+}
+sourceSets.test.java.exclude '**'
+
 neoForge {
-	version = rootProject.neoforge_version
+	version = neoforge_version
 
 	mods {
 		ski {
@@ -28,7 +37,7 @@ neoForge {
 				programArguments.addAll '--quickPlayMultiplayer', '127.0.0.1:25579', '--width', '1280', '--height', '720'
 			}
 		}
-		// gradlew :neoforge:runData, which makes no data but loads every class that a mixin is for: see dev.ski.probe.RideProbe
+		// gradlew :1.21.1-neoforge:runData, which makes no data but loads every class that a mixin is for: see dev.ski.probe.RideProbe
 		data {
 			data()
 			systemProperty "ski.audit", "true"
@@ -41,7 +50,7 @@ neoForge {
 				gameDirectory = file('build/run-workshop-server')
 			}
 			programArgument "--nogui"
-			// gradlew :neoforge:runServer -PskiProbe, see dev.ski.probe.RideProbe
+			// gradlew :1.21.1-neoforge:runServer -PskiProbe, see dev.ski.probe.RideProbe
 			if (project.hasProperty("skiProbe")) {
 				systemProperty "ski.probe", "true"
 			}
@@ -53,4 +62,9 @@ neoForge {
 			}
 		}
 	}
+}
+
+// The game is set up for the sources as Stonecutter leaves them for this node, so they have to be there first.
+tasks.named('createMinecraftArtifacts') {
+	dependsOn 'stonecutterGenerate'
 }

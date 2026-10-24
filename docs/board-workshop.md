@@ -91,7 +91,7 @@ MC 1.21.1，Java 21；支持 Fabric 和 NeoForge。单板、双板都能定制�
 完整测试和构建：
 
 ```powershell
-.\gradlew.bat :fabric:test :fabric:build :neoforge:build --console=plain
+.\gradlew.bat :1.21.1-fabric:test :1.21.1-fabric:build :1.21.1-neoforge:build --console=plain
 ```
 
 真实客户端/独立服务器验证可以通过 `-PskiWorkshopProbe` 启用。该开关只用于独立测试世界：会在出生点生成雪地、工作台、展示架和测试雪板，打开编辑器，执行中文贴字、画笔、保存样板、世界喷绘、穿戴和截图。正常启动不会运行。
@@ -99,11 +99,11 @@ MC 1.21.1，Java 21；支持 Fabric 和 NeoForge。单板、双板都能定制�
 分别为加载器的 `build/run-workshop-server` 配置已接受的 `eula.txt` 和本地服务器参数：`server-ip=127.0.0.1`、`server-port=25579`、`online-mode=false`。先启动对应服务器，再启动客户端：
 
 ```powershell
-.\gradlew.bat :fabric:runServer -PskiWorkshopProbe --console=plain
-.\gradlew.bat :fabric:runClient -PskiWorkshopProbe --console=plain
-# NeoForge 同样使用 :neoforge:runServer 和 :neoforge:runClient。
+.\gradlew.bat :1.21.1-fabric:runServer -PskiWorkshopProbe --console=plain
+.\gradlew.bat :1.21.1-fabric:runClient -PskiWorkshopProbe --console=plain
+# NeoForge 同样使用 :1.21.1-neoforge:runServer 和 :1.21.1-neoforge:runClient。
 ```
 
 仅测试窗口会自动隐藏，客户端与服务器在流程结束后退出。截图位于客户端的 `screenshots/`，服务端校验报告位于 `workshop-evidence/server.json`。保存下来的验证证据见 [board-workshop-validation.md](board-workshop-validation.md)。
 
-多人旁观验证：服务器启动后，先用 `:fabric:runClient -PskiWorkshopWatcher`（或对应 NeoForge 任务）连接第二个客户端，等 `WorkshopObserver` 加入，再启动上面的主客户端。旁观者只观察同步，结果在 `build/run-workshop-watcher/workshop-evidence/observer.json`；将其中两份设计的 SHA-256 与服务器报告比较，验证完整字节一致。
+多人旁观验证：服务器启动后，先用 `:1.21.1-fabric:runClient -PskiWorkshopWatcher`（或对应 NeoForge 任务）连接第二个客户端，等 `WorkshopObserver` 加入，再启动上面的主客户端。旁观者只观察同步，结果在 `build/run-workshop-watcher/workshop-evidence/observer.json`；将其中两份设计的 SHA-256 与服务器报告比较，验证完整字节一致。

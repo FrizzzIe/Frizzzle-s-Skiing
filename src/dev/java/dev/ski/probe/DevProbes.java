@@ -5,7 +5,7 @@ import dev.ski.core.route.Guess;
 
 import net.minecraft.server.MinecraftServer;
 
-/** Each probe, run only when the system property for it is set: see the runs in fabric/ and neoforge/build.gradle. */
+/** Each probe, run only when the system property for it is set: see the runs in build.fabric.gradle and build.neoforge.gradle. */
 public final class DevProbes implements Probes {
 	@Override
 	public void serverStarted(MinecraftServer server) {

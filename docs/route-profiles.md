@@ -35,7 +35,7 @@ Fabric 和 NeoForge 均使用新增的可选 `profile_ask` / `profile_way` 通�
 Fabric 全量测试共 173 项，171 项通过，2 项可选地图/LOD 验证跳过。启用路线基准后，在半径 4096 格、采样间隔 16 格的合成缓坡上，两档规划约 1.0–1.3 秒，路线长度超过 4100 格。该耗时包含测试网格创建，不包含真实世界采样、网络延迟或游戏画面渲染；它不是游戏帧率基准。
 
 ```powershell
-./gradlew.bat :fabric:build :neoforge:build -PskiRouteBenchmark
+./gradlew.bat :1.21.1-fabric:build :1.21.1-neoforge:build -PskiRouteBenchmark
 ```
 
 本次未启动游戏进行实际滑行与设置界面交互验证。

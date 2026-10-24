@@ -27,11 +27,11 @@ Fabric 回归测试覆盖坐标跨零、陆地/水面高度、雪和粉雪分类
 2026-10-08，0.1.10 验证结果：Fabric 完整测试 150 项通过，3 项可选基准/API 测试跳过；Fabric 和 NeoForge 构建成功。真实 Tellus Fabric 探针通过，768 列生成高度、4,224 个精细地图样本和 25 个分块全部一致。NeoForge 本次完成编译打包，未另外启动 Tellus NeoForge 游戏。构建与探针输出分别在 `build/tellus-stream-build.log`、`build/tellus-stream-probe.log`。
 
 ```powershell
-./gradlew.bat :fabric:build :neoforge:build
+./gradlew.bat :1.21.1-fabric:build :1.21.1-neoforge:build
 python tools/prepare_tellus_probe.py
-./gradlew.bat :fabric:runServer -PskiTellus
+./gradlew.bat :1.21.1-fabric:runServer -PskiTellus
 ```
 
-运行探针前，在 `fabric/build/run-tellus/` 准备 `eula.txt` 和测试服务器设置。探针成功时输出 `[tellus-probe] PASS` 并停止服务器；断言失败会报告错误。默认 Tellus JAR 来自项目旁的 `<tellus-dir>/`；准备脚本可接受另一份 JAR 路径，也会将嵌套运行库原样提取到测试 classpath。
+运行探针前，在 `versions/1.21.1-fabric/build/run-tellus/` 准备 `eula.txt` 和测试服务器设置。探针成功时输出 `[tellus-probe] PASS` 并停止服务器；断言失败会报告错误。默认 Tellus JAR 来自项目旁的 `<tellus-dir>/`；准备脚本可接受另一份 JAR 路径，也会将嵌套运行库原样提取到测试 classpath。
 
 Tellus 使用较新的 Loom，ski 的 Loom 1.10 会在开发重映射前拒绝其构建版本元数据。准备脚本仅在 `build/tellus-probe/` 的副本中去掉该版本字段，类文件及其他资源逐项原样保留，原始 Tellus JAR 不变。这个副本只用于开发验证；正常游戏安装官方 Tellus 和构建后的 ski JAR 即可。

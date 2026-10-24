@@ -13,7 +13,7 @@ import pathlib
 from PIL import Image
 from make_bindings import swatches
 
-OUT = pathlib.Path(__file__).resolve().parent.parent / "common/src/main/resources/assets/ski/textures"
+OUT = pathlib.Path(__file__).resolve().parent.parent / "src/main/resources/assets/ski/textures"
 
 # The top of the board and the stripe across it, the base that the snow sees, and the steel of its edges.
 DECK = (28, 132, 142, 255)

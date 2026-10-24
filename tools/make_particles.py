@@ -14,7 +14,7 @@ import pathlib
 import numpy as np
 from PIL import Image
 
-OUT = pathlib.Path(__file__).resolve().parent.parent / "common/src/main/resources/assets/ski/textures/particle"
+OUT = pathlib.Path(__file__).resolve().parent.parent / "src/main/resources/assets/ski/textures/particle"
 
 # Snow in the light, and in its own shade.
 LIT = (255, 255, 255)

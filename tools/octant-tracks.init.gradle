@@ -1,7 +1,7 @@
 // Exercise the released NeoForge jar's real Mojang-named geometry in Fabric's unit-test JVM.
 // This adds no Octant dependency to the published Ski jar.
 gradle.projectsEvaluated {
-	def fabric = gradle.rootProject.project(':fabric')
+	def fabric = gradle.rootProject.project(':1.21.1-fabric')
 	def jar = gradle.rootProject.findProperty('skiOctantContract')
 	if (!jar || !gradle.rootProject.file(jar).isFile()) {
 		throw new GradleException('Pass -PskiOctantContract=<released Octant NeoForge jar>')

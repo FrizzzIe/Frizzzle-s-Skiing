@@ -16,7 +16,7 @@ import wave
 import numpy as np
 
 RATE = 44100
-OUT = pathlib.Path(__file__).resolve().parent.parent / "common/src/main/resources/assets/ski/sounds"
+OUT = pathlib.Path(__file__).resolve().parent.parent / "src/main/resources/assets/ski/sounds"
 
 
 def noise(rng, seconds, shape):

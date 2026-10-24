@@ -96,10 +96,10 @@
 在 `ski` 目录中使用 Java 21：
 
 ```powershell
-./gradlew.bat :fabric:build :neoforge:build
-./gradlew.bat :fabric:test --tests dev.ski.client.map.MapCacheTest -PskiMapBenchmark --rerun-tasks
-./gradlew.bat :fabric:runServer -PskiProbe -PskiRoute=built
-./gradlew.bat :fabric:runServer -PskiProbe -PskiRoute=built -PskiMapBenchmark
+./gradlew.bat :1.21.1-fabric:build :1.21.1-neoforge:build
+./gradlew.bat :1.21.1-fabric:test --tests dev.ski.client.map.MapCacheTest -PskiMapBenchmark --rerun-tasks
+./gradlew.bat :1.21.1-fabric:runServer -PskiProbe -PskiRoute=built
+./gradlew.bat :1.21.1-fabric:runServer -PskiProbe -PskiRoute=built -PskiMapBenchmark
 ```
 
 普通测试跳过性能计时。构造世界探针同时包含已有路线跟随检查，已知的两个陡坡 `stuck` 案例见 `route-performance.md`，与本次地图验证分开判断。

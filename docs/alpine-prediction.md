@@ -26,5 +26,5 @@ Ski 会自动识别当前维度的 Alpine 生物群系源，并从服务端 `Ran
 
 ```powershell
 $env:JAVA_HOME = '<path-to-jdk-21>'
-./gradlew.bat :fabric:test :fabric:build :neoforge:build '-PskiAlpinePrediction=<path-to-frizzzles-dream-jar>' --offline --console=plain
+./gradlew.bat :1.21.1-fabric:test :1.21.1-fabric:build :1.21.1-neoforge:build '-PskiAlpinePrediction=<path-to-frizzzles-dream-jar>' --offline --console=plain
 ```

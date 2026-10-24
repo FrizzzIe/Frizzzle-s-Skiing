@@ -18,8 +18,8 @@
 
 ```powershell
 $env:JAVA_HOME = '<path-to-jdk-21>'
-.\gradlew.bat :fabric:test :fabric:build :neoforge:build --offline --console=plain
-.\gradlew.bat :fabric:test -I tools/octant-tracks.init.gradle '-PskiOctantContract=<path-to-octant-jar>' --offline --console=plain
+.\gradlew.bat :1.21.1-fabric:test :1.21.1-fabric:build :1.21.1-neoforge:build --offline --console=plain
+.\gradlew.bat :1.21.1-fabric:test -I tools/octant-tracks.init.gradle '-PskiOctantContract=<path-to-octant-jar>' --offline --console=plain
 ```
 
 发布包位于 `fabric/build/libs/ski-fabric-1.21.1-0.2.5.jar` 和 `neoforge/build/libs/ski-neoforge-1.21.1-0.2.5.jar`。关闭游戏，按加载器替换旧 Ski JAR，只保留一个启用的 Ski 版本。

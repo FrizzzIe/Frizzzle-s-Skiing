@@ -2,6 +2,14 @@ plugins {
 	id 'net.fabricmc.fabric-loom-remap'
 }
 
+apply from: rootProject.file('build.shared.gradle')
+
+// What is NeoForge's in src/ is left out of this one.
+sourceSets.main {
+	java.exclude 'dev/ski/neoforge/**'
+	resources.exclude 'META-INF/neoforge.mods.toml'
+}
+
 loom {
 	mods {
 		ski {
@@ -37,7 +45,7 @@ loom {
 			if (project.hasProperty("skiMapBenchmark")) {
 				vmArg "-Dski.map.benchmark=true"
 			}
-			// gradlew :fabric:runServer -PskiProbe, see dev.ski.probe.RideProbe
+			// gradlew :1.21.1-fabric:runServer -PskiProbe, see dev.ski.probe.RideProbe
 			if (project.hasProperty("skiProbe")) {
 				vmArg "-Dski.probe=true"
 			}
@@ -75,12 +83,12 @@ if (project.hasProperty('skiAlpinePrediction')) {
 }
 
 dependencies {
-	minecraft "com.mojang:minecraft:${rootProject.minecraft_version}"
+	minecraft "com.mojang:minecraft:${minecraft_version}"
 	mappings loom.officialMojangMappings()
-	modImplementation "net.fabricmc:fabric-loader:${rootProject.loader_version}"
-	modImplementation "net.fabricmc.fabric-api:fabric-api:${rootProject.fabric_version}"
+	modImplementation "net.fabricmc:fabric-loader:${loader_version}"
+	modImplementation "net.fabricmc.fabric-api:fabric-api:${fabric_version}"
 	// Not needed to run: it is where a player gets to the settings from, if they have it.
-	modCompileOnly "com.terraformersmc:modmenu:${rootProject.modmenu_version}"
+	modCompileOnly "com.terraformersmc:modmenu:${modmenu_version}"
 
 	// Not needed to run either, and only there with -PskiOctant, or -PskiOctant=<its jar>: the mod that cuts ground
 	// into eight parts to a block, as it is built next door, for the probe to try skis on.
@@ -88,7 +96,7 @@ dependencies {
 		modLocalRuntime files(project.property("skiOctant") ?: "${rootDir}/<path-to-octant-jar>")
 	}
 
-	testImplementation "net.fabricmc:fabric-loader-junit:${rootProject.loader_version}"
+	testImplementation "net.fabricmc:fabric-loader-junit:${loader_version}"
 	// Optional published Alpine JAR or compiled classes, used only by the compatibility regression.
 	if (project.hasProperty('skiAlpinePrediction')) {
 		testRuntimeOnly files(tasks.named('alpinePredictionModel'))

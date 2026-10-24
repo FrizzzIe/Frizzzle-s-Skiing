@@ -1,0 +1,16 @@
+plugins {
+	id 'dev.kikugie.stonecutter'
+	id 'net.fabricmc.fabric-loom-remap' version '1.17.21' apply false
+	id 'net.neoforged.moddev' version '2.0.148' apply false
+}
+
+// The node that src/ is written for, as it is checked in. Building any other one takes a copy of src/ that Stonecutter
+// has turned to it, in that node's build/generated/stonecutter/.
+stonecutter.active '1.21.1-fabric'
+
+// What a //? if in src/ can ask of the node besides the version of the game: which loader it is built for. Such
+// comments belong only where the game or a loader is met (version/, mixin/, platform/, and dev/ski/fabric and
+// dev/ski/neoforge, which each node leaves out but for its own), never in core/, which Stonecutter does not see.
+stonecutter.parameters {
+	constants.match current.project.substring(current.project.lastIndexOf('-') + 1), 'fabric', 'neoforge'
+}

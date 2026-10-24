@@ -74,10 +74,10 @@ packet, and the NeoForge network protocol is version 2.
 Use the Java 21 installation configured in `gradle.properties` as `JAVA_HOME` for the wrapper.
 
 ```powershell
-.\gradlew.bat :fabric:test :fabric:build :neoforge:build
-.\gradlew.bat :fabric:runServer -PskiProbe
-.\gradlew.bat :neoforge:runServer -PskiProbe
-.\gradlew.bat :neoforge:runData
+.\gradlew.bat :1.21.1-fabric:test :1.21.1-fabric:build :1.21.1-neoforge:build
+.\gradlew.bat :1.21.1-fabric:runServer -PskiProbe
+.\gradlew.bat :1.21.1-neoforge:runServer -PskiProbe
+.\gradlew.bat :1.21.1-neoforge:runData
 ```
 
 The tests cover signed axes, yaw after 90-degree roll and pitch, simultaneous angular velocity,

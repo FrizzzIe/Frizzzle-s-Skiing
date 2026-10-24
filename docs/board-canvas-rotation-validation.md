@@ -9,7 +9,7 @@
 新增 `BoardCanvasViewTest` 六项测试覆盖两个旋转方向、四种朝向的全部像素映射、板外坐标、小窗口适配、缩放锚点和图案移动。完整测试为 229 项：225 通过，4 项原有跳过，0 失败，0 错误。Fabric 和 NeoForge 安装包均成功构建。
 
 ```powershell
-.\gradlew.bat :fabric:test :fabric:build :neoforge:build --console=plain
+.\gradlew.bat :1.21.1-fabric:test :1.21.1-fabric:build :1.21.1-neoforge:build --console=plain
 ```
 
 安装包内容和 SHA-256 见 [artifacts.json](workshop-evidence/rotation/artifacts.json)。

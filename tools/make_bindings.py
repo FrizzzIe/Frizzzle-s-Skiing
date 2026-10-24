@@ -4,7 +4,7 @@ from PIL import Image, ImageDraw
 
 MATERIALS = ((32, 35, 42, 255), (65, 70, 82, 255), (18, 20, 25, 255),
              (156, 164, 180, 255), (103, 113, 130, 255), (181, 139, 73, 255))
-OUT = Path(__file__).resolve().parent.parent / "common/src/main/resources/assets/ski/textures/entity"
+OUT = Path(__file__).resolve().parent.parent / "src/main/resources/assets/ski/textures/entity"
 
 
 def swatches(picture):

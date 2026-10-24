@@ -3,8 +3,8 @@ plugins {
 }
 
 // What needs nothing of the game: built here against nothing of it, and for the oldest Java that any version of
-// the game this is for runs on, so that nothing gets in that would tie it to one. The loaders build the same
-// sources into their own jars, as they do those of common/.
+// the game this is for runs on, so that nothing gets in that would tie it to one. Every node builds the same
+// sources into its jar, as it does those of src/.
 
 repositories {
 	mavenCentral()

@@ -23,5 +23,5 @@
 
 ```powershell
 $env:JAVA_HOME = '<path-to-jdk-21>'
-.\gradlew.bat :fabric:test :fabric:build :neoforge:build --offline --console=plain
+.\gradlew.bat :1.21.1-fabric:test :1.21.1-fabric:build :1.21.1-neoforge:build --offline --console=plain
 ```

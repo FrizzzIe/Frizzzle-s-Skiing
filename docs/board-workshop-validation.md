@@ -5,7 +5,7 @@
 ## 构建与回归
 
 ```powershell
-.\gradlew.bat :fabric:test :fabric:build :neoforge:build --console=plain
+.\gradlew.bat :1.21.1-fabric:test :1.21.1-fabric:build :1.21.1-neoforge:build --console=plain
 ```
 
 最终构建成功。217 项测试，213 项通过、0 失败、0 错误、4 项跳过。新增绘画相关 12 项全部通过；原有跳过项属于可选 API、地图缓存和路线验证，见 [tests.json](workshop-evidence/tests.json)。两个安装包中的版本、客户端 mixin、工坊类、配方、模型与 JSON 资源已检查。

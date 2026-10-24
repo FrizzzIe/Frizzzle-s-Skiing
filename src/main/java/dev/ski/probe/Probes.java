@@ -8,7 +8,7 @@ import dev.ski.core.route.Guess;
 import net.minecraft.server.MinecraftServer;
 
 /**
- * Where the development aids in common/src/dev are let in. They are in every run started from Gradle and in
+ * Where the development aids in src/dev are let in. They are in every run started from Gradle and in
  * no jar, so a player's game finds none and does nothing at each of these.
  */
 public interface Probes {
