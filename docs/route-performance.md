@@ -1,6 +1,6 @@
 # 路线规划性能优化
 
-2026-10-06；对照版本：`4e82a58` 中的 `SkiRoute.java`。
+2026-10-06；对照版本：`4e82a58` 中的 `Route.java`。
 
 18 组固定地形的规划耗时降至原来的约 17%～65%，加速比中位数为 **2.18 倍**。18 组固定案例和 160 组固定种子的随机案例，输出与旧算法完全一致。
 
@@ -41,7 +41,7 @@
 
 ## 一致性及集成验证
 
-`SkiRouteTest` 对路线点数、每一点的 x/z、高度、坡度、速度、表面类型，以及长度、落差、已观测点数、丢失路线标记的原始数值编码计算 SHA-256，与旧版本记录的结果比较。也比较无路线结果。随机案例涵盖 1/2/4/8/16 格采样、负坐标、边缘和角落出发、五档容许坡度、不同初速度、随机障碍，以及网格内外的终点；160 例中 136 例产生路线。
+`RouteTest` 对路线点数、每一点的 x/z、高度、坡度、速度、表面类型，以及长度、落差、已观测点数、丢失路线标记的原始数值编码计算 SHA-256，与旧版本记录的结果比较。也比较无路线结果。随机案例涵盖 1/2/4/8/16 格采样、负坐标、边缘和角落出发、五档容许坡度、不同初速度、随机障碍，以及网格内外的终点；160 例中 136 例产生路线。
 
 已完成：
 
@@ -64,7 +64,7 @@ python tools/compare_routes.py
 仅运行当前版本基准：
 
 ```powershell
-./gradlew.bat :fabric:test --tests dev.ski.SkiRouteTest -PskiRouteBenchmark --rerun-tasks
+./gradlew.bat :fabric:test --tests dev.ski.route.RouteTest -PskiRouteBenchmark --rerun-tasks
 ```
 
 普通 `:fabric:test` 会运行结果回归，跳过耗时基准。构建产物分别为 `fabric/build/libs/ski-fabric-1.21.1-0.1.0.jar` 和 `neoforge/build/libs/ski-neoforge-1.21.1-0.1.0.jar`。

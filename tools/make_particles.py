@@ -6,7 +6,7 @@ it, and writes them where the game looks for them.
 
 Needs numpy and Pillow. The pictures come out the same each time. Any of them can be replaced by one drawn by
 hand under the same name: the game takes whatever is in that folder for something a particle may be drawn with,
-and SkiSnow and SkiTracks ask for these by name.
+and SnowSpray and Tracks ask for these by name.
 """
 
 import pathlib

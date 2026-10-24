@@ -7,8 +7,8 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-import dev.ski.client.SkiCamera;
-import dev.ski.client.SkiRadio;
+import dev.ski.client.camera.RiderCamera;
+import dev.ski.client.input.Radio;
 import net.minecraft.client.Camera;
 import net.minecraft.client.renderer.GameRenderer;
 
@@ -24,11 +24,11 @@ public abstract class GameRendererMixin {
 
 	@Inject(method = "render", at = @At("HEAD"))
 	private void ski$readSticks(CallbackInfo ci) {
-		SkiRadio.frame();
+		Radio.frame();
 	}
 
 	@Inject(method = "renderLevel", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/Camera;rotation()Lorg/joml/Quaternionf;"))
 	private void ski$moveCamera(CallbackInfo ci) {
-		((SkiCamera) mainCamera).ski$apply(mainCamera.getPartialTickTime());
+		((RiderCamera) mainCamera).ski$apply(mainCamera.getPartialTickTime());
 	}
 }

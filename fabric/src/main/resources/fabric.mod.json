@@ -8,13 +8,13 @@
 	"environment": "*",
 	"entrypoints": {
 		"main": [
-			"dev.ski.fabric.SkiFabric"
+			"dev.ski.fabric.FabricEntry"
 		],
 		"client": [
-			"dev.ski.fabric.SkiFabricClient"
+			"dev.ski.fabric.FabricClientEntry"
 		],
 		"modmenu": [
-			"dev.ski.fabric.SkiModMenu"
+			"dev.ski.fabric.ModMenuEntry"
 		]
 	},
 	"mixins": [

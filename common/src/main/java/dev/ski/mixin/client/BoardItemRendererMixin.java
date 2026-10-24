@@ -3,8 +3,9 @@ package dev.ski.mixin.client;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.math.Axis;
 
-import dev.ski.SkisItem;
-import dev.ski.client.*;
+import dev.ski.client.render.BoardTextures;
+import dev.ski.client.workshop.WorkshopRenderer;
+import dev.ski.rider.GearItem;
 
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.entity.ItemRenderer;
@@ -33,7 +34,7 @@ public abstract class BoardItemRendererMixin {
 			int overlay,
 			BakedModel model,
 			CallbackInfo ci) {
-		if (!(stack.getItem() instanceof SkisItem) || !BoardTextures.custom(stack)) return;
+		if (!(stack.getItem() instanceof GearItem) || !BoardTextures.custom(stack)) return;
 		pose.pushPose();
 		if (context == ItemDisplayContext.GUI) {
 			pose.mulPose(Axis.XP.rotationDegrees(65));

@@ -5,7 +5,7 @@ import org.spongepowered.asm.mixin.injection.At;
 
 import com.llamalad7.mixinextras.injector.ModifyReturnValue;
 
-import dev.ski.SkiState;
+import dev.ski.rider.RiderState;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.AbstractClientPlayer;
 
@@ -14,7 +14,7 @@ import net.minecraft.client.player.AbstractClientPlayer;
 public abstract class AbstractClientPlayerMixin {
 	@ModifyReturnValue(method = "getFieldOfViewModifier", at = @At("RETURN"))
 	private float ski$rush(float modifier) {
-		SkiState state = SkiState.of((AbstractClientPlayer) (Object) this);
+		RiderState state = RiderState.of((AbstractClientPlayer) (Object) this);
 		float amount = state.amount(1);
 		if (amount <= 0) {
 			return modifier;

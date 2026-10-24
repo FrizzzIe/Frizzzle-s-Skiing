@@ -1,6 +1,7 @@
 """Run the same regression cases and benchmark against a historical planner.
 
 Usage: python tools/compare_routes.py [git-ref]
+The reference must come after the package refactor: older planners name classes that no longer exist.
 Generated Java sources and Gradle configuration stay under build/.
 """
 
@@ -12,20 +13,20 @@ import sys
 
 
 root = Path(__file__).resolve().parents[1]
-reference = sys.argv[1] if len(sys.argv) > 1 else "4e82a58"
+reference = sys.argv[1] if len(sys.argv) > 1 else "HEAD"
 source = subprocess.check_output(
-    ["git", "show", f"{reference}:common/src/main/java/dev/ski/SkiRoute.java"],
+    ["git", "show", f"{reference}:common/src/main/java/dev/ski/route/Route.java"],
     cwd=root, encoding="utf-8",
 )
 generated = root / "build" / "route-reference"
-package = generated / "dev" / "ski"
+package = generated / "dev" / "ski" / "route"
 package.mkdir(parents=True, exist_ok=True)
-(package / "SkiRouteReference.java").write_text(
-    re.sub(r"\bSkiRoute\b", "SkiRouteReference", source), encoding="utf-8",
+(package / "RouteReference.java").write_text(
+    re.sub(r"\bRoute\b", "RouteReference", source), encoding="utf-8",
 )
-tests = (root / "fabric/src/test/java/dev/ski/SkiRouteTest.java").read_text(encoding="utf-8")
-(package / "SkiRouteReferenceTest.java").write_text(
-    re.sub(r"\bSkiRoute\b", "SkiRouteReference", tests).replace("class SkiRouteTest", "class SkiRouteReferenceTest"),
+tests = (root / "fabric/src/test/java/dev/ski/route/RouteTest.java").read_text(encoding="utf-8")
+(package / "RouteReferenceTest.java").write_text(
+    re.sub(r"\bRoute\b", "RouteReference", tests).replace("class RouteTest", "class RouteReferenceTest"),
     encoding="utf-8",
 )
 init = root / "build" / "route-reference.gradle"
@@ -42,6 +43,6 @@ if "JAVA_HOME" not in environment:
     if java:
         environment["JAVA_HOME"] = java.group(1).strip()
 command = [str(root / ("gradlew.bat" if os.name == "nt" else "gradlew")),
-           "-I", str(init), ":fabric:test", "--tests", "dev.ski.SkiRoute*Test",
+           "-I", str(init), ":fabric:test", "--tests", "dev.ski.route.Route*Test",
            "-PskiRouteBenchmark", "--rerun-tasks", "--console=plain"]
 raise SystemExit(subprocess.call(command, cwd=root, env=environment))

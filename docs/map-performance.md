@@ -97,7 +97,7 @@
 
 ```powershell
 ./gradlew.bat :fabric:build :neoforge:build
-./gradlew.bat :fabric:test --tests dev.ski.client.SkiMapCacheTest -PskiMapBenchmark --rerun-tasks
+./gradlew.bat :fabric:test --tests dev.ski.client.map.MapCacheTest -PskiMapBenchmark --rerun-tasks
 ./gradlew.bat :fabric:runServer -PskiProbe -PskiRoute=built
 ./gradlew.bat :fabric:runServer -PskiProbe -PskiRoute=built -PskiMapBenchmark
 ```

@@ -5,7 +5,7 @@ import org.spongepowered.asm.mixin.injection.At;
 
 import com.llamalad7.mixinextras.injector.ModifyReturnValue;
 
-import dev.ski.SkisItem;
+import dev.ski.rider.GearItem;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
@@ -26,12 +26,12 @@ import net.minecraft.world.phys.shapes.VoxelShape;
 public abstract class PowderSnowBlockMixin {
 	@ModifyReturnValue(method = "canEntityWalkOnPowderSnow", at = @At("RETURN"))
 	private static boolean ski$floatOnPowder(boolean walks, Entity entity) {
-		return walks || entity instanceof Player player && SkisItem.wornBy(player);
+		return walks || entity instanceof Player player && GearItem.wornBy(player);
 	}
 
 	@ModifyReturnValue(method = "getCollisionShape", at = @At("RETURN"))
 	private VoxelShape ski$holdSkier(VoxelShape shape, BlockState state, BlockGetter level, BlockPos pos, CollisionContext context) {
-		if (context instanceof EntityCollisionContext of && of.getEntity() instanceof Player player && SkisItem.wornBy(player)
+		if (context instanceof EntityCollisionContext of && of.getEntity() instanceof Player player && GearItem.wornBy(player)
 				&& !player.getBoundingBox().intersects(pos.getX() + 0.001, pos.getY() + 0.001, pos.getZ() + 0.001, pos.getX() + 0.999, pos.getY() + 0.999, pos.getZ() + 0.999)) {
 			return Shapes.block();
 		}

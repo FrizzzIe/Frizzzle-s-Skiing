@@ -9,9 +9,9 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 import com.llamalad7.mixinextras.injector.ModifyReturnValue;
 
-import dev.ski.SkiPhysics;
-import dev.ski.SkiPlayer;
-import dev.ski.SkiState;
+import dev.ski.rider.Physics;
+import dev.ski.rider.RiderHolder;
+import dev.ski.rider.RiderState;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
@@ -20,16 +20,16 @@ import net.minecraft.world.phys.Vec3;
 
 /** Gives every player a skiing state, and hands their movement to the skis while they are on them. */
 @Mixin(Player.class)
-public abstract class PlayerMixin extends LivingEntity implements SkiPlayer {
+public abstract class PlayerMixin extends LivingEntity implements RiderHolder {
 	@Unique
-	private final SkiState ski$state = new SkiState();
+	private final RiderState ski$state = new RiderState();
 
 	private PlayerMixin(EntityType<? extends LivingEntity> type, Level level) {
 		super(type, level);
 	}
 
 	@Override
-	public SkiState ski$state() {
+	public RiderState ski$state() {
 		return ski$state;
 	}
 
@@ -40,7 +40,7 @@ public abstract class PlayerMixin extends LivingEntity implements SkiPlayer {
 
 	@Inject(method = "travel", at = @At("HEAD"), cancellable = true)
 	private void ski$travel(Vec3 input, CallbackInfo ci) {
-		if (SkiPhysics.travel((Player) (Object) this, input, jumping)) {
+		if (Physics.travel((Player) (Object) this, input, jumping)) {
 			ci.cancel();
 		}
 	}
@@ -48,7 +48,7 @@ public abstract class PlayerMixin extends LivingEntity implements SkiPlayer {
 	/** A jump on skis is the skis' to make, and is not made by the key going down. */
 	@Inject(method = "jumpFromGround", at = @At("HEAD"), cancellable = true)
 	private void ski$noHop(CallbackInfo ci) {
-		if (SkiPhysics.moves((Player) (Object) this)) {
+		if (Physics.moves((Player) (Object) this)) {
 			ci.cancel();
 		}
 	}

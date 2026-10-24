@@ -6,8 +6,8 @@ import org.spongepowered.asm.mixin.injection.At;
 
 import com.llamalad7.mixinextras.injector.ModifyReturnValue;
 
-import dev.ski.SkiState;
-import dev.ski.SkiTerrain;
+import dev.ski.rider.RiderState;
+import dev.ski.terrain.Terrain;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.BlockGetter;
@@ -32,10 +32,10 @@ public abstract class BlockStateBaseMixin {
 	@ModifyReturnValue(method = "getCollisionShape(Lnet/minecraft/world/level/BlockGetter;Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/phys/shapes/CollisionContext;)Lnet/minecraft/world/phys/shapes/VoxelShape;",
 			at = @At("RETURN"))
 	private VoxelShape ski$holdSkimmer(VoxelShape shape, BlockGetter level, BlockPos pos, CollisionContext context) {
-		if (context instanceof EntityCollisionContext of && of.getEntity() instanceof Player player && player.isLocalPlayer() && SkiState.of(player).floats) {
+		if (context instanceof EntityCollisionContext of && of.getEntity() instanceof Player player && player.isLocalPlayer() && RiderState.of(player).floats) {
 			FluidState fluid = getFluidState();
 			if (!fluid.isEmpty()) {
-				return SkiTerrain.filled(shape, fluid.getHeight(level, pos), pos, player.getBoundingBox());
+				return Terrain.filled(shape, fluid.getHeight(level, pos), pos, player.getBoundingBox());
 			}
 		}
 		return shape;

@@ -27,7 +27,7 @@ loom {
 			if (project.hasProperty("skiMapBenchmark")) {
 				vmArg "-Dski.map.benchmark=true"
 			}
-			// gradlew :fabric:runServer -PskiProbe, see dev.ski.SkiProbe
+			// gradlew :fabric:runServer -PskiProbe, see dev.ski.probe.RideProbe
 			if (project.hasProperty("skiProbe")) {
 				vmArg "-Dski.probe=true"
 			}

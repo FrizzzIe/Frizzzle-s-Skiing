@@ -8,9 +8,9 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import com.llamalad7.mixinextras.injector.ModifyReturnValue;
 import com.mojang.blaze3d.vertex.PoseStack;
 
-import dev.ski.SkiState;
-import dev.ski.client.SkiLayer;
-import dev.ski.client.SkiPose;
+import dev.ski.client.render.GearLayer;
+import dev.ski.client.render.RiderPose;
+import dev.ski.rider.RiderState;
 import net.minecraft.client.model.PlayerModel;
 import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
@@ -27,19 +27,19 @@ public abstract class PlayerRendererMixin extends LivingEntityRenderer<AbstractC
 
 	@Inject(method = "<init>", at = @At("TAIL"))
 	private void ski$addSkis(CallbackInfo ci) {
-		addLayer(new SkiLayer(this));
+		addLayer(new GearLayer(this));
 	}
 
 	@Inject(method = "setupRotations(Lnet/minecraft/client/player/AbstractClientPlayer;Lcom/mojang/blaze3d/vertex/PoseStack;FFFF)V", at = @At("RETURN"))
 	private void ski$lean(AbstractClientPlayer player, PoseStack pose, float bob, float yBodyRot, float partialTick, float scale, CallbackInfo ci) {
-		if (SkiState.of(player).amount(partialTick) > 0) {
-			SkiPose.lean(pose, player, partialTick, SkiPose.middle(pose, player, partialTick, yBodyRot), yBodyRot);
+		if (RiderState.of(player).amount(partialTick) > 0) {
+			RiderPose.lean(pose, player, partialTick, RiderPose.middle(pose, player, partialTick, yBodyRot), yBodyRot);
 		}
 	}
 
 	@ModifyReturnValue(method = "getRenderOffset(Lnet/minecraft/client/player/AbstractClientPlayer;F)Lnet/minecraft/world/phys/Vec3;", at = @At("RETURN"))
 	private Vec3 ski$lift(Vec3 offset, AbstractClientPlayer player, float partialTick) {
-		SkiState state = SkiState.of(player);
+		RiderState state = RiderState.of(player);
 		float amount = state.amount(partialTick);
 		if (amount <= 0) {
 			return offset;

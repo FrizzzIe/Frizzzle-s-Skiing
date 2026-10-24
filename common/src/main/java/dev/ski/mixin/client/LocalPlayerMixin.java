@@ -7,8 +7,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 import com.llamalad7.mixinextras.injector.ModifyReturnValue;
 
-import dev.ski.SkiState;
-import dev.ski.client.SkiClient;
+import dev.ski.client.RiderClient;
+import dev.ski.rider.RiderState;
 import net.minecraft.client.player.LocalPlayer;
 
 /**
@@ -21,23 +21,23 @@ import net.minecraft.client.player.LocalPlayer;
 public abstract class LocalPlayerMixin {
 	@Inject(method = "aiStep", at = @At("HEAD"))
 	private void ski$keys(CallbackInfo ci) {
-		SkiClient.keys((LocalPlayer) (Object) this);
+		RiderClient.keys((LocalPlayer) (Object) this);
 	}
 
 	@Inject(method = "aiStep", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/player/Input;tick(ZF)V", shift = At.Shift.AFTER))
 	private void ski$sticks(CallbackInfo ci) {
-		SkiClient.sticks((LocalPlayer) (Object) this);
+		RiderClient.sticks((LocalPlayer) (Object) this);
 	}
 
 	@ModifyReturnValue(method = "getViewYRot", at = @At("RETURN"))
 	private float ski$looksRound(float yaw, float partialTick) {
 		LocalPlayer player = (LocalPlayer) (Object) this;
-		return yaw - SkiState.of(player).lookAhead(player, partialTick);
+		return yaw - RiderState.of(player).lookAhead(player, partialTick);
 	}
 
 	@Inject(method = "updateAutoJump", at = @At("HEAD"), cancellable = true)
 	private void ski$noAutoJump(CallbackInfo ci) {
-		if (SkiState.of((LocalPlayer) (Object) this).skiing) {
+		if (RiderState.of((LocalPlayer) (Object) this).skiing) {
 			ci.cancel();
 		}
 	}

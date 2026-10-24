@@ -1,0 +1,601 @@
+package dev.ski.client.map;
+
+import java.nio.file.Path;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Predicate;
+
+import org.jetbrains.annotations.Nullable;
+
+import org.lwjgl.glfw.GLFW;
+
+import com.mojang.blaze3d.platform.InputConstants;
+import com.mojang.blaze3d.platform.NativeImage;
+import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.blaze3d.vertex.VertexConsumer;
+import com.mojang.math.Axis;
+
+import dev.ski.Ski;
+import dev.ski.client.RiderClient;
+import dev.ski.client.config.ClientConfig;
+import dev.ski.client.guide.RouteGuide;
+import dev.ski.client.terrain.LodTerrain;
+import dev.ski.map.MapSurvey;
+import dev.ski.network.MapAskPayload;
+import dev.ski.network.MapPartPayload;
+import dev.ski.network.MapPayload;
+import dev.ski.network.MapStreamAskPayload;
+import dev.ski.rider.RiderState;
+import dev.ski.route.Route;
+import net.minecraft.client.KeyMapping;
+import net.minecraft.Util;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.renderer.texture.DynamicTexture;
+import net.minecraft.client.renderer.RenderType;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.util.Mth;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.storage.LevelResource;
+
+/**
+ * The map that a skier has of the country: a small one of what is around them in the corner of the screen,
+ * and one to look over and pick out a place to go to on, for which see {@link MapScreen}. It shows what a
+ * way is found by, how high the ground is and what is on it, and is made by the server, which has more of the
+ * country than is near the player and can tell what the rest will be; or, where there is no server that
+ * would, out of what the client has before it.
+ */
+public final class MapHud {
+	/** Opens the map. */
+	public static final KeyMapping MAP = new KeyMapping("key.ski.map", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_M, RiderClient.KEYS);
+
+	/** The side of the small map on the screen, how far it is from the edges, how far down it is put to be out of the way of what else is in that corner, and how much of the screen there is to a block on it. */
+	private static final int SMALL = 96, MARGIN = 6, BELOW = 52;
+	private static final double SMALL_ZOOM = 0.5;
+	/**
+	 * What a skier has kept of the speed of the way down is shown as a bar that fills, as wide as the small map
+	 * and this far under it, or in its place if there is none: how high it is, its colour, and the least of it
+	 * that is shown at all.
+	 */
+	private static final int KEPT_UNDER = 4, KEPT_HIGH = 3, KEPT = 0xFFA8DCFF;
+	private static final float KEPT_LEAST = 0.01F;
+	/** The cells that the small map is made in, in blocks, and how many of them there are from its middle to its side. */
+	private static final int NEAR_SCALE = 2, NEAR_HALF = 96;
+	/** Another is had when the player has gone this far from the middle of it, in blocks; and after this many ticks, or this many where it is only of what the client had before it. */
+	private static final int MOVED = 80, STALE = 1200, STALE_SEEN = 100;
+	/** How many ticks there are at the least from asking for a map to asking for another, and after how many one that has not come is given up. */
+	private static final int AGAIN = 10, GIVEN_UP = 100;
+	/** A cold Tellus data tile can need network I/O; progress renews this inactivity timeout. */
+	private static final int STREAM_GIVEN_UP = 1200;
+
+	private static final int UNSEEN = 0x20252B;
+	/** The colours of the frame of the small map, of what is behind the map, and of what goes around the things marked on it. */
+	static final int FRAME = 0xC0101418, BEHIND = 0xFF000000 | UNSEEN, AROUND = 0xB0000000;
+	private static final int FLAG = 0xFFE02828, POLE = 0xFF202020, SELF = 0xFFFFFFFF;
+	/** There is this much of the screen to a stretch of the way as it is drawn, and it is this wide. */
+	private static final double STRETCH = 3;
+	private static final float WIDE_WAY = 1, WIDE_AROUND = 1.8F;
+
+	/** Set by the loader: asks the server for a map, and says whether there is a server to ask that would make one. */
+	@Nullable
+	public static Predicate<MapAskPayload> ask;
+	@Nullable
+	public static Predicate<MapStreamAskPayload> streamAsk;
+
+	/** The map of what is near the player, and the one that is looked over. */
+	static final Sheet NEAR = new Sheet("near"), WIDE = new Sheet("wide");
+	/** The one that the server has been asked for and has not sent, what was asked of it, and for how many ticks. */
+	@Nullable
+	private static Sheet waiting;
+	@Nullable
+	private static MapAskPayload pending;
+	private static int waited;
+	private static int nextRequest, streaming;
+	/** How many ticks ago a map was last asked for, and whether the last was made by the server. */
+	private static int sinceAsked = AGAIN;
+	private static boolean served = true;
+	/** The world that the maps are of. */
+	@Nullable
+	private static Level level;
+	/** File I/O, atlas merging and shading never run on the render thread. */
+	private static final ExecutorService WORKER = Executors.newSingleThreadExecutor(task -> {
+		Thread thread = new Thread(task, "Ski map atlas");
+		thread.setDaemon(true);
+		return thread;
+	});
+	private static Session session;
+	private static CompletableFuture<?> saving = CompletableFuture.completedFuture(null);
+	private static MapSurvey survey;
+	private static MapAskPayload surveyed;
+	private static int sinceSurvey = 40;
+
+	private static final class Session {
+		final CompletableFuture<MapCache> cache;
+		CompletableFuture<?> storing = CompletableFuture.completedFuture(null);
+		volatile long revision;
+		volatile boolean active = true;
+		private int sinceFlush;
+
+		Session(Path directory) {
+			cache = CompletableFuture.supplyAsync(() -> new MapCache(directory), WORKER);
+		}
+
+		void store(List<MapPayload> maps) {
+			storing = storing.thenCombineAsync(cache, (ignored, atlas) -> {
+				for (MapPayload map : maps) atlas.merge(map);
+				revision = atlas.revision();
+				return null;
+			}, WORKER).exceptionally(failure -> {
+				Ski.LOGGER.warn("A Ski map could not be cached", failure);
+				return null;
+			});
+		}
+
+		void tickSave() {
+			if (++sinceFlush >= 40 && storing.isDone()) {
+				sinceFlush = 0;
+				flush();
+			}
+		}
+
+		CompletableFuture<?> flush() {
+			storing = storing.thenCombineAsync(cache, (ignored, atlas) -> {
+				atlas.flush();
+				return null;
+			}, WORKER).exceptionally(failure -> {
+				Ski.LOGGER.warn("A Ski map could not be saved", failure);
+				return null;
+			});
+			return storing;
+		}
+	}
+
+	private record Prepared(MapAskPayload asked, int detail, MapCache.Snapshot snapshot, NativeImage image,
+			MapRaster.Style style, List<MapRaster.ContourLabel> labels) {}
+
+	private MapHud() {
+	}
+
+	/** A map as it was had, and as it is drawn. */
+	static final class Sheet {
+		private final ResourceLocation id;
+		@Nullable
+		private MapPayload map;
+		/** What is wanted in place of it, and what was asked for that it is. */
+		@Nullable
+		private MapAskPayload wanted, had;
+		private int age;
+		private DynamicTexture texture;
+		private CompletableFuture<Prepared> painting;
+		private long revision = -1;
+		private boolean complete;
+		private int detail = 1;
+		private MapRaster.Mode mode = MapRaster.Mode.SURFACE;
+		private MapRaster.Style style;
+		private List<MapRaster.ContourLabel> labels = List.of();
+
+		private MapAskPayload lodArea;
+		private int sinceLod = 100;
+		private CompletableFuture<?> importing;
+		private AtomicBoolean importCancelled;
+
+		void mode(MapRaster.Mode mode) { this.mode = mode; }
+		@Nullable MapRaster.Style style() { return style; }
+		List<MapRaster.ContourLabel> labels() { return labels; }
+		int contourInterval() { return style == null ? 8 : MapRaster.interval(style.contourScale()); }
+
+		private Sheet(String name) {
+			id = Ski.id("map/" + name);
+		}
+
+		/** What it is of, if there is anything of it yet. */
+		@Nullable
+		MapAskPayload had() {
+			return had;
+		}
+
+		@Nullable
+		MapAskPayload wanted() {
+			return wanted;
+		}
+
+		/** How many ticks ago it was had. */
+		int age() {
+			return age;
+		}
+
+		/** Another is to be had in place of it, as soon as may be, or none if nothing is said. */
+		void want(@Nullable MapAskPayload asked) {
+			wanted = complete && asked != null && asked.equals(had) ? null : asked;
+			if (wanted == null && asked != null) age = 0;
+		}
+
+		private void update(Session session, boolean visible, double zoom) {
+			sinceLod++;
+			MapAskPayload target = wanted != null ? wanted : had;
+			int wantedDetail = target == null ? 1 : MapDetail.choose(target.scale(), zoom, Minecraft.getInstance().getWindow().getGuiScale());
+			MapRaster.Style wantedStyle = new MapRaster.Style(mode, level.getMinBuildHeight(), level.getMaxBuildHeight(), target == null ? 1 : target.scale());
+			if (painting != null && painting.isDone()) {
+				Prepared ready = null;
+				try {
+					ready = painting.join();
+				} catch (RuntimeException failure) {
+					Ski.LOGGER.warn("A Ski map could not be drawn", failure);
+				}
+				painting = null;
+				if (ready != null) {
+					if (!visible || !ready.asked.equals(target) || ready.detail != wantedDetail || !ready.style.equals(wantedStyle)) {
+						ready.image.close();
+					} else {
+						map = ready.snapshot.map();
+						had = ready.asked;
+						revision = ready.snapshot.revision();
+						complete = ready.snapshot.complete();
+						detail = ready.detail;
+						style = ready.style;
+						labels = ready.labels;
+						if (ready.snapshot.complete() && had.equals(wanted)) wanted = null;
+						if (texture == null || texture.getPixels().getWidth() != map.side()) {
+							texture = new DynamicTexture(ready.image);
+							Minecraft.getInstance().getTextureManager().register(id, texture);
+						} else {
+							texture.setPixels(ready.image);
+							texture.upload();
+						}
+						// DynamicTexture.upload resets filtering, so apply this after both creation and reuse.
+						texture.setFilter(false, false);
+					}
+				}
+			}
+			if (importCancelled != null && (!visible || !java.util.Objects.equals(target, lodArea))) importCancelled.set(true);
+			if (visible && target != null && (importing == null || importing.isDone()) && (!target.equals(lodArea) || sinceLod >= 100)) {
+				var source = LodTerrain.open(level);
+				lodArea = target;
+				sinceLod = 0;
+				if (source != null) {
+					AtomicBoolean cancelled = importCancelled = new AtomicBoolean();
+					// Read LOD databases independently of atlas I/O and painting: cached terrain appears immediately.
+					importing = session.cache.thenApplyAsync(atlas -> atlas.recorded(target), WORKER)
+							.thenApplyAsync(existing -> {
+								try (source) { return MapSurvey.cached(target, source, existing, () -> cancelled.get() || !session.active); }
+							}, Util.backgroundExecutor()).thenCombineAsync(session.cache, (map, atlas) -> {
+								if (session.active && !cancelled.get()) {
+									atlas.merge(map);
+									session.revision = atlas.revision();
+								}
+								return null;
+							}, WORKER).exceptionally(failure -> { Ski.LOGGER.warn("LOD map import failed", failure); return null; });
+				}
+			}
+			if (visible && target != null && painting == null && (!target.equals(had) || detail != wantedDetail || revision != session.revision || !wantedStyle.equals(style))) {
+				// At most one job per sheet. A drag changes only target; outdated results are discarded above.
+				painting = session.cache.thenApplyAsync(atlas -> {
+					MapCache.Snapshot snapshot = atlas.compose(target, wantedDetail);
+					List<MapRaster.ContourLabel> labels = wantedStyle.mode() == MapRaster.Mode.ELEVATION ? MapRaster.labels(snapshot.map(), wantedStyle.contourScale()) : List.of();
+					return new Prepared(target, wantedDetail, snapshot, drawn(snapshot.map(), wantedStyle), wantedStyle, labels);
+				}, WORKER);
+			}
+		}
+
+		private void clear() {
+			if (importCancelled != null) importCancelled.set(true);
+			importing = null;
+			importCancelled = null;
+			if (texture != null) {
+				Minecraft.getInstance().getTextureManager().release(id);
+			}
+			texture = null;
+			if (painting != null) painting.thenAccept(ready -> ready.image.close());
+			painting = null;
+			revision = -1;
+			complete = false;
+			lodArea = null;
+			sinceLod = 100;
+			map = null;
+			style = null;
+			labels = List.of();
+			wanted = null;
+			had = null;
+		}
+
+		/** How high the ground is at a place, or NaN where the map does not say. */
+		float height(double x, double z) {
+			if (map == null) {
+				return Float.NaN;
+			}
+			int cellX = Math.floorDiv(Mth.floor(x) - map.fromX(), map.scale()), cellZ = Math.floorDiv(Mth.floor(z) - map.fromZ(), map.scale());
+			return cellX < 0 || cellZ < 0 || cellX >= map.side() || cellZ >= map.side() || !map.seen(cellX + cellZ * map.side()) ? Float.NaN : map.height(cellX + cellZ * map.side());
+		}
+	}
+
+	/** Called each tick for the player of this client. */
+	public static void tick(Player player) {
+		Minecraft minecraft = Minecraft.getInstance();
+		if (level != player.level()) {
+			disconnect();
+			level = player.level();
+			var server = minecraft.getSingleplayerServer();
+			String world = server != null ? "local:" + server.getWorldPath(LevelResource.ROOT).toAbsolutePath().normalize() + ":" + server.getWorldData().worldGenOptions().seed()
+					: minecraft.getCurrentServer() != null ? "server:" + minecraft.getCurrentServer().ip
+							: "connection:" + minecraft.getConnection().getConnection().getRemoteAddress();
+			session = new Session(MapCache.directory(minecraft.gameDirectory.toPath().resolve("ski/maps"), world, level.dimension().location().toString()));
+		}
+		while (MAP.consumeClick()) {
+			if (minecraft.screen == null) {
+				minecraft.setScreen(new MapScreen());
+			}
+		}
+		// With the map open there is nothing behind it to be kept smooth, and the country is looked at as fast as it can be.
+		Route.hurried = minecraft.screen instanceof MapScreen;
+		collect(player);
+		NEAR.age++;
+		WIDE.age++;
+		if (wanted(player) && NEAR.wanted != null && Math.max(Math.abs(player.getBlockX() - NEAR.wanted.x()),
+				Math.abs(player.getBlockZ() - NEAR.wanted.z())) > MOVED) {
+			NEAR.want(MapAskPayload.aligned(player.getBlockX(), player.getBlockZ(), NEAR_SCALE, NEAR_HALF));
+		}
+		if (wanted(player) && NEAR.wanted == null && (NEAR.had == null || NEAR.age > (served ? STALE : STALE_SEEN)
+				|| Math.max(Math.abs(player.getBlockX() - NEAR.had.x()), Math.abs(player.getBlockZ() - NEAR.had.z())) > MOVED)) {
+			NEAR.want(MapAskPayload.aligned(player.getBlockX(), player.getBlockZ(), NEAR_SCALE, NEAR_HALF));
+		}
+		NEAR.update(session, wanted(player), SMALL_ZOOM);
+		WIDE.update(session, minecraft.screen instanceof MapScreen, minecraft.screen instanceof MapScreen screen ? screen.zoom() : 1);
+		session.tickSave();
+		sinceAsked++;
+		if (waiting != null && (++waited > (streaming != 0 ? STREAM_GIVEN_UP : GIVEN_UP)
+				|| waiting.wanted != null && !pending.equals(waiting.wanted)
+				|| waiting == WIDE && !(minecraft.screen instanceof MapScreen)
+				|| waiting == NEAR && (!wanted(player) || minecraft.screen instanceof MapScreen && WIDE.wanted != null))) cancelRequest();
+		// One at a time, and the one that is being looked at first.
+		Sheet sheet = minecraft.screen instanceof MapScreen && WIDE.wanted != null ? WIDE : wanted(player) && NEAR.wanted != null ? NEAR : null;
+		if (waiting != null || sinceAsked < AGAIN || sheet == null || !sheet.wanted.equals(sheet.had)) {
+			return;
+		}
+		sinceAsked = 0;
+		MapAskPayload asked = sheet.wanted;
+		int request = nextRequest = nextRequest == Integer.MAX_VALUE ? 1 : nextRequest + 1;
+		streaming = streamAsk != null && streamAsk.test(new MapStreamAskPayload(request, asked)) ? request : 0;
+		served = streaming != 0 || ask != null && ask.test(asked);
+		if (served) {
+			waiting = sheet;
+			pending = asked;
+			waited = 0;
+		} else {
+			// The local recorder is already filling the atlas in small slices. Do not scan a whole map here.
+			sheet.wanted = null;
+			sheet.age = 0;
+		}
+	}
+
+	private static void collect(Player player) {
+		if (!ClientConfig.minimap && !(Minecraft.getInstance().screen instanceof MapScreen)) return;
+		sinceSurvey++;
+		if (survey == null && session.storing.isDone() && (surveyed == null || sinceSurvey >= 40
+				|| Math.max(Math.abs(player.getBlockX() - surveyed.x()), Math.abs(player.getBlockZ() - surveyed.z())) >= 32)) {
+			surveyed = MapAskPayload.aligned(player.getBlockX(), player.getBlockZ(), 1, 160);
+			survey = new MapSurvey(surveyed);
+		}
+		if (survey != null) {
+			boolean done = survey.look(player.level(), 1_500_000L);
+			List<MapPayload> maps = survey.drain();
+			if (!maps.isEmpty()) session.store(maps);
+			if (done) {
+				survey = null;
+				sinceSurvey = 0;
+			}
+		}
+	}
+
+	/** Called on disconnect and before changing dimensions. Queued disk writes keep their original scope. */
+	public static void disconnect() {
+		cancelRequest();
+		NEAR.clear();
+		WIDE.clear();
+		Route.hurried = false;
+		if (session != null) { session.active = false; saving = session.flush(); }
+		session = null;
+		level = null;
+		survey = null;
+		surveyed = null;
+		waiting = null;
+		pending = null;
+		sinceAsked = AGAIN;
+		sinceSurvey = 40;
+	}
+
+	/** Only game shutdown waits for disk I/O; ordinary disconnects and dimension changes remain asynchronous. */
+	public static void saveBeforeExit() {
+		disconnect();
+		try {
+			saving.get(3, TimeUnit.SECONDS);
+		} catch (InterruptedException interrupted) {
+			Thread.currentThread().interrupt();
+		} catch (Exception failure) {
+			Ski.LOGGER.warn("The last Ski map write did not finish before shutdown", failure);
+		}
+	}
+
+	/** Whether the last map was made by the server, and not out of what the client had before it. */
+	static boolean served() {
+		return served;
+	}
+
+	/** Had from the server: the map that it was asked for. */
+	public static void had(MapPayload map) {
+		Sheet sheet = waiting;
+		if (session == null || sheet == null || streaming != 0 || pending == null || !pending.matches(map)) {
+			return;
+		}
+		waiting = null;
+		if (pending.equals(sheet.wanted)) sheet.wanted = null;
+		pending = null;
+		sheet.age = 0;
+		session.store(List.of(map));
+	}
+
+	/** Each patch updates the atlas immediately; only the terminal packet finishes the request. */
+	public static void part(MapPartPayload part) {
+		if (session == null || waiting == null || !part.matches(streaming, pending)) return;
+		waited = 0;
+		if (part.patch() != null) {
+			session.store(List.of(part.patch()));
+			return;
+		}
+		if (pending.equals(waiting.wanted)) waiting.wanted = null;
+		waiting.age = 0;
+		waiting = null;
+		pending = null;
+		streaming = 0;
+	}
+
+	private static void cancelRequest() {
+		if (streaming != 0 && streamAsk != null) streamAsk.test(new MapStreamAskPayload(streaming, null));
+		streaming = 0;
+		waiting = null;
+		pending = null;
+	}
+
+	/** Whether the player is one to have a map of what is around them kept up. */
+	private static boolean wanted(Player player) {
+		return ClientConfig.minimap && (RiderState.able(player) || RouteGuide.going());
+	}
+
+	private static NativeImage drawn(MapPayload map, MapRaster.Style style) {
+		int[] pixels = MapRaster.draw(map, style);
+		NativeImage image = new NativeImage(map.side(), map.side(), false);
+		for (int z = 0; z < map.side(); z++) {
+			for (int x = 0; x < map.side(); x++) image.setPixelRGBA(x, z, pixels[x + z * map.side()]);
+		}
+		return image;
+	}
+
+	/**
+	 * Draws a map in a part of the screen, with a place in the middle of that and so much of the screen to a
+	 * block; nothing, if there is nothing of it yet.
+	 */
+	static void draw(GuiGraphics graphics, Sheet sheet, int left, int top, int width, int height, double x, double z, double zoom) {
+		MapPayload map = sheet.map;
+		if (map == null) {
+			return;
+		}
+		graphics.enableScissor(left, top, left + width, top + height);
+		PoseStack pose = graphics.pose();
+		pose.pushPose();
+		pose.translate(left + width / 2.0 + (map.fromX() - x) * zoom, top + height / 2.0 + (map.fromZ() - z) * zoom, 0);
+		pose.scale((float) (map.scale() * zoom), (float) (map.scale() * zoom), 1);
+		graphics.blit(sheet.id, 0, 0, 0, 0, map.side(), map.side(), map.side(), map.side());
+		pose.popPose();
+		graphics.disableScissor();
+	}
+
+	/** A line from one place on the screen to another, so wide to each side. */
+	private static void line(GuiGraphics graphics, double fromX, double fromY, double toX, double toY, float wide, int colour) {
+		PoseStack pose = graphics.pose();
+		pose.pushPose();
+		pose.translate(fromX, fromY, 0);
+		pose.mulPose(Axis.ZP.rotation((float) Mth.atan2(toY - fromY, toX - fromX)));
+		pose.scale((float) Math.hypot(toX - fromX, toY - fromY), wide, 1);
+		quad(graphics, 0, -1, 1, 1, colour);
+		pose.popPose();
+	}
+
+	/** GuiGraphics.fill flushes every quad outside a managed draw. Keep a whole overlay in one batch. */
+	private static void quad(GuiGraphics graphics, float left, float top, float right, float bottom, int colour) {
+		var matrix = graphics.pose().last().pose();
+		VertexConsumer vertices = graphics.bufferSource().getBuffer(RenderType.gui());
+		vertices.addVertex(matrix, right, bottom, 0).setColor(colour);
+		vertices.addVertex(matrix, right, top, 0).setColor(colour);
+		vertices.addVertex(matrix, left, top, 0).setColor(colour);
+		vertices.addVertex(matrix, left, bottom, 0).setColor(colour);
+	}
+
+	private static int solid(float[] colour) {
+		return 0xFF000000 | (int) (colour[0] * 255) << 16 | (int) (colour[1] * 255) << 8 | (int) (colour[2] * 255);
+	}
+
+	/**
+	 * Draws on a map that is drawn so what is left of the way that the player is shown, in the colours that it
+	 * is marked in on the ground, and a flag at the place that it is to; which is put at the edge, if that is
+	 * asked for, where the place is off the map.
+	 */
+	static void way(GuiGraphics graphics, int left, int top, int width, int height, double x, double z, double zoom, boolean edged) {
+		double middleX = left + width / 2.0, middleY = top + height / 2.0;
+		graphics.enableScissor(left, top, left + width, top + height);
+		Route route = RouteGuide.route();
+		if (route != null) {
+			int by = Math.max(1, (int) Math.round(STRETCH / zoom)), from = Math.min(RouteGuide.at(), route.size - 1);
+			// What goes around it first, and then the way over all of that.
+			for (int pass = 0; pass < 2; pass++) {
+				for (int i = from; i < route.size - 1; i += by) {
+					int to = Math.min(route.size - 1, i + by);
+					double fromX = middleX + (route.x[i] - x) * zoom, fromY = middleY + (route.z[i] - z) * zoom;
+					double toX = middleX + (route.x[to] - x) * zoom, toY = middleY + (route.z[to] - z) * zoom;
+					if (Math.max(fromX, toX) < left || Math.min(fromX, toX) > left + width || Math.max(fromY, toY) < top || Math.min(fromY, toY) > top + height) {
+						continue;
+					}
+					line(graphics, fromX, fromY, toX, toY, pass == 0 ? WIDE_AROUND : WIDE_WAY, pass == 0 ? AROUND : solid(RouteGuide.colour(route, to)));
+				}
+			}
+		}
+		graphics.flush();
+		if (RouteGuide.bound()) {
+			double flagX = middleX + (RouteGuide.thereX() - x) * zoom, flagY = middleY + (RouteGuide.thereZ() - z) * zoom;
+			if (edged) {
+				flagX = Mth.clamp(flagX, left + 2, left + width - 7);
+				flagY = Mth.clamp(flagY, top + 10, top + height - 2);
+			}
+			int poleX = Mth.floor(flagX), poleY = Mth.floor(flagY);
+			graphics.fill(poleX - 1, poleY - 10, poleX + 7, poleY + 1, AROUND);
+			graphics.fill(poleX, poleY - 9, poleX + 1, poleY, POLE);
+			graphics.fill(poleX + 1, poleY - 9, poleX + 6, poleY - 5, FLAG);
+		}
+		graphics.disableScissor();
+	}
+
+	/** Draws the player at a place on the screen, as a point that points the way they face. */
+	static void self(GuiGraphics graphics, double x, double y, float yaw) {
+		PoseStack pose = graphics.pose();
+		pose.pushPose();
+		pose.translate(x, y, 0);
+		pose.mulPose(Axis.ZP.rotationDegrees(yaw + 180));
+		for (int pass = 0; pass < 2; pass++) {
+			pose.pushPose();
+			pose.scale(pass == 0 ? 0.9F : 0.6F, pass == 0 ? 0.9F : 0.6F, 1);
+			for (int row = 0; row < 10; row++) {
+				quad(graphics, -row / 2 - 1, row - 6, row / 2 + 1, row - 5, pass == 0 ? AROUND | 0xFF000000 : SELF);
+			}
+			pose.popPose();
+		}
+		pose.popPose();
+		graphics.flush();
+	}
+
+	/** Draws the small map in the corner of the screen, for a player who is one to have it, and what a skier has kept. */
+	public static void hud(GuiGraphics graphics, float partialTick) {
+		Minecraft minecraft = Minecraft.getInstance();
+		Player player = minecraft.player;
+		if (player == null || minecraft.options.hideGui || minecraft.getDebugOverlay().showDebugScreen() || minecraft.screen instanceof MapScreen) {
+			return;
+		}
+		int left = graphics.guiWidth() - SMALL - MARGIN, top = MARGIN + (player.getActiveEffects().isEmpty() ? 0 : BELOW);
+		if (wanted(player)) {
+			double x = Mth.lerp(partialTick, player.xo, player.getX()), z = Mth.lerp(partialTick, player.zo, player.getZ());
+			graphics.fill(left - 1, top - 1, left + SMALL + 1, top + SMALL + 1, FRAME);
+			graphics.fill(left, top, left + SMALL, top + SMALL, BEHIND);
+			draw(graphics, NEAR, left, top, SMALL, SMALL, x, z, SMALL_ZOOM);
+			way(graphics, left, top, SMALL, SMALL, x, z, SMALL_ZOOM, true);
+			self(graphics, left + SMALL / 2.0, top + SMALL / 2.0, player.getViewYRot(partialTick));
+			top += SMALL + KEPT_UNDER;
+		}
+		float kept = RiderState.of(player).stored(partialTick);
+		if (kept >= KEPT_LEAST) {
+			graphics.fill(left - 1, top - 1, left + SMALL + 1, top + KEPT_HIGH + 1, FRAME);
+			graphics.fill(left, top, left + Math.max(1, Math.round(SMALL * Math.min(1, kept))), top + KEPT_HIGH, KEPT);
+		}
+	}
+}

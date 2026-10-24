@@ -9,8 +9,8 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-import dev.ski.SkiState;
-import dev.ski.client.SkiPose;
+import dev.ski.client.render.RiderPose;
+import dev.ski.rider.RiderState;
 import net.minecraft.client.model.AgeableListModel;
 import net.minecraft.client.model.HumanoidModel;
 import net.minecraft.client.model.geom.ModelPart;
@@ -71,7 +71,7 @@ public abstract class HumanoidModelMixin<T extends LivingEntity> extends Ageable
 			return;
 		}
 		float partialTick = Mth.clamp(ageInTicks - player.tickCount, 0, 1);
-		SkiPose stance = SkiPose.of(player, partialTick);
+		RiderPose stance = RiderPose.of(player, partialTick);
 		float amount = stance.amount();
 		if (amount <= 0) {
 			return;
@@ -87,13 +87,13 @@ public abstract class HumanoidModelMixin<T extends LivingEntity> extends Ageable
 		// The eyes stay on where the skier is going, whichever way the body under them leans and points. On a board
 		// that is off to one side of them, and they look over that shoulder: it is from where the eyes are turned to
 		// that they are nodded, and so it is by what there is of each lean that way that they are held up against it.
-		float sideways = SkiPose.sideways(player, partialTick), under = SkiPose.lean(player, partialTick);
+		float sideways = RiderPose.sideways(player, partialTick), under = RiderPose.lean(player, partialTick);
 		if (sideways != 0) {
-			under = under * Mth.cos(head.yRot) + SkiPose.roll(player, partialTick) * Mth.sin(head.yRot);
+			under = under * Mth.cos(head.yRot) + RiderPose.roll(player, partialTick) * Mth.sin(head.yRot);
 		}
 		head.xRot = Mth.clamp(head.xRot - under * Mth.DEG_TO_RAD + stance.headX(), -1.5F, 1.5F);
 		// Which shoulder that is goes by which end of the board leads, and after that was turned about it is on its way from the one to the other.
-		float nose = (1 + SkiState.of(player).lead(partialTick)) / 2;
+		float nose = (1 + RiderState.of(player).lead(partialTick)) / 2;
 		head.yRot = sideways != 0 ? Mth.clamp(Mth.wrapDegrees((head.yRot + stance.headY() + sideways) * Mth.RAD_TO_DEG) * Mth.DEG_TO_RAD,
 				-Mth.lerp(nose, ACROSS_CHEST, OVER_SHOULDER), Mth.lerp(nose, OVER_SHOULDER, ACROSS_CHEST))
 				: Mth.lerp(amount, head.yRot, Mth.clamp(head.yRot + stance.headY(), -1.3F, 1.3F));
@@ -104,15 +104,15 @@ public abstract class HumanoidModelMixin<T extends LivingEntity> extends Ageable
 		ski$leg(rightLeg, stance, 1, stance.hipRight(), stance.kneeRight());
 		ski$leg(leftLeg, stance, -1, stance.hipLeft(), stance.kneeLeft());
 		boolean busy = attackTime > 0 || player.isUsingItem();
-		boolean right = player.getMainArm() == HumanoidArm.RIGHT, poles = SkiState.of(player).gear.poles;
+		boolean right = player.getMainArm() == HumanoidArm.RIGHT, poles = RiderState.of(player).gear.poles;
 		ski$arm(rightArm, stance, 1, busy || rightArmPose != HumanoidModel.ArmPose.EMPTY && rightArmPose != HumanoidModel.ArmPose.ITEM,
-				poles && SkiState.pole(player, right ? InteractionHand.MAIN_HAND : InteractionHand.OFF_HAND));
+				poles && RiderState.pole(player, right ? InteractionHand.MAIN_HAND : InteractionHand.OFF_HAND));
 		ski$arm(leftArm, stance, -1, busy || leftArmPose != HumanoidModel.ArmPose.EMPTY && leftArmPose != HumanoidModel.ArmPose.ITEM,
-				poles && SkiState.pole(player, right ? InteractionHand.OFF_HAND : InteractionHand.MAIN_HAND));
+				poles && RiderState.pole(player, right ? InteractionHand.OFF_HAND : InteractionHand.MAIN_HAND));
 	}
 
 	@Unique
-	private static void ski$leg(ModelPart leg, SkiPose stance, int side, float hip, float knee) {
+	private static void ski$leg(ModelPart leg, RiderPose stance, int side, float hip, float knee) {
 		float amount = stance.amount();
 		leg.y = Mth.lerp(amount, leg.y, hip);
 		leg.z = Mth.lerp(amount, leg.z, stance.hipZ());
@@ -127,7 +127,7 @@ public abstract class HumanoidModelMixin<T extends LivingEntity> extends Ageable
 	 * is bent and turned, so that the one on the inside of a turn is the higher.
 	 */
 	@Unique
-	private static void ski$arm(ModelPart arm, SkiPose stance, int side, boolean busy, boolean pole) {
+	private static void ski$arm(ModelPart arm, RiderPose stance, int side, boolean busy, boolean pole) {
 		float amount = stance.amount();
 		Vector3f shoulder = stance.shoulder(side);
 		arm.x = Mth.lerp(amount, arm.x, shoulder.x);

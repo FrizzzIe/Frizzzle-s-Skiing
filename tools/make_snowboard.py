@@ -5,7 +5,7 @@ stands for it in a hand or a chest, and writes them where the game looks for the
     python tools/make_snowboard.py
 
 Needs Pillow. The pictures come out the same each time. Either can be replaced by one drawn by hand under the
-same name: continuous deck and base strips for SkiDeck, plus binding material swatches at row 44.
+same name: continuous deck and base strips for DeckMesh, plus binding material swatches at row 44.
 """
 
 import pathlib

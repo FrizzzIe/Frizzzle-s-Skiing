@@ -5,7 +5,7 @@ import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.Constant;
 import org.spongepowered.asm.mixin.injection.ModifyConstant;
 
-import dev.ski.SkiState;
+import dev.ski.rider.RiderState;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
 
@@ -21,6 +21,6 @@ public abstract class ServerGamePacketListenerImplMixin {
 
 	@ModifyConstant(method = "handleMovePlayer", constant = @Constant(doubleValue = 0.0625), require = 0)
 	private double ski$allowSkiing(double tolerance) {
-		return SkiState.of(player).skiing ? Double.MAX_VALUE : tolerance;
+		return RiderState.of(player).skiing ? Double.MAX_VALUE : tolerance;
 	}
 }

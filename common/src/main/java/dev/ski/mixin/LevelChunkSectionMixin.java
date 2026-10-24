@@ -7,14 +7,14 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
-import dev.ski.SkiObservations;
+import dev.ski.terrain.Observations;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 
 /** A cheap revision counter for edits and bulk client packet updates. No scanning occurs in the hooks. */
 @Mixin(LevelChunkSection.class)
-public abstract class LevelChunkSectionMixin implements SkiObservations.Section {
+public abstract class LevelChunkSectionMixin implements Observations.Section {
 	@Unique
 	private long ski$revision;
 
