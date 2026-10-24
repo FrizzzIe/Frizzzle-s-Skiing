@@ -1,4 +1,4 @@
-package dev.ski.client.terrain;
+package dev.ski.client.compat;
 
 import static org.junit.jupiter.api.Assertions.*;
 

@@ -12,9 +12,7 @@ import java.util.stream.IntStream;
 import dev.ski.network.MapAskPayload;
 import dev.ski.network.MapPayload;
 import dev.ski.probe.Probes;
-import dev.ski.route.AlpinePrediction;
 import dev.ski.route.Route;
-import dev.ski.route.TellusPrediction;
 import dev.ski.terrain.TerrainSource;
 import net.minecraft.Util;
 import net.minecraft.server.level.ServerLevel;
@@ -98,7 +96,7 @@ public final class MapSurvey {
 						later.execute(this);
 						return;
 					}
-					if (guess instanceof TellusPrediction || guess instanceof AlpinePrediction) {
+					if (guess != null && guess.exact()) {
 						MapStream.predict(survey.country, guess, Util.backgroundExecutor(), later, publish, cancelled)
 								.whenComplete((map, failure) -> {
 									if (failure != null) result.completeExceptionally(failure);

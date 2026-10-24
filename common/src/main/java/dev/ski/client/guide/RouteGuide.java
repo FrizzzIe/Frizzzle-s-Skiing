@@ -11,7 +11,7 @@ import com.mojang.blaze3d.vertex.VertexConsumer;
 
 import dev.ski.client.RiderClient;
 import dev.ski.client.config.ClientConfig;
-import dev.ski.client.terrain.LodTerrain;
+import dev.ski.client.compat.LodTerrain;
 import dev.ski.network.PlanTerrainAskPayload;
 import dev.ski.network.PlanTerrainPayload;
 import dev.ski.network.ProfileAskPayload;

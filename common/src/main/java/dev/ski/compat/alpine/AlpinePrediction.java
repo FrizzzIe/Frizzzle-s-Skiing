@@ -1,9 +1,10 @@
-package dev.ski.route;
+package dev.ski.compat.alpine;
 
 import java.lang.reflect.Method;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import dev.ski.Ski;
+import dev.ski.route.Route;
 import dev.ski.terrain.Terrain;
 import org.jetbrains.annotations.Nullable;
 
@@ -28,12 +29,12 @@ public final class AlpinePrediction extends Route.Guess {
 	private final boolean glacial;
 	private final AtomicBoolean failed = new AtomicBoolean();
 
-	static boolean supports(ChunkGenerator generator) {
+	public static boolean supports(ChunkGenerator generator) {
 		return generator.getBiomeSource().getClass().getName().equals(BIOMES);
 	}
 
 	@Nullable
-	static AlpinePrediction of(ChunkGenerator generator, RandomState random, int bottom, int top) {
+	public static AlpinePrediction of(ChunkGenerator generator, RandomState random, int bottom, int top) {
 		try {
 			return new AlpinePrediction(generator, random, bottom, top);
 		} catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
@@ -80,6 +81,11 @@ public final class AlpinePrediction extends Route.Guess {
 	private static Method optional(Class<?> type, String name) {
 		try { return type.getMethod(name); }
 		catch (NoSuchMethodException absent) { return null; }
+	}
+
+	@Override
+	public boolean exact() {
+		return true;
 	}
 
 	@Override

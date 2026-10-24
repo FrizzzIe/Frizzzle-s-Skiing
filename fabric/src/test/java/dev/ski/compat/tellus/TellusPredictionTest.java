@@ -1,7 +1,8 @@
-package dev.ski.route;
+package dev.ski.compat.tellus;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import dev.ski.route.Route;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import dev.ski.network.MapPayload;

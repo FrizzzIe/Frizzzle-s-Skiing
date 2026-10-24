@@ -9,6 +9,7 @@ import java.util.function.BooleanSupplier;
 import java.util.stream.IntStream;
 
 import dev.ski.Ski;
+import dev.ski.compat.WorldGenCompat;
 import dev.ski.map.MapPrediction;
 import dev.ski.network.MapAskPayload;
 import dev.ski.network.MapPayload;
@@ -1294,8 +1295,7 @@ public final class Route {
 		@Nullable
 		public static Guess of(ChunkGenerator generator, RandomState random, int bottom, int top, boolean ceiling) {
 			if (ceiling) return null;
-			if (TellusPrediction.supports(generator)) return TellusPrediction.of(generator, bottom, top);
-			if (AlpinePrediction.supports(generator)) return AlpinePrediction.of(generator, random, bottom, top);
+			if (WorldGenCompat.claims(generator)) return WorldGenCompat.guess(generator, random, bottom, top);
 			if (!(generator instanceof NoiseBasedChunkGenerator)) return null;
 			DensityFunction depth = random.router().depth();
 			double shallower = (depth.compute(new DensityFunction.SinglePointContext(0, 0, 0)) - depth.compute(new DensityFunction.SinglePointContext(0, 128, 0))) / 128;
@@ -1304,6 +1304,11 @@ public final class Route {
 		}
 
 		public abstract void at(Ground country, int cell, int x, int z);
+
+		/** Read from the data the world is generated from, so that every cell can be had as it is, and not a preview. */
+		public boolean exact() {
+			return false;
+		}
 
 		/** Vanilla maps use a coarse preview; data-backed generators can provide every requested cell. */
 		public void map(Ground country) {

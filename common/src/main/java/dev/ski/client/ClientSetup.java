@@ -9,7 +9,7 @@ import dev.ski.client.guide.RouteGuide;
 import dev.ski.client.map.MapHud;
 import dev.ski.client.render.BoardTextures;
 import dev.ski.client.render.GearModel;
-import dev.ski.client.terrain.LodTerrain;
+import dev.ski.client.compat.LodTerrain;
 import dev.ski.client.workshop.WorkshopClient;
 import net.minecraft.client.Camera;
 import net.minecraft.client.KeyMapping;

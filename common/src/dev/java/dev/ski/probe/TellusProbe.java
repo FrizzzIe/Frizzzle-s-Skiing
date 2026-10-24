@@ -18,7 +18,7 @@ import dev.ski.Ski;
 import dev.ski.map.MapStream;
 import dev.ski.network.MapPayload;
 import dev.ski.route.Route;
-import dev.ski.route.TellusPrediction;
+import dev.ski.compat.tellus.TellusPrediction;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;

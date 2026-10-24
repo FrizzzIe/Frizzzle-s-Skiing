@@ -23,7 +23,7 @@ import dev.ski.Ski;
 import dev.ski.client.RiderClient;
 import dev.ski.client.config.ClientConfig;
 import dev.ski.client.guide.RouteGuide;
-import dev.ski.client.terrain.LodTerrain;
+import dev.ski.client.compat.LodTerrain;
 import dev.ski.map.MapSurvey;
 import dev.ski.network.MapAskPayload;
 import dev.ski.network.MapPartPayload;

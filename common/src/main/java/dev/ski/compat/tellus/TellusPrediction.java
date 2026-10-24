@@ -1,9 +1,10 @@
-package dev.ski.route;
+package dev.ski.compat.tellus;
 
 import java.lang.reflect.Method;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import dev.ski.Ski;
+import dev.ski.route.Route;
 import dev.ski.terrain.Terrain;
 import org.jetbrains.annotations.Nullable;
 
@@ -18,12 +19,12 @@ public final class TellusPrediction extends Route.Guess {
 	private final int bottom, top;
 	private final AtomicBoolean failed = new AtomicBoolean();
 
-	static boolean supports(Object generator) {
+	public static boolean supports(Object generator) {
 		return generator.getClass().getName().equals(GENERATOR);
 	}
 
 	@Nullable
-	static TellusPrediction of(Object generator, int bottom, int top) {
+	public static TellusPrediction of(Object generator, int bottom, int top) {
 		try {
 			return new TellusPrediction(generator, bottom, top);
 		} catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
@@ -47,6 +48,11 @@ public final class TellusPrediction extends Route.Guess {
 		hasWater = column.getMethod("hasWater");
 		terrainSurface = column.getMethod("terrainSurface");
 		waterSurface = column.getMethod("waterSurface");
+	}
+
+	@Override
+	public boolean exact() {
+		return true;
 	}
 
 	@Override

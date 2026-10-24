@@ -1,4 +1,4 @@
-package dev.ski.client.terrain;
+package dev.ski.client.compat;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;

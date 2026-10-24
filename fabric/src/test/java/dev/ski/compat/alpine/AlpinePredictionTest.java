@@ -1,8 +1,9 @@
-package dev.ski.route;
+package dev.ski.compat.alpine;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.mojang.serialization.Lifecycle;
+import dev.ski.route.Route;
 import java.util.concurrent.atomic.AtomicInteger;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.Holder;
