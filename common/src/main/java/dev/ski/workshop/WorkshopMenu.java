@@ -1,5 +1,6 @@
 package dev.ski.workshop;
 
+import dev.ski.core.workshop.BoardDesign;
 import dev.ski.network.WorkshopPayload;
 import dev.ski.network.WorkshopResultPayload;
 import net.minecraft.world.*;
@@ -57,39 +58,6 @@ public final class WorkshopMenu extends AbstractContainerMenu {
 		super.removed(player);
 		if (station != null) station.release(player);
 		upload = null;
-	}
-
-	public static int pigmentCost(BoardDesign old, BoardDesign next) {
-		// Charge for new or transformed marks, but neither layer housekeeping nor undo refunds
-		// paint.
-		java.util.Set<String> existing = new java.util.HashSet<>();
-		for (var l : old.layers) for (var m : l.marks) existing.add(signature(l.surface, m));
-		int count = 0;
-		for (var l : next.layers)
-			for (var m : l.marks) if (!existing.contains(signature(l.surface, m))) count++;
-		for (int s = 0; s < 4; s++) if (old.base[s] != next.base[s]) count += 4;
-		if (old.binding != next.binding || old.edge != next.edge) count += 2;
-		return (count + 15) / 16;
-	}
-
-	private static String signature(int surface, BoardDesign.Mark m) {
-		return surface
-				+ ":"
-				+ m.tool()
-				+ ":"
-				+ m.color()
-				+ ":"
-				+ m.second()
-				+ ":"
-				+ m.radius()
-				+ ":"
-				+ m.opacity()
-				+ ":"
-				+ m.angle()
-				+ ":"
-				+ m.text()
-				+ ":"
-				+ java.util.Arrays.toString(m.points());
 	}
 
 	public static int available(Player p, Item item) {
@@ -154,7 +122,7 @@ public final class WorkshopMenu extends AbstractContainerMenu {
 		try {
 			BoardDesign next = BoardDesign.decode(data), old = DesignData.read(board());
 			next.author = p.getName().getString();
-			int cost = pigmentCost(old, next);
+			int cost = BoardDesign.pigmentCost(old, next);
 			if (!p.isCreative() && available(p, Workshop.PIGMENT) < cost) {
 				reply.accept(new WorkshopResultPayload(containerId, uploadRevision, "pigment"));
 				return;

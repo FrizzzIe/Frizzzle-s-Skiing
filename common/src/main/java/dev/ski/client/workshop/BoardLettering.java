@@ -1,6 +1,6 @@
 package dev.ski.client.workshop;
 
-import dev.ski.workshop.BoardRaster;
+import dev.ski.core.workshop.BoardRaster;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.resources.ResourceLocation;

@@ -1,8 +1,8 @@
-package dev.ski.workshop;
+package dev.ski.core.workshop;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-import dev.ski.workshop.BoardDesign.*;
+import dev.ski.core.workshop.BoardDesign.*;
 
 import org.junit.jupiter.api.Test;
 
@@ -100,16 +100,16 @@ class BoardDesignTest {
 	@Test
 	void portableBlueprintCostsPaintOnlyForNewVisualWork() {
 		BoardDesign old = new BoardDesign(), next = old.copy();
-		assertEquals(0, WorkshopMenu.pigmentCost(old, next));
+		assertEquals(0, BoardDesign.pigmentCost(old, next));
 		next.title = "新名字";
 		next.layers.get(0).name = "图层";
-		assertEquals(0, WorkshopMenu.pigmentCost(old, next));
+		assertEquals(0, BoardDesign.pigmentCost(old, next));
 		next.add(next.layers.get(0), mark(Tool.BRUSH, 0xffff0000, 255, 64, 256));
-		assertEquals(1, WorkshopMenu.pigmentCost(old, next));
+		assertEquals(1, BoardDesign.pigmentCost(old, next));
 		old = next.copy();
 		next.layers.get(0).visible = false;
-		assertEquals(0, WorkshopMenu.pigmentCost(old, next));
+		assertEquals(0, BoardDesign.pigmentCost(old, next));
 		next.layers.get(0).marks.set(0, next.layers.get(0).marks.get(0).moved(10, 0, 1, 0));
-		assertEquals(1, WorkshopMenu.pigmentCost(old, next));
+		assertEquals(1, BoardDesign.pigmentCost(old, next));
 	}
 }

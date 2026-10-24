@@ -1,10 +1,10 @@
-package dev.ski.workshop;
+package dev.ski.core.workshop;
 
-import static dev.ski.workshop.BoardDesignTest.mark;
+import static dev.ski.core.workshop.BoardDesignTest.mark;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-import dev.ski.workshop.BoardDesign.*;
+import dev.ski.core.workshop.BoardDesign.*;
 
 import org.junit.jupiter.api.Test;
 

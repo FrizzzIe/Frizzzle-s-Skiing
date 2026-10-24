@@ -1,6 +1,6 @@
-package dev.ski.workshop;
+package dev.ski.core.workshop;
 
-import dev.ski.workshop.BoardDesign.*;
+import dev.ski.core.workshop.BoardDesign.*;
 
 import java.util.*;
 

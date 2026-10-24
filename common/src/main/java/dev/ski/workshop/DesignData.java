@@ -7,6 +7,8 @@ import net.minecraft.world.item.component.CustomData;
 import java.io.IOException;
 import java.util.UUID;
 
+import dev.ski.core.workshop.BoardDesign;
+
 /** Keeps drawings on the actual item, alongside other mods' custom data. */
 public final class DesignData {
 	public static final String DRAWING = "ski_design",

@@ -1,4 +1,4 @@
-package dev.ski.workshop;
+package dev.ski.core.workshop;
 
 import java.io.*;
 import java.util.*;
@@ -133,6 +133,39 @@ public final class BoardDesign {
 			throw new IllegalStateException("capacity");
 		validateMark(mark);
 		layer.marks.add(mark);
+	}
+
+	public static int pigmentCost(BoardDesign old, BoardDesign next) {
+		// Charge for new or transformed marks, but neither layer housekeeping nor undo refunds
+		// paint.
+		Set<String> existing = new HashSet<>();
+		for (var l : old.layers) for (var m : l.marks) existing.add(signature(l.surface, m));
+		int count = 0;
+		for (var l : next.layers)
+			for (var m : l.marks) if (!existing.contains(signature(l.surface, m))) count++;
+		for (int s = 0; s < 4; s++) if (old.base[s] != next.base[s]) count += 4;
+		if (old.binding != next.binding || old.edge != next.edge) count += 2;
+		return (count + 15) / 16;
+	}
+
+	private static String signature(int surface, Mark m) {
+		return surface
+				+ ":"
+				+ m.tool()
+				+ ":"
+				+ m.color()
+				+ ":"
+				+ m.second()
+				+ ":"
+				+ m.radius()
+				+ ":"
+				+ m.opacity()
+				+ ":"
+				+ m.angle()
+				+ ":"
+				+ m.text()
+				+ ":"
+				+ Arrays.toString(m.points());
 	}
 
 	public static void validateMark(Mark m) {

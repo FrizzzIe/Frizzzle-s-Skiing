@@ -7,6 +7,9 @@ import net.minecraft.world.phys.*;
 
 import java.util.HashSet;
 
+import dev.ski.core.workshop.BoardDesign;
+import dev.ski.core.workshop.BoardRaster;
+
 /** Picks the board plane, including the tips extending outside the workbench's block. */
 public final class BoardRay {
 	public record Hit(WorkshopEntity station, int x, int y, Vec3 position, double distance) {}

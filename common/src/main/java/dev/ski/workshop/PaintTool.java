@@ -1,6 +1,7 @@
 package dev.ski.workshop;
 
-import dev.ski.workshop.BoardDesign.*;
+import dev.ski.core.workshop.BoardDesign.*;
+import dev.ski.core.workshop.BoardDesign;
 
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.component.DataComponents;

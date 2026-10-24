@@ -6,12 +6,12 @@ import dev.ski.Ski;
 import dev.ski.network.WorkshopPayload;
 import dev.ski.network.WorkshopResultPayload;
 import dev.ski.registry.ModItems;
-import dev.ski.workshop.BoardDesign;
+import dev.ski.core.workshop.BoardDesign;
 import dev.ski.workshop.DesignData;
 import dev.ski.workshop.Workshop;
 import dev.ski.workshop.WorkshopEntity;
 import dev.ski.workshop.WorkshopMenu;
-import dev.ski.workshop.BoardDesign.*;
+import dev.ski.core.workshop.BoardDesign.*;
 
 import net.minecraft.core.*;
 import net.minecraft.server.MinecraftServer;
@@ -270,7 +270,7 @@ public final class WorkshopProbe {
 				p.getInventory().add(new ItemStack(Workshop.PIGMENT, 192));
 				int supplied = WorkshopMenu.available(p, Workshop.PIGMENT);
 				int expectedCost =
-						WorkshopMenu.pigmentCost(DesignData.read(station.getItem(0)), large);
+						BoardDesign.pigmentCost(DesignData.read(station.getItem(0)), large);
 				responses.clear();
 				for (int i = 0; i < total; i++) {
 					menu.receive(

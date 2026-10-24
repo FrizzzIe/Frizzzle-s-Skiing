@@ -1,7 +1,7 @@
 package dev.ski.client.workshop;
 
 import dev.ski.network.WorkshopResultPayload;
-import dev.ski.workshop.BoardDesign;
+import dev.ski.core.workshop.BoardDesign;
 import dev.ski.workshop.DesignData;
 import dev.ski.workshop.PaintTool;
 import net.minecraft.client.Minecraft;

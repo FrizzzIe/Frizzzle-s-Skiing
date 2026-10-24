@@ -9,6 +9,8 @@ import net.minecraft.world.item.context.UseOnContext;
 import java.io.IOException;
 import java.util.List;
 
+import dev.ski.core.workshop.BoardDesign;
+
 public final class DesignTemplate extends Item {
 	public DesignTemplate(Properties p) {
 		super(p);
@@ -26,7 +28,7 @@ public final class DesignTemplate extends Item {
 			else
 				try {
 					BoardDesign d = BoardDesign.decode(DesignData.bytes(ctx.getItemInHand()));
-					int cost = WorkshopMenu.pigmentCost(DesignData.read(station.getItem(0)), d);
+					int cost = BoardDesign.pigmentCost(DesignData.read(station.getItem(0)), d);
 					if (!p.isCreative() && WorkshopMenu.available(p, Workshop.PIGMENT) < cost)
 						station.message(p, "pigment");
 					else {

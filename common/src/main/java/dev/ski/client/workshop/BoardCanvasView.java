@@ -1,6 +1,6 @@
 package dev.ski.client.workshop;
 
-import dev.ski.workshop.BoardDesign;
+import dev.ski.core.workshop.BoardDesign;
 
 /** Shared view transform for painting, picking, and dragging a rotated board. */
 record BoardCanvasView(double centerX, double centerY, double scale, int quarterTurns) {

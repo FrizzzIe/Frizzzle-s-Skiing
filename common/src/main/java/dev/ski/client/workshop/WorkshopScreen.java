@@ -10,11 +10,11 @@ import dev.ski.network.WorkshopPayload;
 import dev.ski.network.WorkshopResultPayload;
 import dev.ski.rider.Gear;
 import dev.ski.rider.GearItem;
-import dev.ski.workshop.BoardDesign;
-import dev.ski.workshop.BoardRaster;
+import dev.ski.core.workshop.BoardDesign;
+import dev.ski.core.workshop.BoardRaster;
 import dev.ski.workshop.DesignData;
 import dev.ski.workshop.WorkshopMenu;
-import dev.ski.workshop.BoardDesign.*;
+import dev.ski.core.workshop.BoardDesign.*;
 
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.*;
@@ -960,7 +960,7 @@ public final class WorkshopScreen extends AbstractContainerScreen<WorkshopMenu> 
 				status.endsWith("error") || status.equals("invalid") ? 0xffff9a87 : MUTED,
 				false);
 		if (design != null) {
-			int cost = WorkshopMenu.pigmentCost(baseline, design);
+			int cost = BoardDesign.pigmentCost(baseline, design);
 			String detail =
 					tr("cost", cost).getString()
 							+ " · "
