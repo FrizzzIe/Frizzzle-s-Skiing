@@ -20,8 +20,8 @@ import net.minecraft.world.item.ItemStack;
  * is more of it to lie on what gives, so that it goes over powder and water more easily.
  */
 public enum Gear {
-	SKIS(true, false, 1, 0.02, true, true, Forces.DRAG_TUCK, 2.5, Physics.SKIM, Surface.POWDER.drag, 0.4F),
-	BOARD(false, true, 0.6, 0.012, false, false, Forces.DRAG / 4, 2, 0.3, 0.95, 0.25F);
+	SKIS(true, false, 1, 0.02, true, true, Forces.DRAG_TUCK, 2.5, Physics.SKIM, Surface.POWDER.drag, 0.4F, 1, 0.5),
+	BOARD(false, true, 0.6, 0.012, false, false, Forces.DRAG / 4, 2, 0.3, 0.95, 0.25F, 1.4, 0.45);
 
 	/** Whether there are poles in the hands: to push on at speed where the ground allows it, and to be seen. */
 	public final boolean poles;
@@ -45,9 +45,16 @@ public enum Gear {
 	public final double powder;
 	/** How deep it is shown to run in powder snow, in blocks. It is held up by it all the same. */
 	public final float sink;
+	/**
+	 * How much less it sinks into the deep snow of Microvoxel than skis do: as their width over its, which for a board
+	 * is more, as it has more to lie on. See {@link dev.ski.core.terrain.Powder#rest}.
+	 */
+	public final double spread;
+	/** How wide a trench it leaves in that snow, in blocks. */
+	public final double track;
 
 	Gear(boolean poles, boolean across, double push, double shove, boolean climbs, boolean sidesteps, double tuck, double loose, double skim, double powder,
-			float sink) {
+			float sink, double spread, double track) {
 		this.poles = poles;
 		this.across = across;
 		this.push = push;
@@ -59,6 +66,8 @@ public enum Gear {
 		this.skim = skim;
 		this.powder = powder;
 		this.sink = sink;
+		this.spread = spread;
+		this.track = track;
 	}
 
 	/** How much a surface drags on this, as against snow on skis. */

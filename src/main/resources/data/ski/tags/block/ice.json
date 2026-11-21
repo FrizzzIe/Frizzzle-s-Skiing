@@ -2,6 +2,18 @@
   "values": [
     "#minecraft:ice",
     {
+      "id": "microvoxel:terrain_ice",
+      "required": false
+    },
+    {
+      "id": "microvoxel:terrain_packed_ice",
+      "required": false
+    },
+    {
+      "id": "microvoxel:terrain_blue_ice",
+      "required": false
+    },
+    {
       "id": "octant:packed_ice",
       "required": false
     }

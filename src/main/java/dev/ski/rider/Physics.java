@@ -10,6 +10,8 @@ import static dev.ski.core.rider.Forces.SLIDE;
 import static dev.ski.core.rider.Forces.STORE_MOST;
 
 import dev.ski.core.rider.Forces;
+import dev.ski.core.terrain.Crust;
+import dev.ski.core.terrain.Powder;
 import dev.ski.core.terrain.Surface;
 import dev.ski.terrain.Terrain;
 import org.joml.Vector3d;
@@ -515,6 +517,8 @@ public final class Physics {
 				// Friction, and the share of the drag that holds anybody back: see Forces.REAL.
 				double drag = (state.tucking ? gear.tuck : DRAG) * gear.drag(surface);
 				double free = Math.max(0, speed - surface.friction);
+				// Powder pushed out of the way by skis that are down in it, which is not kept: see Powder.
+				free -= Crust.plough(state.sunk, free, state.broken);
 				free -= REAL * drag * free * free * free;
 				// The rest of the drag holds back what the hill gives and no more, and what it holds back is kept.
 				double fall = (pullX * vx + pullZ * vz) / speed;

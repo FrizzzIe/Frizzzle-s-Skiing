@@ -4,6 +4,7 @@ import java.util.IdentityHashMap;
 import java.util.Map;
 
 import dev.ski.client.RiderClient;
+import dev.ski.compat.microvoxel.DeepSnow;
 import dev.ski.core.terrain.Surface;
 import dev.ski.rider.RiderState;
 import dev.ski.terrain.Terrain;
@@ -105,9 +106,17 @@ public class SlideSound extends AbstractTickableSoundInstance {
 			heard *= 0.15F + run * 0.4F;
 			pitch = 0.9F + run * 0.2F;
 		}
-		if (surface == Surface.POWDER) {
+		if (surface == Surface.POWDER || state.broken) {
 			// The skis run in it, out of sight and half out of hearing.
 			pitch *= 0.85F;
+		} else if (state.cover == DeepSnow.CRUST) {
+			// On top of a crust, which is frozen, and rattles under them.
+			heard *= 1.25F;
+			pitch *= 1.12F;
+		} else if (state.cover == DeepSnow.WIND) {
+			// Wind slab is pressed hard, and scrapes a little sharper than snow.
+			heard *= 1.1F;
+			pitch *= 1.05F;
 		}
 		float follow = kind == SKID ? FOLLOW_SKID : FOLLOW;
 		evened += (heard - evened) * follow;

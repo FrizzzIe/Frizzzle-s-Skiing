@@ -267,6 +267,12 @@ public final class RiderClient {
 				FluidSpray.landed(player, state, surface, x, y, z, hard);
 			}
 		}
+		if (state.cracked) {
+			// Through the crust: a crack of the frozen skin, low, and the powder under it giving way.
+			level.playLocalSound(x, y, z, SoundEvents.SNOW_BREAK, SoundSource.PLAYERS, 0.9F, 0.55F + random.nextFloat() * 0.15F, false);
+			level.playLocalSound(x, y, z, SoundEvents.POWDER_SNOW_BREAK, SoundSource.PLAYERS, 0.6F, 0.7F + random.nextFloat() * 0.15F, false);
+			SnowSpray.landed(player, state, true, x, y, z, 0.45F);
+		}
 		if (state.crashed) {
 			level.playLocalSound(x, y, z, SoundEvents.PLAYER_BIG_FALL, SoundSource.PLAYERS, 0.8F, 0.8F + random.nextFloat() * 0.2F, false);
 		}

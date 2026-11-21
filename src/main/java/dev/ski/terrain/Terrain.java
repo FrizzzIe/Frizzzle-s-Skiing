@@ -15,6 +15,7 @@ import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.SoundType;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BooleanProperty;
 import net.minecraft.world.level.block.state.properties.Property;
@@ -50,7 +51,7 @@ public final class Terrain {
 	/** How far above and below a skier's feet the ground under them is looked for. */
 	private static final double REACH_UP = 0.75, REACH_DOWN = 2.5;
 	/** Whose the blocks of the octant mod are, what they are called that have snow lying on them, and how thick it is drawn there. */
-	private static final String OCTANT = "octant", LYING = "snow";
+	private static final String OCTANT = "microvoxel", LYING = "snow";
 	private static final double SHEET = 0.125;
 	/** How near the top of water or lava the feet of a skier are who rides on it, in blocks: they are not in it, nor over it. */
 	private static final double AFLOAT = 0.02;
@@ -120,6 +121,17 @@ public final class Terrain {
 		}
 		// Something that stands in it and out of it is in the way as it was, and what it stands in is too.
 		return shape.isEmpty() || shape.max(Direction.Axis.Y) <= high ? filled : Shapes.or(shape, filled);
+	}
+
+	/**
+	 * What of a block skis ride on: what is in the way of anyone, and all of powder snow. Of a mod's powder snow,
+	 * which sounds as the game's does and holds nobody up who is not there, such as the snow of Microvoxel's terrain
+	 * that is powder, as much as it is drawn as.
+	 */
+	public static VoxelShape ridden(BlockState state, BlockGetter level, BlockPos pos) {
+		if (state.is(Blocks.POWDER_SNOW)) return Shapes.block();
+		VoxelShape shape = state.getCollisionShape(level, pos);
+		return shape.isEmpty() && state.getSoundType() == SoundType.POWDER_SNOW ? state.getShape(level, pos) : shape;
 	}
 
 	public static Surface surface(BlockState state) {
@@ -195,7 +207,7 @@ public final class Terrain {
 			return Double.NEGATIVE_INFINITY;
 		}
 		// Skis ride on powder snow, which otherwise only holds up what stands on it.
-		VoxelShape shape = state.is(Blocks.POWDER_SNOW) ? Shapes.block() : state.getCollisionShape(level, pos);
+		VoxelShape shape = ridden(state, level, pos);
 		double top = shape.isEmpty() ? Double.NEGATIVE_INFINITY : shape.max(Direction.Axis.Y, localZ, localX);
 		if (wet) {
 			// And on water and lava, as high as they stand in the block, whatever else is in it.

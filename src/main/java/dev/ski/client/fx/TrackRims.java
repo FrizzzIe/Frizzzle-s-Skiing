@@ -11,12 +11,21 @@ import net.minecraft.util.Mth;
 final class TrackRims {
 	/** What is kept of a corner: where it is, east and south; where it is in the picture; and how far it is over the snow. */
 	static final int STRIDE = 5;
-	/** The most grooves that a track has, and so the most bands that its rims are made of: two to a side of each. */
-	static final int GROOVES = 2, BANDS = GROOVES * 2 * 2;
+	/**
+	 * The most grooves that a track has, and the most bands that its rims are made of: two to a side of each of two
+	 * ridges, or five to a side of the one bank of a trench.
+	 */
+	static final int GROOVES = 2, BANDS = 10;
 	/** Where the two grooves are across the track of skis that ran straight, from its left; and the one groove of any other. */
 	static final double[] PAIR = {1 / 8.0, 3 / 8.0, 5 / 8.0, 7 / 8.0}, ONE = {0, 1};
 	/** How much of a rim's width is the side of it that faces the groove. */
 	private static final double INNER = 0.35;
+	/**
+	 * How a rim rises across it, from its groove out: how much of its width out each point is, and how much of its
+	 * height up, one after the other. A low rim is a ridge, of two sides; the bank of a trench in deep snow is
+	 * rounded, a steep wall up from the trench that goes over at the top and down the long way on the other side.
+	 */
+	static final double[] RIDGE = {0, 0, INNER, 1, 1, 0}, BANK = {0, 0, 0.1, 0.55, 0.24, 0.92, 0.42, 1, 0.66, 0.6, 1, 0};
 	/**
 	 * Where the sun is put off to the south of the line that it goes over by, so that it lights the sides of a track
 	 * that runs east and west unlike as well; how much one side of a rim is darkened for how much less it faces the
@@ -45,11 +54,23 @@ final class TrackRims {
 	 * @return how many bands there are; those that would be folded over are left out
 	 */
 	static int bands(double[] stretch, double[] grooves, double wide, double high, double inner, double outer, double[] bands, double[] normals) {
+		return bands(stretch, grooves, wide, high, inner, outer, RIDGE, bands, normals);
+	}
+
+	/**
+	 * Makes the bands of rims that rise across as {@code profile} says: see {@link #RIDGE}. There are as many bands to
+	 * a rim as there are points less one, and there is room for {@link #BANDS} in all.
+	 */
+	static int bands(double[] stretch, double[] grooves, double wide, double high, double inner, double outer, double[] profile,
+			double[] bands, double[] normals) {
+		int points = profile.length / 2;
+		if (grooves.length * (points - 1) > BANDS) {
+			return 0;
+		}
 		double fromAcross = across(stretch, 0, 3 * STRIDE), toAcross = across(stretch, STRIDE, 2 * STRIDE);
 		if (fromAcross < 1.0E-6 || toAcross < 1.0E-6) {
 			return 0;
 		}
-		double top = inner + high;
 		int count = 0;
 		for (int groove = 0; groove < grooves.length; groove += 2) {
 			for (int side = 0; side < 2; side++) {
@@ -60,15 +81,18 @@ final class TrackRims {
 				double out = side == 0 ? 1 : -1;
 				double fromWide = Math.min(wide, room * fromAcross), toWide = Math.min(wide, room * toAcross);
 				if (fromWide < 1.0E-4 || toWide < 1.0E-4) continue;
-				double[] edge = new double[4], peak = new double[4], foot = new double[4];
-				end(stretch, 0, 3 * STRIDE, fromAcross, at, out, fromWide, edge, peak, foot, 0);
-				end(stretch, STRIDE, 2 * STRIDE, toAcross, at, out, toWide, edge, peak, foot, 2);
-				if (side == 0) {
-					count = band(bands, normals, count, foot, outer, peak, top);
-					count = band(bands, normals, count, peak, top, edge, inner);
-				} else {
-					count = band(bands, normals, count, edge, inner, peak, top);
-					count = band(bands, normals, count, peak, top, foot, outer);
+				// Each point along the stretch, from the groove out, and how far over the snow it is.
+				double[][] lines = new double[points][4];
+				double[] over = new double[points];
+				for (int point = 0; point < points; point++) {
+					end(stretch, 0, 3 * STRIDE, fromAcross, at, out, fromWide * profile[point * 2], lines[point], 0);
+					end(stretch, STRIDE, 2 * STRIDE, toAcross, at, out, toWide * profile[point * 2], lines[point], 2);
+					over[point] = point == 0 ? inner : point == points - 1 ? outer : inner + high * profile[point * 2 + 1];
+				}
+				// Each band from its left to its right: on the left of the track from the foot in, on its right from the groove out.
+				for (int band = 0; band < points - 1; band++) {
+					int left = side == 0 ? points - 1 - band : band, right = side == 0 ? left - 1 : left + 1;
+					count = band(bands, normals, count, lines[left], over[left], lines[right], over[right]);
 				}
 			}
 		}
@@ -80,17 +104,12 @@ final class TrackRims {
 		return Math.hypot(stretch[left] - stretch[right], stretch[left + 1] - stretch[right + 1]);
 	}
 
-	/** Where a rim's edge, top and foot are at one end of a stretch, put at {@code to} and the one after it of each. */
-	private static void end(double[] stretch, int left, int right, double across, double at, double out, double wide,
-			double[] edge, double[] peak, double[] foot, int to) {
+	/** Where a point of a rim is at one end of a stretch, {@code off} out from its groove: put at {@code to} and the one after it. */
+	private static void end(double[] stretch, int left, int right, double across, double at, double out, double off, double[] line, int to) {
 		double edgeX = Mth.lerp(at, stretch[left], stretch[right]), edgeZ = Mth.lerp(at, stretch[left + 1], stretch[right + 1]);
 		double outX = (stretch[left] - stretch[right]) / across * out, outZ = (stretch[left + 1] - stretch[right + 1]) / across * out;
-		edge[to] = edgeX;
-		edge[to + 1] = edgeZ;
-		peak[to] = edgeX + outX * wide * INNER;
-		peak[to + 1] = edgeZ + outZ * wide * INNER;
-		foot[to] = edgeX + outX * wide;
-		foot[to + 1] = edgeZ + outZ * wide;
+		line[to] = edgeX + outX * off;
+		line[to + 1] = edgeZ + outZ * off;
 	}
 
 	/**

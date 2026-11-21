@@ -2,6 +2,10 @@
   "values": [
     "#minecraft:snow",
     {
+      "id": "microvoxel:terrain_snow_block",
+      "required": false
+    },
+    {
       "id": "octant:snow_block",
       "required": false
     },

@@ -10,7 +10,6 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.BlockGetter;
-import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.shapes.Shapes;
@@ -178,7 +177,7 @@ public final class WallSurface {
 		if (state.isAir()) {
 			return Shapes.empty();
 		}
-		return state.is(Blocks.POWDER_SNOW) ? Shapes.block() : state.getCollisionShape(level, pos);
+		return Terrain.ridden(state, level, pos);
 	}
 
 	/** Whether a point is inside something in the way of skis. */

@@ -73,6 +73,24 @@ class TrackRimsTest {
 		assertEquals(0.3 + WIDE, maxX(bands, 3), 1.0E-9);
 	}
 
+	@Test void theBanksOfATrenchAreRoundedAndStandUp() {
+		double[] bands = new double[TrackRims.BANDS * 4 * S], normals = new double[TrackRims.BANDS * 3];
+		double high = 0.3, wide = 0.5;
+		int count = TrackRims.bands(south(0.7), TrackRims.ONE, wide, high, INNER, OUTER, TrackRims.BANK, bands, normals);
+		assertEquals(10, count);
+		double most = 0;
+		for (int band = 0; band < count; band++) {
+			assertTrue(TrackRims.convex(bands, band * 4 * S), "band " + band);
+			assertTrue(normals[band * 3 + 1] > 0, "band " + band + " faces up");
+			for (int corner = 0; corner < 4; corner++) most = Math.max(most, bands[(band * 4 + corner) * S + 4]);
+		}
+		assertEquals(INNER + high, most, 1.0E-9);
+		// The wall up from the trench is steeper than the slope down the other side.
+		assertTrue(normals[(count - 1) * 3 + 1] > normals[5 * 3 + 1], "the outside of the east bank is the gentler");
+		assertEquals(-0.35 - wide, minX(bands, 0), 1.0E-9);
+		assertEquals(0.35 + wide, maxX(bands, count - 1), 1.0E-9);
+	}
+
 	@Test void joinedStretchesHaveJoinedRims() {
 		double[] first = stretch(-0.25, 0, -0.35, 0.6, 0.1, 0.8, 0.25, 0);
 		double[] second = stretch(-0.35, 0.6, -0.6, 1.0, -0.2, 1.3, 0.1, 0.8);

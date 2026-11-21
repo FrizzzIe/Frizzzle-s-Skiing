@@ -9,6 +9,7 @@ import dev.ski.Ski;
 import dev.ski.client.config.ClientConfig;
 import dev.ski.rider.Gear;
 import dev.ski.rider.RiderState;
+import dev.ski.terrain.Terrain;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -24,9 +25,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.phys.shapes.Shapes;
 import net.minecraft.world.phys.shapes.VoxelShape;
 
 /**
@@ -309,7 +308,7 @@ public final class SnowSpray {
 			if (yd < 0) {
 				BlockState in = level.getBlockState(AT.set(x, y, z));
 				if (!in.isAir()) {
-					VoxelShape shape = in.is(Blocks.POWDER_SNOW) ? Shapes.block() : in.getCollisionShape(level, AT);
+					VoxelShape shape = Terrain.ridden(in, level, AT);
 					// As high as it is where the grain is, which not every block is all over.
 					if (!shape.isEmpty() && y - AT.getY() < shape.max(Direction.Axis.Y, z - AT.getZ(), x - AT.getX())) {
 						remove();

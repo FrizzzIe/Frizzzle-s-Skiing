@@ -6,6 +6,7 @@ import java.util.WeakHashMap;
 
 import com.mojang.blaze3d.vertex.VertexConsumer;
 
+import dev.ski.compat.microvoxel.DeepSnow;
 import dev.ski.Ski;
 import dev.ski.core.terrain.Surface;
 import dev.ski.rider.Gear;
@@ -35,7 +36,9 @@ import net.minecraft.world.phys.shapes.VoxelShape;
  * is wide, the line that its edge cuts where it was leant over on that, and all of its length where it was put
  * across. Along the sides of each groove is the snow that was pushed up out of it, a low rim of the snow's own
  * picture that is lit by the sun on the one side and not on the other; which is what makes the groove look as if
- * it were pressed in, though it lies flat on the snow.
+ * it were pressed in, though it lies flat on the snow. In the deep snow of the octant mod the groove is a trench,
+ * and what is along its sides a bank as high as the trench is deep, rounded over, which is laid on ahead as far as
+ * the tips of the skis: so the skier is seen to go along down in it, and nothing of the world is changed for it.
  *
  * <p>A track is laid a stretch at a time behind the skier, each stretch joined to the last, and lies flat on
  * the snow that is seen there. Where that is not all of a height, the stretch is cut along the sides of the
@@ -59,6 +62,8 @@ public final class Tracks {
 	private static final double PAIR = 0.5, SKIS = 1.5, PLOUGHED = 1.2, TRENCH = 0.7, WIDEST = 1.8;
 	/** How wide a board is, and how long, and how wide the trench is that it leaves in deep snow. */
 	private static final double BOARD = 0.42, BOARD_LONG = 1.7, BOARD_TRENCH = 0.6;
+	/** How much of the way to as wide as the skis now push through deep snow its trench gets in a tick. */
+	private static final double WIDENS = 0.5;
 	/**
 	 * A board that is leant over runs on the one edge of it, and what that cuts is no wider than this: all of
 	 * the way there from {@link #CARVED} degrees of lean on, and none of it up to {@link #FLAT}.
@@ -74,6 +79,17 @@ public final class Tracks {
 	 * the most there. Neither is much: a rim is there to be lit on its two sides, and so to show what is between.
 	 */
 	private static final double RIM = 1 / 64.0, RIM_DEEP = 1 / 20.0, RIM_WIDE = 0.07, RIM_WIDE_DEEP = 0.16;
+	/**
+	 * In the octant mod's deep snow: how high the bank of a trench is for how deep the trench is that the skis are
+	 * in, and the highest that it is; and how wide it is, of itself and for how high it is.
+	 */
+	private static final double BANK = 0.4, BANK_MOST = 0.3, BANK_WIDE = 0.18, BANK_SPREAD = 1.1;
+
+	/**
+	 * How far on ahead of the feet a trench in that deep snow is laid, in blocks: as far as the tips of the skis, so
+	 * that it is under all of them though it is laid a stretch at a time.
+	 */
+	private static final double AHEAD = 0.9;
 	/** How far over the snow the foot of a rim is drawn away from its track, not to be in the snow. */
 	private static final double FOOT = 1 / 256.0;
 	/** The most blocks that a stretch may lie over. */
@@ -126,6 +142,9 @@ public final class Tracks {
 		/** How far the skis have gone sideways since, and whether they have braked. */
 		double slid;
 		boolean braked;
+		/** Where the trench that Microvoxel draws got to, if it draws one, and how wide it is there. */
+		double dugX, dugZ, trench;
+		boolean dug;
 	}
 
 	/** Lays what there is to lay of the track of a skier who slides on snow, from where they are on top of it. */
@@ -144,7 +163,9 @@ public final class Tracks {
 		// What a board is on the snow with is the less of it the further it is leant over, and is to that side of its rider.
 		float leant = board ? state.shown.roll(1) : 0;
 		double runs = board ? Mth.lerp(Mth.clamp((Math.abs(leant) - FLAT) / (CARVED - FLAT), 0, 1), BOARD, CUT) : PAIR;
-		if (board && runs < BOARD) {
+		// In deep snow the skis go through it all, edge or not, and leave a trench as wide as that.
+		boolean trench = state.dug > DeepSnow.TRENCHED;
+		if (board && runs < BOARD && !trench) {
 			double aside = Math.signum(leant) * (BOARD - runs) / 2;
 			x -= Mth.cos(yaw) * aside;
 			z -= Mth.sin(yaw) * aside;
@@ -157,17 +178,42 @@ public final class Tracks {
 			trail.z = z;
 			trail.wide = trail.slid = 0;
 			trail.braked = false;
+			trail.dug = false;
 			return;
 		}
 		trail.slid += Math.abs(stepX * Mth.cos(yaw) + stepZ * Mth.sin(yaw));
 		trail.braked |= state.braking;
+		if (trench && step > 1.0E-4) {
+			x += stepX / step * AHEAD;
+			z += stepZ / step * AHEAD;
+		}
+		// Where Microvoxel draws the trench down into the snow, it is all there is of the track: on a tick at a time,
+		// and nothing laid over the snow, as it would be over the trench.
+		// Skis that go sideways through deep snow push all of their length through it, and the trench is as wide as
+		// they are long across the way they go: less of that the less sideways they go, and a snowplough's at least.
+		if (trench) {
+			double sideways = step > 1.0E-4 ? Math.min(1, Math.abs(stepX * Mth.cos(yaw) + stepZ * Mth.sin(yaw)) / step) : 0;
+			double wanted = board ? Mth.lerp(sideways, BOARD_TRENCH, BOARD_LONG)
+					: Math.min(WIDEST, Math.max(Mth.lerp(sideways, TRENCH, SKIS), state.braking ? PLOUGHED : 0));
+			trail.trench = trail.dug ? Mth.lerp(WIDENS, trail.trench, wanted) : wanted;
+		}
+		if (trench && DeepSnow.trench(level, trail.dug ? trail.dugX : x, trail.dug ? trail.dugZ : z, x, z, y,
+				trail.trench, DeepSnow.drawn(state.dug))) {
+			trail.dugX = trail.x = x;
+			trail.dugZ = trail.z = z;
+			trail.dug = true;
+			trail.wide = trail.slid = 0;
+			trail.braked = false;
+			return;
+		}
+		trail.dug = false;
 		double alongX = x - trail.x, alongZ = z - trail.z, length = Math.sqrt(alongX * alongX + alongZ * alongZ);
 		if (length < STRETCH) {
 			return;
 		}
 
 		// Skis that go sideways scrape as much of their length as they go so.
-		boolean deep = surface == Surface.POWDER;
+		boolean deep = trench || surface == Surface.POWDER;
 		double slips = Math.min(1, trail.slid / length), narrow = board ? BOARD : PAIR;
 		// A board has no snowplough: it brakes by going sideways, which is seen in how far it went so.
 		double wide = board ? Math.max(Math.min(BOARD_LONG, runs + BOARD_LONG * Math.max(0, slips - CLEAN)), deep ? BOARD_TRENCH : 0)
@@ -195,12 +241,16 @@ public final class Tracks {
 			laid = 1;
 			System.arraycopy(WHOLE, 0, LAID, 0, WHOLE.length);
 			lay(level, y, (blockX, blockZ, cell, pieces, corners) -> track(level, sprite, blockX, blockZ, cell, corners, thick, life));
-			// Its rims, in the picture of the snow that they were pushed up out of.
-			laid = TrackRims.bands(WHOLE, picture == RUN ? TrackRims.PAIR : TrackRims.ONE, deep ? RIM_WIDE_DEEP : RIM_WIDE,
-					deep ? RIM_DEEP : RIM, OVER, FOOT, LAID, FACES);
+			// Its rims, in the picture of the snow that they were pushed up out of: of a trench, its rounded banks.
+			double high = trench ? Mth.clamp(state.dug * BANK, RIM_DEEP, BANK_MOST) : deep ? RIM_DEEP : RIM;
+			if (trench && picture != RUN) {
+				laid = TrackRims.bands(WHOLE, TrackRims.ONE, BANK_WIDE + high * BANK_SPREAD, high, OVER, FOOT, TrackRims.BANK, LAID, FACES);
+			} else {
+				laid = TrackRims.bands(WHOLE, picture == RUN ? TrackRims.PAIR : TrackRims.ONE, deep ? RIM_WIDE_DEEP : RIM_WIDE, high, OVER, FOOT, LAID, FACES);
+			}
 			TextureAtlasSprite snow = minecraft.getBlockRenderer().getBlockModelShaper().getParticleIcon((deep ? Blocks.POWDER_SNOW : Blocks.SNOW_BLOCK).defaultBlockState());
 			if (laid > 0) {
-				lay(level, y, (blockX, blockZ, cell, pieces, corners) -> rim(level, snow, blockX, blockZ, cell, pieces, corners, life));
+				lay(level, y, (blockX, blockZ, cell, pieces, corners) -> rim(level, snow, blockX, blockZ, cell, pieces, corners, high, life));
 			}
 		}
 		trail.x = x;
@@ -340,7 +390,7 @@ public final class Tracks {
 	}
 
 	/** Leaves the pieces of rims that were gathered, on the snow that was looked at as {@code which}. */
-	private static void rim(ClientLevel level, TextureAtlasSprite snow, int blockX, int blockZ, int which, int pieces, int count, int life) {
+	private static void rim(ClientLevel level, TextureAtlasSprite snow, int blockX, int blockZ, int which, int pieces, int count, double high, int life) {
 		float[] corners = new float[count * 3], faces = new float[pieces * 3];
 		for (int i = 0; i < count; i++) {
 			corners[i * 3] = (float) (GATHERED[i * STRIDE] - blockX);
@@ -352,7 +402,7 @@ public final class Tracks {
 		}
 		double y = SURFACE.heights[which];
 		Minecraft.getInstance().particleEngine.add(new Rim(level, blockX, y, blockZ, corners, Arrays.copyOf(SIZES, pieces), faces, snow,
-				light(level, blockX, y + OVER, blockZ), life, SURFACE.levels[which], SURFACE.states[which], SURFACE.shapes[which]));
+				high, light(level, blockX, y + OVER, blockZ), life, SURFACE.levels[which], SURFACE.states[which], SURFACE.shapes[which]));
 	}
 
 	private static int light(ClientLevel level, int blockX, double y, int blockZ) {
@@ -471,8 +521,8 @@ public final class Tracks {
 		private final float[] faces;
 		private final TextureAtlasSprite snow;
 
-		Rim(ClientLevel level, double x, double y, double z, float[] corners, int[] sizes, float[] faces, TextureAtlasSprite snow, int light, int life, int onY, BlockState on, VoxelShape onShape) {
-			super(level, x, y, z, corners, 3, RIM_DEEP + OVER, light, life, onY, on, onShape);
+		Rim(ClientLevel level, double x, double y, double z, float[] corners, int[] sizes, float[] faces, TextureAtlasSprite snow, double high, int light, int life, int onY, BlockState on, VoxelShape onShape) {
+			super(level, x, y, z, corners, 3, high + OVER, light, life, onY, on, onShape);
 			this.corners = corners;
 			this.sizes = sizes;
 			this.faces = faces;

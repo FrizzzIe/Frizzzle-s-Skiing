@@ -141,7 +141,7 @@ public final class WorldGround {
 				kind[cell] = WET;
 				return;
 			}
-			VoxelShape shape = state.is(Blocks.POWDER_SNOW) ? Shapes.block() : state.getCollisionShape(level, pos);
+			VoxelShape shape = Terrain.ridden(state, level, pos);
 			if (shape.isEmpty()) {
 				above = state;
 				continue;

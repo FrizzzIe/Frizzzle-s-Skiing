@@ -1,5 +1,6 @@
 package dev.ski.rider;
 
+import dev.ski.compat.microvoxel.DeepSnow;
 import dev.ski.core.rider.Forces;
 import dev.ski.core.terrain.Surface;
 import dev.ski.terrain.Terrain;
@@ -148,6 +149,8 @@ public final class Shown {
 		lead = Mth.approach(lead, state.chest, 0.25F);
 		skim = Mth.approach(skim, on.fluid() ? 1 : 0, 0.15F);
 		float deep = on == Surface.POWDER ? state.gear.sink : on.fluid() ? WASH + SETTLE * (float) Mth.clamp(1 - (state.speed - state.gear.skim) / SETTLING, 0, 1) : 0;
+		// Microvoxel's deep snow: down in the powder, at the bottom of the trench that is drawn into it along their track.
+		deep = Math.max(deep, (float) Math.max(state.sunk, DeepSnow.drawn(state.dug)));
 		sunk += (deep - sunk) * 0.3F;
 		rush += ((float) state.speed - rush) * 0.3F;
 		// How fast the skier comes down through the air, and how steeply: gone again as soon as the ground has them.

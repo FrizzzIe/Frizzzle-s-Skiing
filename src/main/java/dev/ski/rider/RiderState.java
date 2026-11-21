@@ -3,7 +3,10 @@ package dev.ski.rider;
 import java.util.function.BiConsumer;
 
 import dev.ski.core.rider.Forces;
+import dev.ski.core.terrain.Crust;
+import dev.ski.core.terrain.Powder;
 import dev.ski.core.terrain.Surface;
+import dev.ski.compat.microvoxel.DeepSnow;
 import dev.ski.network.AttitudePayload;
 import dev.ski.terrain.Terrain;
 import dev.ski.terrain.WallSurface;
@@ -16,6 +19,8 @@ import org.joml.Vector3f;
 import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.Vec3;
 
 /**
  * A player's skiing: whether they are at it, and what {@link Physics} needs to remember from tick to tick.
@@ -69,6 +74,31 @@ public final class RiderState {
 	public boolean struck;
 	/** Horizontal speed, in blocks per tick. */
 	public double speed;
+	/**
+	 * How far down the skis are in the deep snow of Microvoxel, in blocks, going there a little at a time: see
+	 * {@link Powder}. It is in how they are seen and what holds them back; what holds them up is the ground, which
+	 * nothing changes.
+	 */
+	public double sunk;
+	/**
+	 * How deep the trench is that the skis leave in that powder, in blocks, going there a little at a time: deeper
+	 * than they sink, as snow is pushed aside too. It is only drawn, by each client, as banks along their track.
+	 */
+	public double dug;
+	/**
+	 * Whether the skis have broken through the crust that they are on, of Microvoxel's deep snow, and are down in the
+	 * powder under it: see {@link Crust}. False off crust.
+	 */
+	public boolean broken;
+	/** Whether they broke through it in this tick, left for the client hook. */
+	public boolean cracked;
+	/**
+	 * What sort of Microvoxel's deep snow the skis are on, as {@link DeepSnow#kind} numbers them: crust while it is
+	 * taken to be, see {@link Crust#LINGER}; {@link DeepSnow#NONE} in the air or off it.
+	 */
+	public int cover;
+	/** How many ticks more the snow is taken to be crust, after the skis are off it: see {@link Crust#LINGER}. */
+	private int crusted;
 	/** Speed at which the skis slip sideways, before their edges have taken off it what they hold. */
 	public double skid;
 	/**
@@ -379,6 +409,8 @@ public final class RiderState {
 		// Nobody is held up on water who does not ski.
 		floats &= skiing;
 
+		snow(player, x, y, z, moved);
+
 		pole();
 
 		rememberAttitude(moved);
@@ -391,6 +423,7 @@ public final class RiderState {
 			}
 		}
 		impact = 0;
+		cracked = false;
 		landed = rolled = spun = corked = rode = 0;
 		crashed = false;
 		landing = null;
@@ -508,6 +541,58 @@ public final class RiderState {
 		while (player.yBodyRot - player.yBodyRotO >= 180) {
 			player.yBodyRotO += 360;
 		}
+	}
+
+	/**
+	 * The deep snow of Microvoxel, if it is there: how far down in the powder the skis are, and how deep the trench
+	 * is that they leave in it, which is only drawn: nothing of the world is changed for it. On crust they are held
+	 * up until they break through it, see {@link Crust}; wind slab has no powder, and holds them up as snow does.
+	 */
+	private void snow(Player player, double x, double y, double z, boolean moved) {
+		Level level = player.level();
+		double target = 0, deep = 0;
+		boolean crust = false;
+		// Not only when slow enough not to float: that is fast enough to be held up by water, which is most of the way
+		// down any hill, and there is no powder on water to be held up by.
+		if (skiing && !airborne) {
+			double fresh = DeepSnow.fresh(level, x, y, z);
+			// On the server the speed is of where the player's game says they are, which comes a tick late or two at
+			// once: what it has been of late goes more evenly.
+			double going = level.isClientSide ? speed : pace;
+			int kind = DeepSnow.kind(level, x, y, z);
+			if (kind == DeepSnow.CRUST) {
+				if (crusted == 0 && !moved) {
+					// Come on to it from powder deeper than its skin, the skis are under it.
+					broken = sunk > Crust.UNDER;
+				}
+				crusted = Crust.LINGER;
+			} else if (crusted > 0 && kind == DeepSnow.POWDER) {
+				crusted--;
+			} else {
+				crusted = 0;
+			}
+			crust = crusted > 0;
+			cover = crust ? DeepSnow.CRUST : kind;
+			if (crust) {
+				boolean loaded = braking || drifting;
+				if (!broken && Crust.breaks(held, loaded, impact, going, gear.spread)) {
+					broken = cracked = true;
+				} else if (broken && Crust.surfaces(fresh, held, loaded, going, gear.spread)) {
+					broken = false;
+				}
+				target = Crust.sink(fresh, going, gear.spread, broken);
+				deep = Crust.trench(fresh, speed, gear.spread, broken);
+			} else {
+				target = Powder.sink(fresh, going, gear.spread);
+				deep = Powder.trench(fresh, speed, gear.spread);
+			}
+		} else {
+			cover = DeepSnow.NONE;
+			if (!skiing) crusted = 0;
+		}
+		if (!crust) broken = false;
+		sunk = moved ? target : Powder.settle(sunk, target);
+		dug = moved ? deep : Powder.settle(dug, deep);
 	}
 
 	/** Moves the poles a tick on. */

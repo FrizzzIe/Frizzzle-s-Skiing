@@ -37,8 +37,8 @@ class TrackSurfaceTest {
 	@BeforeAll static void bootstrap() {
 		SharedConstants.tryDetectVersion();
 		Bootstrap.bootStrap();
-		carrier = Registry.register(BuiltInRegistries.BLOCK, ResourceLocation.fromNamespaceAndPath("octant", "ski_test_carrier"), new SnowTerrain(false));
-		legacy = Registry.register(BuiltInRegistries.BLOCK, ResourceLocation.fromNamespaceAndPath("octant", "ski_test_legacy"), new SnowTerrain(true));
+		carrier = Registry.register(BuiltInRegistries.BLOCK, ResourceLocation.fromNamespaceAndPath("microvoxel", "ski_test_carrier"), new SnowTerrain(false));
+		legacy = Registry.register(BuiltInRegistries.BLOCK, ResourceLocation.fromNamespaceAndPath("microvoxel", "ski_test_legacy"), new SnowTerrain(true));
 	}
 
 	/** Like sidecar storage, this can change geometry without changing BlockState. */
