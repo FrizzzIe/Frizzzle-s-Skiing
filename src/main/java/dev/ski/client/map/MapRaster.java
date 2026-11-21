@@ -22,7 +22,8 @@ final class MapRaster {
 	private static final int[] HEIGHT_COLOURS = {0x344B68, 0x688BA4, 0xADC3C8, 0xD9D3AE, 0xFFF2D6};
 
 	static int interval(int scale) {
-		return scale <= 2 ? 8 : scale <= 8 ? 16 : 32;
+		// Wide cells keep about one line per cell on a 45 degree slope instead of a solid smear.
+		return scale <= 2 ? 8 : scale <= 8 ? 16 : scale <= 32 ? 32 : Math.min(256, scale);
 	}
 
 	/** RGB, shared with the unshaded elevation legend. */

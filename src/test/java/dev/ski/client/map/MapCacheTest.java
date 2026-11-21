@@ -34,7 +34,7 @@ class MapCacheTest {
 
 	@Test
 	void migratesLegacyPredictionsWithoutLosingObservationsOrLods() throws Exception {
-		for (int version : new int[] {1, 2, 3}) migrateLegacy(version);
+		for (int version : new int[] {1, 2, 3, 4}) migrateLegacy(version);
 	}
 
 	private void migrateLegacy(int version) throws Exception {
@@ -51,6 +51,9 @@ class MapCacheTest {
 				byte[] bytes;
 				try (var input = new GZIPInputStream(Files.newInputStream(path))) { bytes = input.readAllBytes(); }
 				ByteBuffer.wrap(bytes).putInt(4, version); // All older versions have the same array layout.
+				// Their pyramid stopped at 32 blocks to the cell: four levels fewer than now, so four less to every quality.
+				int quality = 20 + MapCache.TILE * MapCache.TILE * 3;
+				for (int at = quality; at < bytes.length; at++) if (bytes[at] > 0) bytes[at] -= 4;
 				try (var output = new GZIPOutputStream(Files.newOutputStream(path))) { output.write(bytes); }
 			}
 		}
@@ -69,6 +72,26 @@ class MapCacheTest {
 		assertEquals(117, upgraded.height(cell(upgraded, 16, 0)), "New direct predictions must survive another restart");
 		assertTrue(upgraded.observed(cell(upgraded, 0, 0)));
 		assertTrue(upgraded.cached(cell(upgraded, 32, 0)));
+	}
+
+	@Test
+	void widestMapsPersistAndObservationsOutrankWidePredictions() {
+		MapCache cache = new MapCache(folder);
+		MapAskPayload wide = MapAskPayload.aligned(-70_000, 50_000, 512, 16);
+		assertEquals(512, wide.scale());
+		cache.merge(map(wide.x() - 16 * 512 - 256, wide.z() - 16 * 512 - 256, 512, 33, 900, false));
+		// Fine observations climb the pyramid all the way and win over the wide guess where they are.
+		cache.merge(map(wide.x() - 64, wide.z() - 64, 1, 129, 333, true));
+		cache.flush();
+		cache = new MapCache(folder);
+		MapCache.Snapshot restored = cache.compose(wide);
+		assertTrue(restored.complete());
+		assertEquals(900, restored.map().height(0));
+		assertEquals(333, restored.map().height(cell(restored.map(), wide.x(), wide.z())));
+		assertTrue(restored.map().observed(cell(restored.map(), wide.x(), wide.z())));
+		// A fine view falls back at most 32 times wider, never to a 512-block smear.
+		MapCache.Snapshot fine = cache.compose(MapAskPayload.aligned(wide.x() + 4096, wide.z() + 4096, 1, 16));
+		assertFalse(fine.map().seen(0));
 	}
 
 	@Test

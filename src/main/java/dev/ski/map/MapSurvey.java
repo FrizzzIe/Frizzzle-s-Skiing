@@ -72,6 +72,17 @@ public final class MapSurvey {
 	public List<MapPayload> drain() {
 		List<MapPayload> maps = new ArrayList<>();
 		int across = ((country.fromX + country.side * country.scale - 1) >> 4) - (country.fromX >> 4) + 1;
+		if (WorldGround.byCell(country)) {
+			for (; published < country.surveyed; published++) {
+				int x = country.fromX + published % country.side * country.scale + country.scale / 2;
+				int z = country.fromZ + published / country.side * country.scale + country.scale / 2;
+				// Only the cells of loaded chunks have been seen; the rest are skipped without a payload.
+				if (country.kind[published] == Route.UNSEEN) continue;
+				MapPayload map = MapPayload.ofChunk(country, x >> 4, z >> 4);
+				if (map != null) maps.add(map);
+			}
+			return maps;
+		}
 		for (; published < country.surveyed; published++) {
 			int chunk = order == null ? published : order[published];
 			MapPayload map = MapPayload.ofChunk(country, (country.fromX >> 4) + chunk % across,

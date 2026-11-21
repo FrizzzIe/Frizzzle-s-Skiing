@@ -28,7 +28,11 @@ import dev.ski.network.MapPayload;
 /** A worker-owned atlas. Real, finer observations win; unknown cells never erase explored ground. */
 final class MapCache {
 	static final int TILE = 128;
-	private static final int MAGIC = 0x534B4931, VERSION = 4, LIMIT = 256;
+	private static final int MAGIC = 0x534B4931, VERSION = 5, LIMIT = 256;
+	/** One more than the pyramid's levels: a cell's quality is its source (64 seen, 32 LOD, 0 guessed) plus this less its level. */
+	private static final int LEVELS = Integer.numberOfTrailingZeros(MapAskPayload.SCALE_MOST) + 1;
+	/** A display falls back to cells this many times as wide at the most; wider ones would only smear the view. */
+	private static final int FALLBACK_LEVELS = 6;
 	private final Path directory;
 	private final int limit;
 	private final Set<Key> saved = new HashSet<>();
@@ -57,7 +61,7 @@ final class MapCache {
 			try (var files = Files.list(directory)) {
 				files.forEach(path -> {
 					String name = path.getFileName().toString();
-					if (!name.matches("(1|2|4|8|16|32)_-?\\d+_-?\\d+\\.ski")) return;
+					if (!name.matches("(1|2|4|8|16|32|64|128|256|512)_-?\\d+_-?\\d+\\.ski")) return;
 					String[] parts = name.substring(0, name.length() - 4).split("_");
 					try {
 						saved.add(new Key(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]), Integer.parseInt(parts[2])));
@@ -119,7 +123,7 @@ final class MapCache {
 							if (!map.seen(source)) continue;
 							if (tile == null) tile = tile(key, true);
 							int cell = Math.floorMod(x, TILE) + Math.floorMod(z, TILE) * TILE;
-							int quality = (map.observed(source) ? 64 : map.cached(source) ? 32 : 0) + 6 - Integer.numberOfTrailingZeros(map.scale());
+							int quality = (map.observed(source) ? 64 : map.cached(source) ? 32 : 0) + LEVELS - Integer.numberOfTrailingZeros(map.scale());
 							if (quality < tile.quality[cell]) continue;
 							if (quality == tile.quality[cell] && tile.height[cell] == map.height()[source] && tile.land[cell] == map.land()[source]) continue;
 							tile.height[cell] = map.height()[source];
@@ -149,7 +153,7 @@ final class MapCache {
 		short[] heights = new short[side * side];
 		byte[] land = new byte[side * side];
 		Arrays.fill(land, (byte) 3);
-		Cursor[] coarse = new Cursor[6 - Integer.numberOfTrailingZeros(asked.scale())];
+		Cursor[] coarse = new Cursor[Math.min(FALLBACK_LEVELS, LEVELS - Integer.numberOfTrailingZeros(asked.scale()))];
 		for (int i = 0; i < coarse.length; i++) coarse[i] = new Cursor(asked.scale() << i);
 		Cursor[] fine = new Cursor[Integer.numberOfTrailingZeros(detail)];
 		for (int i = 0; i < fine.length; i++) fine[i] = new Cursor(scale << i);
@@ -232,17 +236,21 @@ final class MapCache {
 				input.readFully(tile.land);
 				input.readFully(tile.quality);
 				if (input.read() != -1) throw new IOException("Trailing map tile data");
+				// Before version 5 the pyramid stopped at 32 blocks, six levels, so the level bonus was six less the level.
+				int levels = version < 5 ? 6 : LEVELS;
 				for (byte quality : tile.quality) {
-					if (quality < 0 || quality > 70) throw new IOException("Invalid map tile quality");
+					if (quality < 0 || quality > 64 + levels) throw new IOException("Invalid map tile quality");
 				}
 				if (version < VERSION) {
-					// Refresh old predictions, including Alpine's former biome-only snow and forest estimates.
-					// Preserve actual observations (>=64) and imported LOD data (>=32).
+					// Refresh old predictions, including Alpine's earlier freeride estimates from biome lookups.
+					// Preserve actual observations (>=64) and imported LOD data (>=32), re-ranked for the deeper pyramid.
 					for (int cell = 0; cell < tile.quality.length; cell++) {
 						if (tile.quality[cell] > 0 && tile.quality[cell] < 32) {
 							tile.quality[cell] = 0;
 							tile.height[cell] = 0;
 							tile.land[cell] = 3;
+						} else if (tile.quality[cell] > 0) {
+							tile.quality[cell] += (byte) (LEVELS - levels);
 						}
 					}
 					tile.dirty = true;

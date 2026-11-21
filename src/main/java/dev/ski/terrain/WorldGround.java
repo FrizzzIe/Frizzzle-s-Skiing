@@ -54,12 +54,37 @@ public final class WorldGround {
 		return survey(country, level, until, order, true);
 	}
 
+	/**
+	 * Whether a survey goes cell by cell, each looked at in the chunk its middle is in, and not chunk by chunk:
+	 * where cells are wider than chunks most chunks hold no middle of a cell, and a map 512 blocks to the cell
+	 * would otherwise look up some 268 million chunks to find 263 thousand cells.
+	 */
+	public static boolean byCell(Ground country) {
+		return country.scale > 16;
+	}
+
 	/** The uncached path is retained for development comparisons against actual world observations. */
 	public static boolean survey(Ground country, Level level, long until, @Nullable int[] order, boolean reuse) {
 		int side = country.side, fromX = country.fromX, fromZ = country.fromZ, scale = country.scale;
 		float[] height = country.height;
 		byte[] kind = country.kind, surface = country.surface;
 		BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+		if (byCell(country)) {
+			for (; country.surveyed < side * side; country.surveyed++) {
+				if (System.nanoTime() > until) return false;
+				int cell = country.surveyed, x = fromX + cell % side * scale + scale / 2, z = fromZ + cell / side * scale + scale / 2;
+				ChunkAccess terrain = level.getChunkSource().getChunkNow(x >> 4, z >> 4);
+				if (terrain == null) continue;
+				Observations observed = reuse ? Observations.prepare(level, terrain) : null;
+				if (observed == null) {
+					scan(level, terrain, pos, x, z, height, kind, surface, cell);
+					country.sampled++;
+				} else if (observed.read(level, terrain, pos, x, z, height, kind, surface, cell)) country.reused++;
+				else country.sampled++;
+				if (kind[cell] == TREE) kind[cell] = WOODED;
+			}
+			return true;
+		}
 		int across = (fromX + side * scale - 1 >> 4) - (fromX >> 4) + 1, down = (fromZ + side * scale - 1 >> 4) - (fromZ >> 4) + 1;
 		for (; country.surveyed < across * down; country.surveyed++) {
 			if (System.nanoTime() > until) {

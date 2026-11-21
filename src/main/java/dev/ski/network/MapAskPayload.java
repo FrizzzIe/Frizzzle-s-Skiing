@@ -30,8 +30,11 @@ public record MapAskPayload(int x, int z, int scale, int half) implements Custom
 			ByteBufCodecs.INT, MapAskPayload::x, ByteBufCodecs.INT, MapAskPayload::z, ByteBufCodecs.VAR_INT, MapAskPayload::scale, ByteBufCodecs.VAR_INT, MapAskPayload::half,
 			MapAskPayload::new);
 
-	/** The most blocks that there may be to a cell, and the fewest and the most cells from the middle of a map to its side. */
-	public static final int SCALE_MOST = 32, HALF_LEAST = 16, HALF_MOST = 256;
+	/**
+	 * The most blocks that there may be to a cell, and the fewest and the most cells from the middle of a map to its side.
+	 * A map is never more than 513 cells across, so the widest one costs no more to make than the narrowest.
+	 */
+	public static final int SCALE_MOST = 512, HALF_LEAST = 16, HALF_MOST = 256;
 	/** No map is made of what is further than this from the player who asks, in blocks. */
 	public static final int FURTHEST = 4 * Route.REACH_MOST;
 	/** A player is not answered again until this many ticks after they last asked, nor while they are being answered. */

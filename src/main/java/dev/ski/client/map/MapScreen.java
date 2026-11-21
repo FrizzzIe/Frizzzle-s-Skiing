@@ -25,8 +25,8 @@ import net.minecraft.world.entity.player.Player;
  */
 public class MapScreen extends Screen {
 	/** How much of the screen there can be to a block, and which of those there is at first. */
-	private static final double[] ZOOMS = {0.125, 0.25, 0.5, 1, 2, 4};
-	private static final int ZOOM = 3;
+	private static final double[] ZOOMS = {0.0125, 0.025, 0.05, 0.125, 0.25, 0.5, 1, 2, 4};
+	private static final int ZOOM = 6;
 	/** A map is asked for that is this many times as wide as the screen at the least, where it can be had so. */
 	private static final double WIDER = 1;
 	/** And another in place of one that does not cover what is looked at, once that is this many of its cells from the middle of it. */

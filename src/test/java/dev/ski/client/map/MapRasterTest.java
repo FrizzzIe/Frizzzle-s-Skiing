@@ -109,4 +109,14 @@ class MapRasterTest {
 			ImageIO.write(image, "png", path.toFile());
 		}
 	}
+
+	@Test void contoursThinOutOnTheWidestMaps() {
+		assertEquals(8, MapRaster.interval(1));
+		assertEquals(16, MapRaster.interval(8));
+		assertEquals(32, MapRaster.interval(32));
+		assertEquals(64, MapRaster.interval(64));
+		assertEquals(128, MapRaster.interval(128));
+		assertEquals(256, MapRaster.interval(256));
+		assertEquals(256, MapRaster.interval(512));
+	}
 }
