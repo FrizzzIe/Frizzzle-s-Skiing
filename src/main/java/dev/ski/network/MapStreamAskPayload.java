@@ -54,7 +54,8 @@ public record MapStreamAskPayload(int request, @Nullable MapAskPayload area) imp
 		var level = player.serverLevel();
 		MapSurvey.make(level, area, task -> server.tell(new TickTask(server.getTickCount(), task)),
 				patch -> reply.accept(new MapPartPayload(request, patch)),
-				() -> cancelled.get() || player.hasDisconnected() || player.serverLevel() != level)
+				() -> cancelled.get() || player.hasDisconnected() || player.serverLevel() != level,
+				player.getBlockX(), player.getBlockZ())
 				.whenComplete((map, failure) -> server.execute(() -> {
 					if (cancelled.get() || player.hasDisconnected() || player.serverLevel() != level) return;
 					if (failure != null) Ski.LOGGER.error("Streaming map could not be made", failure);

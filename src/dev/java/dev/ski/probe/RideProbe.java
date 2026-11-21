@@ -1188,7 +1188,7 @@ public final class RideProbe {
 		Ski.LOGGER.info("[probe] sliced map: {} slices, {} ms total, {} ms longest; identical to full survey", slices,
 				String.format("%.2f", (System.nanoTime() - began) / 1e6), String.format("%.2f", longest / 1e6));
 		ArrayDeque<Runnable> later = new ArrayDeque<>();
-		CompletableFuture<MapPayload> future = MapSurvey.make(level, asked, later::add);
+		CompletableFuture<MapPayload> future = MapSurvey.make(level, asked, later::add, asked.x(), asked.z());
 		while (!future.isDone()) {
 			Runnable task = later.poll();
 			if (task != null) task.run();

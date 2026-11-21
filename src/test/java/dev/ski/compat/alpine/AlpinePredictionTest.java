@@ -3,6 +3,8 @@ package dev.ski.compat.alpine;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.mojang.serialization.Lifecycle;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import dev.ski.core.route.Ground;
@@ -109,6 +111,27 @@ class AlpinePredictionTest {
 		expect(ground, 21, 501, Route.OPEN, dev.ski.core.terrain.Surface.NONE);
 	}
 
+	@Test void roadsAndTracksKeepPredictionAvailableAndRespectThinSnow() throws Exception {
+		for (int material = 9; material <= 12; material++) {
+			Terrain terrain = new Terrain();
+			AlpinePrediction guess = prediction(terrain, cold, -1000);
+			Ground ground = ground();
+			terrain.point = new Surface(500.25, material, Double.NaN, 0, 0, false);
+			guess.at(ground, 0, 0, 0);
+			expect(ground, 0, 501, Route.OPEN, dev.ski.core.terrain.Surface.NONE);
+			terrain.point = new Surface(500.25, material, Double.NaN, 0, 3, true);
+			guess.at(ground, 1, 1, 0);
+			expect(ground, 1, 501, Route.OPEN, dev.ski.core.terrain.Surface.SNOW);
+			terrain.point = new Surface(500.25, material, Double.NaN, 0, 3, false);
+			guess.at(ground, 2, 2, 0);
+			expect(ground, 2, 501, Route.OPEN, dev.ski.core.terrain.Surface.NONE);
+			terrain.point = new Surface(500.25, 0, Double.NaN, 0, 0, false);
+			guess.at(ground, 3, 3, 0);
+			expect(ground, 3, 501, Route.OPEN, dev.ski.core.terrain.Surface.GRASS);
+			assertEquals(4, terrain.calls.get(), "Cover " + material + " must not disable subsequent cells");
+		}
+	}
+
 	@Test void negativeGroundAndLocalWaterUseWorldSettingsAndSlopeSnowClimate() throws Exception {
 		Terrain terrain = new Terrain();
 		Ground ground = ground();
@@ -196,6 +219,123 @@ class AlpinePredictionTest {
 		assertEquals(Route.UNSEEN, ground.kind[1]);
 		assertEquals(Route.UNSEEN, ground.kind[2]);
 		assertThrows(IllegalArgumentException.class, () -> prediction(new LegacyTerrain(3), warm, 63));
+	}
+
+	public record Mix(int cover, double share) {}
+	public record FreerideSurface(double height, int cover, double waterLevel, int biome, double forestFactor,
+			int snowLayers, boolean snowfall, Mix mix) {}
+	public record Settings(boolean freeridePreview) {}
+	/** As Alpine's freeride model is seen through AlpineTerrain: every sample is recorded as x, z, detailed, footprint. */
+	public static class Freeride {
+		FreerideSurface point = new FreerideSurface(500.25, 0, Double.NaN, 3, 0, 0, false, null);
+		double river = Double.NaN;
+		boolean freeride = true;
+		final List<double[]> samples = new ArrayList<>(), rivers = new ArrayList<>();
+		public int version() { return 7; }
+		public Settings settings() { return new Settings(freeride); }
+		public FreerideSurface surface(double x, double z, boolean detailed) {
+			samples.add(new double[] {x, z, detailed ? 1 : 0, -1});
+			return point;
+		}
+		public FreerideSurface surface(double x, double z, boolean detailed, double footprint) {
+			samples.add(new double[] {x, z, detailed ? 1 : 0, footprint});
+			return point;
+		}
+		public double riverAcross(double x0, double z0, double size, double minHalf) {
+			rivers.add(new double[] {x0, z0, size, minHalf});
+			return river;
+		}
+		public Column column(int x, int z) { throw new AssertionError("Freeride surface already owns its cover"); }
+	}
+
+	/** No biome source: freeride must never fall back to a biome lookup, which would evaluate the terrain twice. */
+	private static AlpinePrediction freeride(Freeride terrain) throws Exception {
+		return new AlpinePrediction(terrain, null, null, 63, -2032, 2031);
+	}
+
+	@Test void freerideCellsAreSampledForTheirWidthLikeAlpinesHorizon() throws Exception {
+		for (int scale : new int[] {1, 2, 4, 32, 512}) {
+			Freeride terrain = new Freeride();
+			Ground ground = new Ground(0, 0, 4 * scale, scale);
+			int x = ground.fromX + scale / 2, z = ground.fromZ + scale / 2;
+			freeride(terrain).at(ground, 0, x, z);
+			expect(ground, 0, 501, Route.OPEN, dev.ski.core.terrain.Surface.GRASS);
+			assertEquals(1, terrain.samples.size());
+			double[] sample = terrain.samples.getFirst();
+			assertArrayEquals(new double[] {x, z, scale <= 2 ? 1 : 0, scale == 1 ? -1 : scale}, sample, "Scale " + scale);
+			if (scale == 1) assertTrue(terrain.rivers.isEmpty());
+			else assertArrayEquals(new double[] {x - scale / 2.0, z - scale / 2.0, scale, scale / 16.0}, terrain.rivers.getFirst());
+		}
+	}
+
+	@Test void freerideHabitatsDecideWoodsAndBareGroundWithoutBiomes() throws Exception {
+		Freeride terrain = new Freeride();
+		AlpinePrediction guess = freeride(terrain);
+		Ground ground = new Ground(0, 0, 64, 4);
+		int[][] cases = {
+				// habitat, trees x100, kind, surface
+				{20, 80, Route.WOODED, 1}, {22, 80, Route.WOODED, 1}, {2, 80, Route.WOODED, 1},
+				{20, 10, Route.OPEN, 1}, {3, 80, Route.OPEN, 1}, {50, 0, Route.OPEN, 1},
+				{1, 0, Route.OPEN, 0}, {17, 0, Route.OPEN, 0}, {19, 0, Route.OPEN, 0},
+		};
+		for (int i = 0; i < cases.length; i++) {
+			terrain.point = new FreerideSurface(500.25, 0, Double.NaN, cases[i][0], cases[i][1] / 100.0, 0, false, null);
+			guess.at(ground, i, 0, 0);
+			expect(ground, i, 501, (byte) cases[i][2], cases[i][3] == 1 ? dev.ski.core.terrain.Surface.GRASS : dev.ski.core.terrain.Surface.NONE);
+		}
+		terrain.point = new FreerideSurface(500.25, 0, Double.NaN, 3, 0, 0, false, new Mix(7, .6));
+		guess.at(ground, 20, 0, 0);
+		expect(ground, 20, 501, Route.OPEN, dev.ski.core.terrain.Surface.NONE);
+		terrain.point = new FreerideSurface(500.25, 0, Double.NaN, 3, 0, 0, false, new Mix(7, .3));
+		guess.at(ground, 21, 0, 0);
+		expect(ground, 21, 501, Route.OPEN, dev.ski.core.terrain.Surface.GRASS);
+		terrain.point = new FreerideSurface(500.25, 0, Double.NaN, 3, 0, 3, true, new Mix(7, .9));
+		guess.at(ground, 22, 0, 0);
+		expect(ground, 22, 501, Route.OPEN, dev.ski.core.terrain.Surface.SNOW);
+		terrain.point = new FreerideSurface(500.25, 6, Double.NaN, 0, 0, 16, true, null);
+		guess.at(ground, 23, 0, 0);
+		expect(ground, 23, 501, Route.OPEN, dev.ski.core.terrain.Surface.SNOW);
+		terrain.point = new FreerideSurface(500.25, 2, Double.NaN, 5, 0, 0, true, null);
+		guess.at(ground, 24, 0, 0);
+		expect(ground, 24, 501, Route.OPEN, dev.ski.core.terrain.Surface.ICE);
+	}
+
+	@Test void freerideRiversNarrowerThanACellAndTheSeaStayVisible() throws Exception {
+		Freeride terrain = new Freeride();
+		AlpinePrediction guess = freeride(terrain);
+		Ground ground = new Ground(0, 0, 256, 16);
+		terrain.river = 480;
+		guess.at(ground, 0, 0, 0);
+		expect(ground, 0, 501, Route.OPEN, dev.ski.core.terrain.Surface.GRASS);
+		terrain.river = 500.5;
+		guess.at(ground, 1, 0, 0);
+		expect(ground, 1, 501, Route.WET, dev.ski.core.terrain.Surface.NONE);
+		terrain.river = 503;
+		terrain.point = new FreerideSurface(500.25, 0, Double.NaN, 3, 0, 0, true, null);
+		guess.at(ground, 2, 0, 0);
+		expect(ground, 2, 503, Route.OPEN, dev.ski.core.terrain.Surface.ICE);
+		terrain.river = Double.NaN;
+		terrain.point = new FreerideSurface(-300.25, 0, 63, 6, 0, 0, false, null);
+		guess.at(ground, 3, 0, 0);
+		expect(ground, 3, 63, Route.WET, dev.ski.core.terrain.Surface.NONE);
+		int asked = terrain.rivers.size();
+		terrain.point = new FreerideSurface(500.25, 0, 520, 15, 0, 0, false, null);
+		guess.at(ground, 4, 0, 0);
+		expect(ground, 4, 520, Route.WET, dev.ski.core.terrain.Surface.NONE);
+		assertEquals(asked, terrain.rivers.size(), "Water already in the cell needs no river search");
+	}
+
+	@Test void freerideKeepsToTheBakedHorizonAndOtherAlpineWorldsToTheOldMapReach() throws Exception {
+		assertEquals(AlpinePrediction.FREERIDE_REACH, freeride(new Freeride()).reach());
+		Freeride classic = new Freeride();
+		classic.freeride = false;
+		AlpinePrediction guess = new AlpinePrediction(classic, new FixedBiomeSource(warm), null, 63, -2032, 2031);
+		assertEquals(dev.ski.core.route.Guess.FAR, guess.reach());
+		Ground ground = new Ground(0, 0, 64, 32);
+		guess.at(ground, 0, 0, 0);
+		assertArrayEquals(new double[] {0, 0, 1, -1}, classic.samples.getFirst(), "Other Alpine worlds keep their full-detail point sample");
+		assertTrue(classic.rivers.isEmpty());
+		assertEquals(dev.ski.core.route.Guess.FAR, prediction(new LegacyTerrain(6), warm, 63).reach());
 	}
 
 	@Test

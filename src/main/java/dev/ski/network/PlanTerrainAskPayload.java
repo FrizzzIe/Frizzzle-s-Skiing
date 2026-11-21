@@ -28,7 +28,7 @@ public record PlanTerrainAskPayload(int request, MapAskPayload area) implements 
 		asked[0] = server.getTickCount();
 		asked[1] = 1;
 		var level = player.serverLevel();
-		MapSurvey.make(level, area, task -> server.tell(new TickTask(server.getTickCount(), task)))
+		MapSurvey.make(level, area, task -> server.tell(new TickTask(server.getTickCount(), task)), player.getBlockX(), player.getBlockZ())
 				.whenComplete((map, failure) -> server.execute(() -> {
 					asked[1] = 0;
 					if (failure != null) Ski.LOGGER.warn("Route terrain could not be sampled", failure);

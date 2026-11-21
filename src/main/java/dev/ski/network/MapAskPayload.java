@@ -80,7 +80,7 @@ public record MapAskPayload(int x, int z, int scale, int half) implements Custom
 		asked[0] = server.getTickCount();
 		asked[1] = 1;
 		var level = player.serverLevel();
-		MapSurvey.make(level, this, task -> server.tell(new TickTask(server.getTickCount(), task)))
+		MapSurvey.make(level, this, task -> server.tell(new TickTask(server.getTickCount(), task)), player.getBlockX(), player.getBlockZ())
 				.whenComplete((map, thrown) -> server.execute(() -> {
 					asked[1] = 0;
 					if (thrown != null) {

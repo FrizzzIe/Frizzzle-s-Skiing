@@ -81,14 +81,15 @@ public final class MapSurvey {
 		return maps;
 	}
 
-	public static CompletableFuture<MapPayload> make(ServerLevel level, MapAskPayload asked, Executor later) {
-		return make(level, asked, later, ignored -> {}, () -> false);
+	public static CompletableFuture<MapPayload> make(ServerLevel level, MapAskPayload asked, Executor later, int aroundX, int aroundZ) {
+		return make(level, asked, later, ignored -> {}, () -> false, aroundX, aroundZ);
 	}
 
+	/** Guesses are kept to their reach of the player who asked, at {@code aroundX}, {@code aroundZ}, not of the map's middle. */
 	public static CompletableFuture<MapPayload> make(ServerLevel level, MapAskPayload asked, Executor later,
-			Consumer<MapPayload> publish, BooleanSupplier cancelled) {
+			Consumer<MapPayload> publish, BooleanSupplier cancelled, int aroundX, int aroundZ) {
 		MapSurvey survey = new MapSurvey(asked);
-		Guess guess = Guesses.of(level);
+		Guess near = Guesses.of(level), guess = near == null ? null : near.around(aroundX, aroundZ);
 		CompletableFuture<MapPayload> result = new CompletableFuture<>();
 		new Runnable() {
 			@Override

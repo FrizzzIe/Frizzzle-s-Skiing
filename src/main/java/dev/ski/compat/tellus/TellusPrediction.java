@@ -58,6 +58,12 @@ public final class TellusPrediction extends Guess {
 		return true;
 	}
 
+	/** Tellus reads elevation and cover tiles by region; keep wide maps to the area they could always reach. */
+	@Override
+	public int reach() {
+		return FAR;
+	}
+
 	@Override
 	public void map(Ground country) {
 		// Every cell gets Tellus's native terrain data, including small gullies missed by a 4-block preview.
