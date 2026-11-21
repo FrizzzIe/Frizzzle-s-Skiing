@@ -56,11 +56,11 @@ public final class BoardRay {
 							side = localX > 0 ? 1 : 0;
 							localX += side == 0 ? 0.15 : -0.15;
 						}
-						int u = (int) Math.floor((localX / half + 1) * BoardDesign.WIDTH / 2),
+						int u = (int) Math.floor(BoardDesign.WIDTH / 2.0 + localX / half * BoardRaster.halfSpan(board)),
 								v =
 										(int)
 												Math.floor(
-														(localZ + (board ? 15 : 17) / 16.0)
+														(localZ + 15 / 16.0)
 																/ (30 / 16.0)
 																* BoardDesign.HEIGHT);
 						if (!BoardRaster.inside(u, v, board)) continue;

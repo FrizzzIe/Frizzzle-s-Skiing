@@ -9,6 +9,7 @@ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 public record WorkshopPayload(
 		int menu, int revision, int batch, int operation, int part, int total, byte[] data)
 		implements CustomPacketPayload {
+	/** Operations: 0 save, 1 save and make a blueprint, 2 flip the bench board, 3 save and take the board. */
 	public static final int PART_SIZE = 24000;
 	public static final Type<WorkshopPayload> TYPE = new Type<>(Ski.id("workshop_edit"));
 	public static final StreamCodec<FriendlyByteBuf, WorkshopPayload> CODEC =
@@ -29,7 +30,7 @@ public record WorkshopPayload(
 								op = b.readUnsignedByte(),
 								part = b.readUnsignedByte(),
 								total = b.readUnsignedByte();
-						if (op > 2 || total < 1 || total > 9 || part >= total)
+						if (op > 3 || total < 1 || total > 9 || part >= total)
 							throw new IllegalArgumentException("Invalid workshop packet");
 						return new WorkshopPayload(
 								menu, revision, batch, op, part, total, b.readByteArray(PART_SIZE));

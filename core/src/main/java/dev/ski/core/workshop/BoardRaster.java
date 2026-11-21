@@ -19,11 +19,20 @@ public final class BoardRaster {
 
 	private BoardRaster() {}
 
+	/**
+	 * How many pixels either side of the middle a deck's widest point reaches. A board fills the canvas; a ski, far
+	 * narrower for its length, takes a strip as wide as keeps its pixels square on the real ski.
+	 */
+	public static double halfSpan(boolean board) {
+		return board ? W / 2.0 : 1.65 * H / 30.0;
+	}
+
+	/** Whether a pixel lies on the deck, in the same outline the 3D deck is built with. */
 	public static boolean inside(int x, int y, boolean board) {
 		if (x < 0 || x >= W || y < 0 || y >= H) return false;
-		double z = (board ? -15 : -17) + 30.0 * y / (H - 1), a = Math.abs(z);
-		double shoulder = board ? 11.5 : z < 0 ? 15.2 : 11.2, tip = board ? 15 : z < 0 ? 17 : 13;
-		double waist = board ? 3.2 : 1.35, wide = board ? 3.65 : z < 0 ? 1.65 : 1.5;
+		double z = -15 + 30.0 * y / (H - 1), a = Math.abs(z);
+		double shoulder = board ? 11.5 : 13.2, tip = 15;
+		double waist = board ? 3.2 : 1.35, wide = board ? 3.65 : 1.65;
 		double width;
 		if (a <= shoulder) {
 			double t = a / shoulder;
@@ -32,7 +41,7 @@ public final class BoardRaster {
 			double t = Math.min(1, (a - shoulder) / (tip - shoulder));
 			width = wide * Math.sqrt(Math.max(0, 1 - t * t));
 		}
-		return Math.abs(x + 0.5 - W / 2.0) <= width / (board ? 3.65 : 1.65) * W / 2;
+		return Math.abs(x + 0.5 - W / 2.0) <= width / wide * halfSpan(board);
 	}
 
 	public static int[] render(BoardDesign d, int surface, boolean board) {
@@ -228,7 +237,12 @@ public final class BoardRaster {
 		return c;
 	}
 
-	private static boolean stencil(String name, double u, double v) {
+	/** Stencil names in palette order. */
+	public static final List<String> STENCILS =
+			List.of("lightning", "mountain", "snowflake", "star", "checker", "stripes", "wave", "heart");
+
+	/** Whether a stencil covers local (u, v), each in -1..1; u spans the radius, v twice it. */
+	public static boolean stencil(String name, double u, double v) {
 		if (Math.abs(u) > 1 || Math.abs(v) > 1) return false;
 		return switch (name) {
 			case "lightning" ->

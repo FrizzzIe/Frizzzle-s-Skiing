@@ -141,6 +141,18 @@ public final class WorkshopMenu extends AbstractContainerMenu {
 				spend(p, Items.PAPER, 1);
 				if (!p.getInventory().add(template)) p.drop(template, false);
 			}
+			if (uploadOperation == 3) {
+				// Hand the finished board back and end the session in one step.
+				int revision = DesignData.revision(board());
+				ItemStack taken = station.removeItemNoUpdate(0);
+				if (!p.getInventory().add(taken)) p.drop(taken, false);
+				station.changed();
+				station.sound();
+				reply.accept(new WorkshopResultPayload(containerId, revision, "taken"));
+				station.message(p, "taken");
+				if (p instanceof net.minecraft.server.level.ServerPlayer server) server.closeContainer();
+				return;
+			}
 			station.changed();
 			broadcastChanges();
 			reply.accept(

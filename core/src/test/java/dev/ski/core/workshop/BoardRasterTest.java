@@ -28,6 +28,21 @@ class BoardRasterTest {
 	}
 
 	@Test
+	void skisKeepTheirRealProportionsAndAreTheSameAtBothEnds() {
+		int widest = 0;
+		for (int y = 0; y < 512; y++) {
+			int across = 0;
+			for (int x = 0; x < 128; x++) {
+				assertEquals(BoardRaster.inside(x, y, false), BoardRaster.inside(x, 511 - y, false));
+				if (BoardRaster.inside(x, y, false)) across++;
+			}
+			widest = Math.max(widest, across);
+		}
+		// 3.3 wide over 30 long, so a ski's pixels are as wide as they are tall.
+		assertEquals(Math.round(3.3 * 512 / 30), widest, 1);
+	}
+
+	@Test
 	void sprayIsReproducibleSoftAndAccumulatesWhileHeldStill() {
 		BoardDesign d = new BoardDesign();
 		d.base[0] = 0xff000000;

@@ -8,6 +8,9 @@ import org.joml.Vector3f;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 
+import dev.ski.core.workshop.BoardDesign;
+import dev.ski.core.workshop.BoardRaster;
+
 import net.minecraft.client.renderer.texture.OverlayTexture;
 
 /** A closed, continuous deck with a sidecut, rounded ends and smoothly rising tips. */
@@ -124,7 +127,9 @@ final class DeckMesh {
 			if (custom) {
 				if (Math.abs(corner.normal.y) < 0.01F) { u = 0.75F; v = 0.25F; }
 				else {
-					float across = 0.5F + corner.x * 16 / (2 * Math.max(noseWidth, tailWidth));
+					// A painted ski uses only the middle strip of its canvas, so its pixels stay square.
+					float span = (float) (BoardRaster.halfSpan(board) / BoardDesign.WIDTH);
+					float across = 0.5F + corner.x * 16 / Math.max(noseWidth, tailWidth) * span;
 					u = (corner.normal.y > 0 ? 0.25F : 0) + across * 0.25F;
 					v = (corner.z * 16 - start) / (end - start) * 0.5F;
 				}
