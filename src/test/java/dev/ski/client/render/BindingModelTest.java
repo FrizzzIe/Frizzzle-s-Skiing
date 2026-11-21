@@ -144,7 +144,7 @@ class BindingModelTest {
 				BindingModel binding = board ? BindingModel.BOARD : BindingModel.SKI;
 				for (Vertex vertex : draw((pose, consumer) -> binding.render(pose, consumer, 0))) {
 					assertTrue(vertex.u < 9F / 64 && vertex.v >= 40F / 64 && vertex.v < 48F / 64);
-					int color = image.getRGB((int) (vertex.u * 64), (int) (vertex.v * 64));
+					int color = image.getRGB((int) (vertex.u * image.getWidth()), (int) (vertex.v * image.getHeight()));
 					assertEquals(255, color >>> 24);
 					colors.add(color);
 				}

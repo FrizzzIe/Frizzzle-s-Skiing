@@ -8,10 +8,12 @@ OUT = Path(__file__).resolve().parent.parent / "src/main/resources/assets/ski/te
 
 
 def swatches(picture):
+    """Laid out in 64 units, so an atlas scaled up from 64 x 64 gets them at the same place."""
     draw = ImageDraw.Draw(picture)
+    sx, sy = picture.width // 64, picture.height // 64
     for material, color in enumerate(MATERIALS):
         x, y = 1 + 2 * (material % 4), 43 + 2 * (material // 4)
-        draw.rectangle((x, y, x + 1, y + 1), fill=color)
+        draw.rectangle((x * sx, y * sy, (x + 2) * sx - 1, (y + 2) * sy - 1), fill=color)
     return picture
 
 
