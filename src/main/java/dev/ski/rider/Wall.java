@@ -223,12 +223,19 @@ public final class Wall {
 		}
 		v.set(forward).mul(ahead).fma(across, right).fma(out, normal);
 
-		// Friction and drag.
+		// Friction and drag, the rest of which holds back only what the slope gives, as on the snow: see Forces.REAL.
 		double speed = v.length(), owed = carved;
 		if (speed > 0) {
-			double slowed = Math.max(0, speed - surface.friction * weight);
-			slowed -= (state.tucking ? gear.tuck : Forces.DRAG) * gear.drag(surface) * slowed * slowed * slowed;
-			owed += speed * speed - slowed * slowed;
+			double drag = (state.tucking ? gear.tuck : Forces.DRAG) * gear.drag(surface);
+			double free = Math.max(0, speed - surface.friction * weight);
+			free -= Forces.REAL * drag * free * free * free;
+			owed += speed * speed - free * free;
+			// Gravity along the wall, as glide pulls with it, and how much of it is the way they go.
+			double fall = Forces.SLIDE * (normal.y * normal.x * v.x - (1 - normal.y * normal.y) * v.y + normal.y * normal.z * v.z) / speed;
+			double slowed = Math.max(0, free - Math.min(Math.max(0, fall), (1 - Forces.REAL) * drag * free * free * free));
+			if (!back) {
+				state.store = Math.min(Forces.STORE_MOST, state.store + (free * free - slowed * slowed) / 2);
+			}
 			v.mul(slowed / speed);
 		}
 
@@ -241,7 +248,7 @@ public final class Wall {
 		// What was kept pays for that as it does on the snow, and for what was climbed, so long as it lasts.
 		owed += 2 * Forces.SLIDE * Math.max(0, at.y - was);
 		double now = v.lengthSquared();
-		if (surface.skiable() && !surface.fluid() && !back && owed > 0 && state.store > 0 && now > 1.0E-12) {
+		if (surface.skiable() && !surface.fluid() && !back && came > Physics.SPENT && owed > 0 && state.store > 0 && now > 1.0E-12) {
 			double paid = Math.min(state.store, Math.min(owed, Math.max(0, came * came - now)) / 2);
 			state.store -= paid;
 			v.mul(Math.sqrt((now + 2 * paid) / now));
@@ -249,6 +256,9 @@ public final class Wall {
 		}
 		if (now < came * came) {
 			state.store *= now / (came * came);
+		}
+		if (came <= Physics.SPENT) {
+			state.store *= Physics.LET_GO;
 		}
 
 		if (off) {
@@ -258,7 +268,6 @@ public final class Wall {
 		} else {
 			stay(player, state, v);
 		}
-		state.store = Math.min(state.store, (Physics.OVER * Physics.OVER - 1) / 2 * v.lengthSquared());
 	}
 
 	/**

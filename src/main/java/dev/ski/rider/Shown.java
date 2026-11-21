@@ -281,7 +281,7 @@ public final class Shown {
 		return Mth.lerp(partialTick, skimO, skim);
 	}
 
-	/** How much the skier has kept of what hills gave and snow took, from none to all there can be: see {@link Physics#SAVED}. */
+	/** How much the skier has kept of what hills gave and snow took, from none to all there can be: see {@link Forces#REAL}. */
 	public float stored(float partialTick) {
 		return Mth.lerp(partialTick, storedO, stored);
 	}

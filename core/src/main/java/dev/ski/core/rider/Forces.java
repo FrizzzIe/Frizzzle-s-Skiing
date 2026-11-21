@@ -21,27 +21,26 @@ public final class Forces {
 	// With cubic drag, one eighth of the standing drag gives twice its terminal downhill speed.
 	public static final double DRAG = 0.007, DRAG_TUCK = DRAG / 8;
 	/**
-	 * The drag is there for the game's sake: a hill goes on making a skier faster for longer than this lets it,
-	 * and that would be faster than is any good to play. So what a hill cannot give as speed it gives to be
-	 * kept. Of what the slope gave in a tick and the snow took in the same one, this share is put by, as
-	 * energy: half the square of a speed, as that speed is along the slope and not as it shows on the map.
+	 * The share of that drag that holds a skier back wherever they are. The rest of it is there for the game's
+	 * sake, as the wall to the speed that a long slope gets to, which would otherwise be faster than is any good
+	 * to play: it holds back what the hill gives and no more, so it never slows anybody on the flat or up a hill,
+	 * and all that it holds back is kept, as energy: half the square of a speed, as that speed is along the slope
+	 * and not as it shows on the map. So a hill is come down no faster than the whole of the drag lets it be, and
+	 * the run-out is gone on along as if there were only this share of it.
 	 *
-	 * <p>What the snow and the hills take of the skier's speed after that is paid for out of it for as long as
-	 * it lasts, and they go on as fast as they were: friction and drag, what a clean turn costs, and a hill to
-	 * go up. So a long way down
-	 * is good for a long way on from the foot of it, as it would be for one who had come down as fast as all
-	 * that. It is never speed that was not there before, and nothing is put by that a hill did not give, so
-	 * nobody gets higher than they were for it either.
+	 * <p>What is kept pays for what the snow and the hills take of the skier's speed after that, for as long as
+	 * it lasts, and they go on as fast as they were: friction and this share of the drag, what a clean turn
+	 * costs, and a hill to go up. It is never speed that was not there before, and nothing is kept that a hill
+	 * did not give, so nobody gets higher than they were for it either.
 	 *
 	 * <p>What a skier does to go slower it does not pay for, or they could not: a turn that slides, and
-	 * braking, and for as long as they brake it pays for nothing else either, and nothing is put by. Nor does
-	 * it pay for ground that skis do not slide on, nor for what water takes, which is what there is to bring a
-	 * skier down into it. Those take as much of what is kept as they do of what the
-	 * skier has. Neither is there ever more of it than {@link #STORE_MOST}, nor more than would have a skier
-	 * going {@code Physics.OVER} times as fast as they are, which is for what stops them all at once: a landing, or
-	 * something run into.
+	 * braking, and for as long as they brake it pays for nothing else either, and nothing is kept. Nor does it
+	 * pay for ground that skis do not slide on, nor for what water takes, which is what there is to bring a
+	 * skier down into it. Those take as much of what is kept as they do of what the skier has, and so does a
+	 * hard landing, a fall, or something run into. A skier who has all but stopped lets go of it in a moment, and
+	 * there is never more of it than {@link #STORE_MOST}.
 	 */
-	public static final double SAVED = 0.6, STORE_MOST = 4;
+	public static final double REAL = 0.35, STORE_MOST = 6;
 
 	private Forces() {
 	}

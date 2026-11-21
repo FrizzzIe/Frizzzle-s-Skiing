@@ -260,9 +260,13 @@ public final class Route {
 		return bends = found.toArray(new Bend[0]);
 	}
 
-	/** What is left of the energy of a skier, which is half the square of their speed, after sliding on. */
+	/**
+	 * What is left of the energy of a skier, which is half the square of their speed, after sliding on: with no
+	 * more of the drag than holds anybody back, and the rest of it holding back only what the hill gives.
+	 */
 	static double glide(double energy, Surface surface, double along, double rise) {
-		double speed = Math.sqrt(2 * Math.max(0, energy));
-		return energy - Forces.SLIDE * rise - (surface.friction + Forces.DRAG * surface.drag * speed * speed * speed) * Math.sqrt(along * along + rise * rise);
+		double speed = Math.sqrt(2 * Math.max(0, energy)), length = Math.sqrt(along * along + rise * rise);
+		double hill = -Forces.SLIDE * rise, drag = Forces.DRAG * surface.drag * speed * speed * speed * length;
+		return energy + hill - surface.friction * length - Forces.REAL * drag - Math.min(Math.max(0, hill), (1 - Forces.REAL) * drag);
 	}
 }

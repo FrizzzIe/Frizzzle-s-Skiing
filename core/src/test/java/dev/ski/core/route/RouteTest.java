@@ -181,25 +181,26 @@ class RouteTest {
 
 	@Test
 	void routesMatchOriginalPlanner() throws Exception {
-		// Full output hashes recorded with Route at 4e82a58, before the performance changes.
+		// Full output hashes recorded with Route at 4e82a58, before the performance changes, and again since only a
+		// share of the drag holds a skier back on the flat (Forces.REAL).
 		String[] expected = {
-			"5c1987baa67900cf3cc65a5f7b7a6ff3402371a29e62b8fa55c534af0af6e752", // slope
-			"027dade5c4d7712f9fc49d0edbbd4ff6863d5fa52033405dff0f2bf47b242227", // trees
-			"3345b4455f8cd1124d0473c4a0cd919cbcb530280f5e22f66224dca79f6a2e27", // steep
+			"88a9d02cb18aaaad0d3e86ed52c28a2b2ff6dec56f0cd69e53988a822f79095b", // slope
+			"fc14445c036af1591e44b03cb9108c3c482257b0364dd5b4d4c1d876b5a6931b", // trees
+			"32674890875f574d73a0a879431f1ee2e021e77d1759010cd6f5d5595074896c", // steep
 			"null", // flat
-			"aa531b1fa974a2835be5fcef43f67d9a9cdebf7d4341c5cf281d758f75059cab", // mixed
+			"72905e9f8ded5e994b0b88e4be8cbb0fd2e96df422d61ad0082b5cfcf525a47c", // mixed
 			"null", // water
 			"null", // walking
 			"null", // cliff
-			"9b8298516589deabbe7d4929b13be8bcaba4ad9bfbb9cf2edc00071a5851792f", // destination
+			"81a882410fd93d0705a82896edbd269366af97c402c92cf7d16c71d5ecf07daf", // destination
 			"c5fdc20b809a608458328679b6c130af83d654a4f15715dec97f8fd612c0a311", // uphill
-			"48f0cc625c5faa21a8e6812ac2ec0dd775da218af892f2df41aa6fb1875c885a", // unreachable
-			"71c8771f2b2073a6428e5522e4ff9bc9887dd0f155ccf047f5e74b3b95d99fb3", // outside
-			"987fe47f12e315ed61cbc193434c8ca70c60d1ceaf3b9bb6350a88030a200d63", // join
-			"39fc2a2178f21246bf76b97a3f815f6469eb4d6be3e379374e9945060c50ae6b", // lost
-			"70d40ede03ff52c5cc556bd46f7de6818e0d1b776f93fdfbd9b60787bfeb6681", // coarse
-			"bfe54f1b167edfa04a7fe92274a1981a4a5d5b3b65420ee2d8be1deb66552a03", // local-max
-			"8088157ea635b89dec3d0f57f0e5a737afc338423e9c22e07db11f9094c6eeef", // far-max
+			"7d616aad65329e6b478a00cacc9508b6eee2cdf31972aa22378de7a6522c1894", // unreachable
+			"d0a23d9a01f3fe08adb9bd155b31908ee8ca959a1e9f6d0c050de6fc3274133f", // outside
+			"b6a3e4086a32326d3e94463a7350d37fdabd5f6b6c6dd1c48b5018059fe490d5", // join
+			"2388590d12db9fdaa9678cf259e5a1f050bfcc7c851c3b2581b5a936537f7382", // lost
+			"74fb31d600238d2e5efb42b2967fa92b1567984427ad07dd2ebe64a3d1b50d49", // coarse
+			"12d764b35ad5274f8b94c33ce773656f76b00a89a54eca3a67190b9e1b308326", // local-max
+			"ebacfe88d4071e6d904f88386a106c64c3a1e021d1bbc161153c7b45ad5cc38d", // far-max
 			"e357752bf8dbc6e3e087f22280e770aa28d18ba34ef070701793ab6c9507c89b", // far-destination
 		};
 		Case[] cases = cases();
@@ -241,7 +242,7 @@ class RouteTest {
 			digest.update(fingerprint(route).getBytes(java.nio.charset.StandardCharsets.UTF_8));
 		}
 		assertEquals(136, routes);
-		assertEquals("c2b6e7e249900f12701fb4dc1e2a88a9228f6f2844c3b2875de7fc716ce3c022", HexFormat.of().formatHex(digest.digest()));
+		assertEquals("36f5a1a501cfea6765415060d94b0e250e8b4fb933434ac449964574e501323c", HexFormat.of().formatHex(digest.digest()));
 	}
 
 	@Test

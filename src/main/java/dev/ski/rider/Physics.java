@@ -5,7 +5,7 @@ import java.util.List;
 import static dev.ski.core.rider.Forces.DRAG;
 import static dev.ski.core.rider.Forces.DRAG_TUCK;
 import static dev.ski.core.rider.Forces.GRAVITY;
-import static dev.ski.core.rider.Forces.SAVED;
+import static dev.ski.core.rider.Forces.REAL;
 import static dev.ski.core.rider.Forces.SLIDE;
 import static dev.ski.core.rider.Forces.STORE_MOST;
 
@@ -48,20 +48,15 @@ public final class Physics {
 	private static final double LIFT = 0.035, LIFT_MOST = 0.04;
 	static final int FREE = 16, CATCHING = 20;
 	/**
-	 * Down a slope too gentle to keep the speed up, this much of the slowing is let off, on a slope of
-	 * {@link #GENTLE} or more. Not what snow does, but it keeps what a mountain gave for the run below it.
-	 */
-	private static final double EASE = 0.6, GENTLE = 0.004;
-	/**
 	 * What the air took on the way down a hill is not there to go up the next one with, and a skier who came
 	 * down sixty blocks would be standing still ten blocks up the other side. So the height that was come down
 	 * is kept count of, and going up again the slope holds back by no more than would bring the skier to rest
 	 * at {@link #KEPT} of it, though never by less than {@link #RELIEF} of what it should. Not what a hill
 	 * does, but nobody gets higher than they were for it. At {@link #SPENT} or slower nothing is owed.
 	 */
-	private static final double KEPT = 0.8, RELIEF = 0.5, SPENT = 0.25;
-	/** The most that what is put by would have a skier going, as so many times as fast as they are: see {@link Forces#SAVED}. */
-	static final double OVER = 2;
+	static final double KEPT = 0.8, RELIEF = 0.5, SPENT = 0.25;
+	/** At {@link #SPENT} or slower, what is kept pays for nothing, and only this share of it is kept on from a tick: see {@link Forces#REAL}. */
+	static final double LET_GO = 0.9;
 
 	/**
 	 * Skis go the way they point for as long as their edges hold, and edges hold only so hard: {@link #GRIP} is
@@ -517,19 +512,20 @@ public final class Physics {
 			vz = headZ * along + rightZ * across;
 			speed = Math.sqrt(vx * vx + vz * vz);
 			if (speed > 0) {
-				double slowed = Math.max(0, speed - surface.friction);
-				slowed -= (state.tucking ? gear.tuck : DRAG) * gear.drag(surface) * slowed * slowed * slowed;
-				double fall = (pullX * vx + pullZ * vz) / speed, lost = speed - slowed;
-				if (fall > 0 && lost > fall) {
-					slowed = speed - fall - (lost - fall) * (1 - EASE * Math.min(1, fall / GENTLE));
-				}
-				// What is kept of that; and what is had back of what was kept, for what the hill and the snow have
-				// taken in this tick, though never so much as to leave the skier faster than they came into it.
+				// Friction, and the share of the drag that holds anybody back: see Forces.REAL.
+				double drag = (state.tucking ? gear.tuck : DRAG) * gear.drag(surface);
+				double free = Math.max(0, speed - surface.friction);
+				free -= REAL * drag * free * free * free;
+				// The rest of the drag holds back what the hill gives and no more, and what it holds back is kept.
+				double fall = (pullX * vx + pullZ * vz) / speed;
+				double slowed = Math.max(0, free - Math.min(Math.max(0, fall), (1 - REAL) * drag * free * free * free));
 				double tilt = (state.gradX * vx + state.gradZ * vz) / speed, worth = 1 + tilt * tilt;
-				if (fall > 0 && !back) {
-					state.store = Math.min(STORE_MOST, state.store + SAVED * worth * speed * Math.min(fall, speed - slowed));
+				if (!back) {
+					state.store = Math.min(STORE_MOST, state.store + worth * (free * free - slowed * slowed) / 2);
 				}
-				double owed = surface.skiable() && !surface.fluid() && !back ? Math.min(Math.max(0, came * came - pulled * pulled) + carved + speed * speed - slowed * slowed, came * came - slowed * slowed) : 0;
+				// What is had back of what was kept, for what the hill and the snow have taken in this tick, though
+				// never so much as to leave the skier faster than they came into it.
+				double owed = surface.skiable() && !surface.fluid() && !back && came > SPENT ? Math.min(Math.max(0, came * came - pulled * pulled) + carved + speed * speed - free * free, came * came - slowed * slowed) : 0;
 				if (owed > 0 && state.store > 0) {
 					double paid = Math.min(state.store, worth * owed / 2);
 					state.store -= paid;
@@ -538,6 +534,9 @@ public final class Physics {
 				// Whatever else has slowed them takes as much of what is kept as it has of what they had.
 				if (slowed < came) {
 					state.store *= slowed * slowed / (came * came);
+				}
+				if (came <= SPENT) {
+					state.store *= LET_GO;
 				}
 				vx *= slowed / speed;
 				vz *= slowed / speed;
@@ -605,6 +604,10 @@ public final class Physics {
 			double movedX = player.getX() - fromX, movedZ = player.getZ() - fromZ;
 			double lost = Math.sqrt((vx - movedX) * (vx - movedX) + (vz - movedZ) * (vz - movedZ));
 			state.impact = (float) Math.max(state.impact, lost * 0.6);
+			double had = vx * vx + vz * vz, left = movedX * movedX + movedZ * movedZ;
+			if (left < had) {
+				state.store *= left / had;
+			}
 			vx = movedX;
 			vz = movedZ;
 		}
@@ -673,11 +676,13 @@ public final class Physics {
 						double kept = 1 - Mth.clamp((into - SPLASH) * SPLASHED, 0, PLUNGE);
 						vx *= kept;
 						vz *= kept;
+						state.store *= kept * kept;
 					} else if (into > 0.4) {
 						// A hard landing costs speed: some, as legs take most of it.
 						double kept = 1 - Math.min(0.12, (into - 0.4) * 0.2);
 						vx *= kept;
 						vz *= kept;
+						state.store *= kept * kept;
 					}
 				}
 			}
@@ -688,6 +693,7 @@ public final class Physics {
 					double kept = 1 - (state.landing == RiderState.Landing.BACKSEAT ? Tricks.BACKSEAT_COST : Tricks.SKETCHY_COST) * Math.abs(state.shaken);
 					vx *= kept;
 					vz *= kept;
+					state.store *= kept * kept;
 				}
 				state.landFacing(player);
 				if (gear.across && tailFirst(state, vx, vz)) {
@@ -700,6 +706,7 @@ public final class Physics {
 					state.impact = Math.max(state.impact, 0.8F);
 					vx *= Tricks.TUMBLE;
 					vz *= Tricks.TUMBLE;
+					state.store *= Tricks.TUMBLE * Tricks.TUMBLE;
 				}
 			}
 			state.contact = true;
@@ -724,10 +731,6 @@ public final class Physics {
 		state.height = height;
 		state.ground = ground;
 		state.speed = Math.sqrt(vx * vx + vz * vz);
-		if (!state.airborne) {
-			double rise = gradX * vx + gradZ * vz;
-			state.store = Math.min(state.store, (OVER * OVER - 1) / 2 * (state.speed * state.speed + rise * rise));
-		}
 		state.sentClimb = state.airborne ? state.climb : 0;
 		player.setDeltaMovement(vx, state.sentClimb, vz);
 		// Skis do not walk.

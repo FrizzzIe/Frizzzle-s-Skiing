@@ -73,10 +73,13 @@ final class RouteMotion {
 				double gravity = -Forces.SLIDE * dh;
 				// Forward skiing tucks above walking speed, as in Physics.
 				double drag = speed > 0.25 ? Forces.DRAG_TUCK : Forces.DRAG;
-				double resistance = (surface.friction + drag * surface.drag * speed * speed * speed) * ds * worth;
-				if (surface.skiable() && gravity > 0) store = Math.min(Forces.STORE_MOST, store + Forces.SAVED * Math.min(gravity, resistance));
-				double remaining = Math.max(0, energy + gravity - resistance);
-				if (surface.skiable() && remaining < energy) {
+				// Of the drag, the share that holds anybody back, and the rest, which holds back only what the hill gives and keeps it.
+				double cube = drag * surface.drag * speed * speed * speed * ds * worth;
+				double resistance = surface.friction * ds * worth + Forces.REAL * cube;
+				double held = Math.min(Math.max(0, gravity), (1 - Forces.REAL) * cube);
+				if (surface.skiable()) store = Math.min(Forces.STORE_MOST, store + held);
+				double remaining = Math.max(0, energy + gravity - held - resistance);
+				if (surface.skiable() && came > 0.25 && remaining < energy) {
 					double paid = Math.min(store, energy - remaining);
 					remaining += paid;
 					store -= paid;

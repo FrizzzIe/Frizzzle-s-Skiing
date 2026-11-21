@@ -180,7 +180,7 @@ public final class RiderState {
 	public double gradX, gradZ;
 	/** The height that the skier last came down from at speed, and the lowest that they have been since. */
 	double from, low;
-	/** What the snow took of the speed that hills gave, kept to be had back, as energy: see {@link Physics#SAVED}. */
+	/** What the snow took of the speed that hills gave, kept to be had back, as energy: see {@link Forces#REAL}. */
 	public double store;
 	/** How much of the tick to come the poles are in the ground and pushed on, from 0 to 1. */
 	double planted;
