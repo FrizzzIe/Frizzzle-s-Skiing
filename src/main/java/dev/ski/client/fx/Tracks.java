@@ -64,6 +64,8 @@ public final class Tracks {
 	private static final double BOARD = 0.42, BOARD_LONG = 1.7, BOARD_TRENCH = 0.6;
 	/** How much of the way to as wide as the skis now push through deep snow its trench gets in a tick. */
 	private static final double WIDENS = 0.5;
+	/** How much wider than all of the above a track is in deep snow, as more is pushed aside there. */
+	private static final double DEEP_WIDER = 1.2;
 	/**
 	 * A board that is leant over runs on the one edge of it, and what that cuts is no wider than this: all of
 	 * the way there from {@link #CARVED} degrees of lean on, and none of it up to {@link #FLAT}.
@@ -193,8 +195,8 @@ public final class Tracks {
 		// they are long across the way they go: less of that the less sideways they go, and a snowplough's at least.
 		if (trench) {
 			double sideways = step > 1.0E-4 ? Math.min(1, Math.abs(stepX * Mth.cos(yaw) + stepZ * Mth.sin(yaw)) / step) : 0;
-			double wanted = board ? Mth.lerp(sideways, BOARD_TRENCH, BOARD_LONG)
-					: Math.min(WIDEST, Math.max(Mth.lerp(sideways, TRENCH, SKIS), state.braking ? PLOUGHED : 0));
+			double wanted = DEEP_WIDER * (board ? Mth.lerp(sideways, BOARD_TRENCH, BOARD_LONG)
+					: Math.min(WIDEST, Math.max(Mth.lerp(sideways, TRENCH, SKIS), state.braking ? PLOUGHED : 0)));
 			trail.trench = trail.dug ? Mth.lerp(WIDENS, trail.trench, wanted) : wanted;
 		}
 		if (trench && DeepSnow.trench(level, trail.dug ? trail.dugX : x, trail.dug ? trail.dugZ : z, x, z, y,
@@ -218,6 +220,7 @@ public final class Tracks {
 		// A board has no snowplough: it brakes by going sideways, which is seen in how far it went so.
 		double wide = board ? Math.max(Math.min(BOARD_LONG, runs + BOARD_LONG * Math.max(0, slips - CLEAN)), deep ? BOARD_TRENCH : 0)
 				: Math.max(slips < CLEAN ? PAIR : Math.min(WIDEST, PAIR + SKIS * slips), Math.max(trail.braked ? PLOUGHED : 0, deep ? TRENCH : 0));
+		if (deep) wide *= DEEP_WIDER;
 		boolean clean = wide <= narrow && trail.wide <= narrow;
 		// It ends across the way that the skier goes now, and begins where the last stretch ended.
 		double half = wide / 2, acrossX = step > 1.0E-4 ? -stepZ / step * half : -alongZ / length * half, acrossZ = step > 1.0E-4 ? stepX / step * half : alongX / length * half;
