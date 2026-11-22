@@ -18,10 +18,13 @@ package dev.ski.core.terrain;
  * going.
  */
 public final class Powder {
-	/** The share of fresh snow that is air pressed out under a standing skier: as it is from some 120 to 350 kg/m³. */
-	public static final double COMPACT = 0.65;
-	/** The deepest that skis go in, standing, in blocks: up to the knees. */
-	public static final double MOST = 0.6;
+	/**
+	 * The share of fresh snow that skis go down through, standing: 80% of the 0.65 that is air pressed out as it goes
+	 * from some 120 to 350 kg/m³, which sank further than it felt it should.
+	 */
+	public static final double COMPACT = 0.52;
+	/** The deepest that skis go in, standing, in blocks: 80% of the 0.6 up to the knees that it was. */
+	public static final double MOST = 0.48;
 	/** The speed at which the skis go in half as far as they do standing. */
 	public static final double PLANE = 0.45;
 	/**
