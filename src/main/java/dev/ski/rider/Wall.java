@@ -121,16 +121,22 @@ public final class Wall {
 			// Down on anything but the skis, on a wall: off it, and down.
 			state.impact = Math.max(state.impact, 0.8F);
 			velocity.fma(into, normal).mul(Tricks.TUMBLE);
+			state.store *= Tricks.TUMBLE * Tricks.TUMBLE;
+			state.peak = at.y();
 			state.wallLeft = false;
 			sent(player, state, velocity);
 			return true;
 		}
 		velocity.fma(into, normal);
 		if (into > 0.4) {
-			velocity.mul(1 - Math.min(0.12, (into - 0.4) * 0.2));
+			double kept = 1 - Math.min(0.12, (into - 0.4) * 0.2);
+			velocity.mul(kept);
+			state.store *= kept;
 		}
 		if (state.landing != null && state.landing != RiderState.Landing.CLEAN) {
-			velocity.mul(1 - (state.landing == RiderState.Landing.BACKSEAT ? Tricks.BACKSEAT_COST : Tricks.SKETCHY_COST) * Math.abs(state.shaken));
+			double kept = 1 - (state.landing == RiderState.Landing.BACKSEAT ? Tricks.BACKSEAT_COST : Tricks.SKETCHY_COST) * Math.abs(state.shaken);
+			velocity.mul(kept);
+			state.store *= kept;
 		}
 		Vector3f ahead = state.attitude.transform(new Vector3f(0, 0, 1));
 		state.wall = true;
@@ -172,6 +178,7 @@ public final class Wall {
 		state.braking = false;
 		state.drifting = false;
 		state.skid = state.held = state.slide = 0;
+		state.storeGained = state.storePaid = 0;
 		state.tucking = player.isShiftKeyDown();
 
 		// The skis turn on the wall as they would on the snow, about the way that it faces.
@@ -224,17 +231,25 @@ public final class Wall {
 		v.set(forward).mul(ahead).fma(across, right).fma(out, normal);
 
 		// Friction and drag, the rest of which holds back only what the slope gives, as on the snow: see Forces.REAL.
-		double speed = v.length(), owed = carved;
+		double speed = v.length(), dragOwed = carved, fall = 0;
+		double cameHead = at.y + came * came / (2 * Forces.SLIDE);
+		if (came <= Physics.SPENT || cameHead > state.peak) {
+			state.peak = cameHead;
+		}
 		if (speed > 0) {
 			double drag = (state.tucking ? gear.tuck : Forces.DRAG) * gear.drag(surface);
 			double free = Math.max(0, speed - surface.friction * weight);
 			free -= Forces.REAL * drag * free * free * free;
-			owed += speed * speed - free * free;
+			dragOwed += speed * speed - free * free;
 			// Gravity along the wall, as glide pulls with it, and how much of it is the way they go.
-			double fall = Forces.SLIDE * (normal.y * normal.x * v.x - (1 - normal.y * normal.y) * v.y + normal.y * normal.z * v.z) / speed;
+			fall = Forces.SLIDE * (normal.y * normal.x * v.x - (1 - normal.y * normal.y) * v.y + normal.y * normal.z * v.z) / speed;
 			double slowed = Math.max(0, free - Math.min(Math.max(0, fall), (1 - Forces.REAL) * drag * free * free * free));
-			if (!back) {
-				state.store = Math.min(Forces.STORE_MOST, state.store + (free * free - slowed * slowed) / 2);
+			if (surface.skiable() && !surface.fluid() && !back && fall > 0) {
+				double held = (free * free - slowed * slowed) / 2;
+				double hill = fall * speed;
+				double before = state.store;
+				state.store = Math.min(Forces.STORE_MOST, state.store + Forces.storeGain(hill, held));
+				state.storeGained = state.store - before;
 			}
 			v.mul(slowed / speed);
 		}
@@ -245,19 +260,25 @@ public final class Wall {
 		state.press = Math.max(0, press);
 		along(forward, normal, v);
 
-		// What was kept pays for that as it does on the snow, and for what was climbed, so long as it lasts.
-		owed += 2 * Forces.SLIDE * Math.max(0, at.y - was);
+		// What was kept pays for that as it does on the snow, and for what was climbed up to the run's mechanical head.
+		double climbOwed = 2 * Forces.SLIDE * Math.max(0, at.y - was);
 		double now = v.lengthSquared();
+		if (climbOwed > 0) {
+			double allowed = Forces.climbAllowance(state.peak, at.y, now / 2);
+			climbOwed = Math.min(climbOwed, 2 * allowed);
+		}
+		double owed = dragOwed + climbOwed;
 		if (surface.skiable() && !surface.fluid() && !back && came > Physics.SPENT && owed > 0 && state.store > 0 && now > 1.0E-12) {
 			double paid = Math.min(state.store, Math.min(owed, Math.max(0, came * came - now)) / 2);
 			state.store -= paid;
+			state.storePaid = paid;
 			v.mul(Math.sqrt((now + 2 * paid) / now));
 			now += 2 * paid;
 		}
 		if (now < came * came) {
-			state.store *= now / (came * came);
+			state.store *= Forces.storeDecay(came, Math.sqrt(now), surface.skiable() && !surface.fluid());
 		}
-		if (came <= Physics.SPENT) {
+		if (came <= Physics.SPENT && fall <= 0) {
 			state.store *= Physics.LET_GO;
 		}
 

@@ -210,8 +210,12 @@ public final class RiderState {
 	public double gradX, gradZ;
 	/** The height that the skier last came down from at speed, and the lowest that they have been since. */
 	double from, low;
+	/** Highest mechanical head ({@code height + kinetic / SLIDE}) in the current run, capping stored climb repayment. */
+	double peak;
 	/** What the snow took of the speed that hills gave, kept to be had back, as energy: see {@link Forces#REAL}. */
 	public double store;
+	/** Energy banked into and spent out of {@link #store} in this tick, for client feedback. */
+	public double storeGained, storePaid;
 	/** How much of the tick to come the poles are in the ground and pushed on, from 0 to 1. */
 	double planted;
 	/** How far down the skier has gone for a jump, from 0 to 1, with the key for it held. */

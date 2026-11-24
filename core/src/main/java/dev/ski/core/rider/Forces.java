@@ -23,24 +23,54 @@ public final class Forces {
 	/**
 	 * The share of that drag that holds a skier back wherever they are. The rest of it is there for the game's
 	 * sake, as the wall to the speed that a long slope gets to, which would otherwise be faster than is any good
-	 * to play: it holds back what the hill gives and no more, so it never slows anybody on the flat or up a hill,
-	 * and all that it holds back is kept, as energy: half the square of a speed, as that speed is along the slope
-	 * and not as it shows on the map. So a hill is come down no faster than the whole of the drag lets it be, and
-	 * the run-out is gone on along as if there were only this share of it.
+	 * to play: it holds back what the hill gives and no more, so it never slows anybody on the flat or up a hill.
 	 *
-	 * <p>What is kept pays for what the snow and the hills take of the skier's speed after that, for as long as
-	 * it lasts, and they go on as fast as they were: friction and this share of the drag, what a clean turn
-	 * costs, and a hill to go up. It is never speed that was not there before, and nothing is kept that a hill
-	 * did not give, so nobody gets higher than they were for it either.
+	 * <p>Descending on snow also banks momentum into a reserve, up to {@link #STORE_MOST}: all of what that cap
+	 * held back, plus {@link #STORE_SHARE} of the rest of the hill's pull, whether standing or tucked. That
+	 * reserve pays for what the snow, clean turns, and climbs take after that, for as long as it lasts, without
+	 * ever adding speed that was not there before or lifting a skier higher than the mechanical head they came
+	 * down from.
 	 *
-	 * <p>What a skier does to go slower it does not pay for, or they could not: a turn that slides, and
-	 * braking, and for as long as they brake it pays for nothing else either, and nothing is kept. Nor does it
-	 * pay for ground that skis do not slide on, nor for what water takes, which is what there is to bring a
-	 * skier down into it. Those take as much of what is kept as they do of what the skier has, and so does a
-	 * hard landing, a fall, or something run into. A skier who has all but stopped lets go of it in a moment, and
-	 * there is never more of it than {@link #STORE_MOST}.
+	 * <p>What a skier does to go slower it does not pay for, or they could not: a turn that slides, and braking,
+	 * and for as long as they brake it pays for nothing else either, and nothing is kept. Controlled braking or
+	 * sliding on snow eases the reserve down gently instead of wiping it; water, rough ground, crashes, and walls
+	 * take it in full proportion to the energy lost, and a skier who has all but stopped off a downhill lets go of
+	 * it in a moment.
 	 */
-	public static final double REAL = 0.35, STORE_MOST = 6;
+	public static final double REAL = 0.35, STORE_SHARE = 0.55, STORE_MOST = 2;
+
+	/**
+	 * Energy banked into the reserve from a downhill step: everything the speed-cap drag held back, plus
+	 * {@link #STORE_SHARE} of the remaining gravitational energy the slope supplied.
+	 */
+	public static double storeGain(double hill, double held) {
+		if (hill <= 0 && held <= 0) {
+			return 0;
+		}
+		double banked = Math.max(0, held);
+		return banked + STORE_SHARE * Math.max(0, hill - banked);
+	}
+
+	/**
+	 * Share of the reserve kept when a skier slows from {@code came} to {@code now}. On skiable snow this is
+	 * {@code sqrt(now / came)} so controlled speed checks preserve most of the reserve across any number of ticks;
+	 * on water, non-skiable ground, or impacts it scales with kinetic energy {@code (now / came)²}.
+	 */
+	public static double storeDecay(double came, double now, boolean gentle) {
+		if (came <= 1.0E-9 || now >= came) {
+			return 1;
+		}
+		double ratio = Math.max(0, now / came);
+		return gentle ? Math.sqrt(ratio) : ratio * ratio;
+	}
+
+	/**
+	 * Maximum climb energy the reserve may repay without lifting the skier's mechanical head
+	 * ({@code height + kinetic / SLIDE}) above {@code peak}, preventing perpetual motion in valleys or halfpipes.
+	 */
+	public static double climbAllowance(double peak, double nextHeight, double kineticEnergy) {
+		return Math.max(0, SLIDE * (peak - nextHeight) - kineticEnergy);
+	}
 
 	private Forces() {
 	}

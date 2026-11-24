@@ -6,12 +6,16 @@ import dev.ski.core.terrain.Surface;
 /** A longitudinal planning estimate, in blocks and ticks; it does not move the player. */
 final class RouteMotion {
 	static final double GRIP = 0.1;
-	double speed, store, air, vertical, ticks, airborneTicks, loss;
+	double speed, store, height, peak, air, vertical, ticks, airborneTicks, loss;
 
-	RouteMotion(double speed) { this.speed = Math.max(0, Math.min(4, speed)); }
+	RouteMotion(double speed) {
+		this.speed = Math.max(0, Math.min(4, speed));
+		this.peak = this.speed * this.speed / (2 * Forces.SLIDE);
+	}
 
 	void set(RouteMotion other) {
-		speed = other.speed; store = other.store; air = other.air; vertical = other.vertical;
+		speed = other.speed; store = other.store; height = other.height; peak = other.peak;
+		air = other.air; vertical = other.vertical;
 		ticks = airborneTicks = loss = 0;
 	}
 
@@ -28,7 +32,7 @@ final class RouteMotion {
 		if (speed > limit) {
 			loss += speed - limit;
 			ticks += (speed - limit) / 0.025;
-			store *= limit * limit / Math.max(0.01, speed * speed);
+			store *= Forces.storeDecay(speed, limit, surface.skiable() && !surface.fluid());
 			speed = limit;
 		}
 	}
@@ -65,25 +69,37 @@ final class RouteMotion {
 					speed = Math.max(0, (speed + vertical * b) / (1 + b * b));
 					speed *= 1 - Math.min(0.12, Math.max(0, into - 0.4) * 0.2);
 					loss += Math.max(0, came - speed);
-					store *= Math.min(1, speed * speed / Math.max(0.01, came * came));
+					store *= Forces.storeDecay(came, speed, surface.skiable() && !surface.fluid());
 					air = 0;
 				}
+				height += dh;
 			} else {
 				double worth = 1 + a * a, energy = speed * speed * worth / 2;
+				double cameHead = height + energy / Forces.SLIDE;
+				if (came <= 0.25 || cameHead > peak) peak = cameHead;
 				double gravity = -Forces.SLIDE * dh;
 				// Forward skiing tucks above walking speed, as in Physics.
 				double drag = speed > 0.25 ? Forces.DRAG_TUCK : Forces.DRAG;
-				// Of the drag, the share that holds anybody back, and the rest, which holds back only what the hill gives and keeps it.
+				// Of the drag, the share that holds anybody back, and the rest, which holds back only what the hill gives; descending also banks momentum.
 				double cube = drag * surface.drag * speed * speed * speed * ds * worth;
 				double resistance = surface.friction * ds * worth + Forces.REAL * cube;
 				double held = Math.min(Math.max(0, gravity), (1 - Forces.REAL) * cube);
-				if (surface.skiable()) store = Math.min(Forces.STORE_MOST, store + held);
+				if (surface.skiable() && !surface.fluid() && gravity > 0) {
+					store = Math.min(Forces.STORE_MOST, store + Forces.storeGain(gravity, held));
+				}
+				double nextHeight = height + dh;
 				double remaining = Math.max(0, energy + gravity - held - resistance);
-				if (surface.skiable() && came > 0.25 && remaining < energy) {
-					double paid = Math.min(store, energy - remaining);
+				if (surface.skiable() && !surface.fluid() && came > 0.25 && remaining < energy && store > 0) {
+					double dragNeed = resistance;
+					double climbNeed = Math.max(0, -gravity);
+					if (climbNeed > 0) {
+						climbNeed = Math.min(climbNeed, Forces.climbAllowance(peak, nextHeight, Math.max(0, energy + gravity)));
+					}
+					double paid = Math.min(store, Math.min(dragNeed + climbNeed, energy - remaining));
 					remaining += paid;
 					store -= paid;
 				}
+				height = nextHeight;
 				speed = Math.min(4, Math.sqrt(2 * remaining / (1 + b * b)));
 				if (!surface.skiable()) { speed = 0.12; store = 0; }
 				else speed = Math.max(surface.push, speed);

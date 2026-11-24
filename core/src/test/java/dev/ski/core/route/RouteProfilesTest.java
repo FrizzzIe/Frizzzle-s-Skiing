@@ -140,8 +140,21 @@ class RouteProfilesTest {
 		RouteMotion motion = new RouteMotion(0);
 		motion.advance(80, -40, -0.5, -0.5, Surface.SNOW);
 		double fast = motion.speed;
-		motion.advance(30, 0, 0, 0, Surface.SNOW);
-		assertTrue(motion.speed > 0.8 * fast);
+		assertTrue(motion.store > 1.0, "40-block downhill should bank substantial momentum even in a tuck: " + motion.store);
+		motion.advance(80, 0, 0, 0, Surface.SNOW);
+		assertTrue(motion.speed > 0.95 * fast, "stored momentum should sustain speed across a long flat runout");
+	}
+
+	@Test
+	void storedMomentumNeverLiftsASkierHigherThanWhereTheyStarted() {
+		// Drop 20 blocks into a valley, then climb back up 20 blocks to the starting height (y = 0).
+		RouteMotion motion = new RouteMotion(0);
+		motion.advance(50, -20, -0.4, -0.4, Surface.SNOW);
+		assertTrue(motion.store > 0.5);
+		motion.advance(50, 20, 0.4, 0.4, Surface.SNOW);
+		// By the starting elevation (y = 0), momentum must be spent down to crawling/poling speed rather than flying over the rim.
+		assertEquals(0, motion.height, 1.0E-6);
+		assertTrue(motion.speed <= Surface.SNOW.push + 0.12, "climbing back to starting height should spend kinetic energy: " + motion.speed);
 	}
 
 	@Test
