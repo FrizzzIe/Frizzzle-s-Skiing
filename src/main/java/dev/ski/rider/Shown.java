@@ -69,6 +69,8 @@ public final class Shown {
 	/** How high the skier is shown, following the smooth ground over the steps of the blocks. */
 	double shown, shownO;
 	float stored, storedO;
+	float charging, chargingO;
+	float carrying, carryingO;
 	/** What the body does over the legs, and what it is told of the skier to do it by. */
 	final Body body = new Body();
 	final Body.Seen told = new Body.Seen();
@@ -100,10 +102,12 @@ public final class Shown {
 		sunkO = sunk;
 		skimO = skim;
 		storedO = stored;
+		chargingO = charging;
+		carryingO = carrying;
 
 		amount = Mth.approach(amount, state.skiing ? 1 : 0, 0.15F);
 		if (amount <= 0 && amountO <= 0) {
-			roll = pitch = tuck = brake = slid = air = rush = fall = dive = compress = compressSpeed = slam = slamSpeed = wobble = wobbleSpeed = grip = sunk = skim = stored = 0;
+			roll = pitch = tuck = brake = slid = air = rush = fall = dive = compress = compressSpeed = slam = slamSpeed = wobble = wobbleSpeed = grip = sunk = skim = stored = charging = carrying = 0;
 			shown = shownO = y;
 			lead = leadO = state.chest;
 			body.rest();
@@ -159,6 +163,8 @@ public final class Shown {
 		dive += ((float) Math.atan2(down, Math.max(state.speed, 0.2)) * Mth.RAD_TO_DEG - dive) * (state.airborne ? 0.15F : 0.25F);
 		// Only the client that moves a skier knows what they have kept.
 		stored += ((state.running ? (float) (state.store / Forces.STORE_MOST) : 0) - stored) * 0.3F;
+		charging = Mth.approach(charging, state.running && state.storeGained > 1.0E-5 ? 1 : 0, 0.25F);
+		carrying = Mth.approach(carrying, state.running && state.storePaid > 1.0E-5 ? 1 : 0, 0.2F);
 		if (!state.airborne) {
 			phase += state.speed * 2.2;
 		}
@@ -287,6 +293,16 @@ public final class Shown {
 	/** How much the skier has kept of what hills gave and snow took, from none to all there can be: see {@link Forces#REAL}. */
 	public float stored(float partialTick) {
 		return Mth.lerp(partialTick, storedO, stored);
+	}
+
+	/** How strongly the skier is banking downhill momentum into their reserve, from 0 to 1. */
+	public float charging(float partialTick) {
+		return Mth.lerp(partialTick, chargingO, charging);
+	}
+
+	/** How strongly the reserve is sustaining the skier's speed across flats, turns, or climbs, from 0 to 1. */
+	public float carrying(float partialTick) {
+		return Mth.lerp(partialTick, carryingO, carrying);
 	}
 
 	/** Smoothed speed. */

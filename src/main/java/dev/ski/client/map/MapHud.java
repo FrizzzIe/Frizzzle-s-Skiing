@@ -63,7 +63,7 @@ public final class MapHud {
 	 * and this far under it, or in its place if there is none: how high it is, its colour, and the least of it
 	 * that is shown at all.
 	 */
-	private static final int KEPT_UNDER = 4, KEPT_HIGH = 3, KEPT = 0xFFA8DCFF;
+	private static final int KEPT_UNDER = 4, KEPT_HIGH = 4, KEPT = 0xFF8FD4FF, KEPT_CHARGE = 0xFFC8F2FF, KEPT_CARRY = 0xFFFFE5A0, KEPT_GLINT = 0xFFFFFFFF, KEPT_TRACK = 0xFF1A2128;
 	private static final float KEPT_LEAST = 0.01F;
 	/** The cells that the small map is made in, in blocks, and how many of them there are from its middle to its side. */
 	private static final int NEAR_SCALE = 2, NEAR_HALF = 96;
@@ -588,10 +588,35 @@ public final class MapHud {
 			self(graphics, left + SMALL / 2.0, top + SMALL / 2.0, player.getViewYRot(partialTick));
 			top += SMALL + KEPT_UNDER;
 		}
-		float kept = RiderState.of(player).shown.stored(partialTick);
+		RiderState state = RiderState.of(player);
+		float kept = state.shown.stored(partialTick);
 		if (kept >= KEPT_LEAST) {
+			float charge = state.shown.charging(partialTick), carry = state.shown.carrying(partialTick);
+			int fill = Math.max(1, Math.round(SMALL * Math.min(1, kept)));
+			int colour = blend(blend(KEPT, KEPT_CHARGE, charge), KEPT_CARRY, carry);
 			graphics.fill(left - 1, top - 1, left + SMALL + 1, top + KEPT_HIGH + 1, FRAME);
-			graphics.fill(left, top, left + Math.max(1, Math.round(SMALL * Math.min(1, kept))), top + KEPT_HIGH, KEPT);
+			graphics.fill(left, top, left + SMALL, top + KEPT_HIGH, KEPT_TRACK);
+			graphics.fill(left, top, left + fill, top + KEPT_HIGH, colour);
+			if (carry > 0.1F) {
+				int sheen = ((int) (Mth.clamp(carry, 0, 1) * 160) << 24) | (KEPT_GLINT & 0x00FFFFFF);
+				graphics.fill(left, top, left + fill, top + 1, sheen);
+			}
+			if (charge > 0.1F) {
+				int tip = Math.min(fill, 2);
+				int glint = ((int) (Mth.clamp(charge, 0, 1) * 220) << 24) | (KEPT_GLINT & 0x00FFFFFF);
+				graphics.fill(left + fill - tip, top, left + fill, top + KEPT_HIGH, glint);
+			}
 		}
+	}
+
+	private static int blend(int from, int to, float amount) {
+		float t = Mth.clamp(amount, 0, 1);
+		if (t <= 0) return from;
+		if (t >= 1) return to;
+		int a = Math.round(Mth.lerp(t, (from >>> 24) & 0xFF, (to >>> 24) & 0xFF));
+		int r = Math.round(Mth.lerp(t, (from >>> 16) & 0xFF, (to >>> 16) & 0xFF));
+		int g = Math.round(Mth.lerp(t, (from >>> 8) & 0xFF, (to >>> 8) & 0xFF));
+		int b = Math.round(Mth.lerp(t, from & 0xFF, to & 0xFF));
+		return (a << 24) | (r << 16) | (g << 8) | b;
 	}
 }

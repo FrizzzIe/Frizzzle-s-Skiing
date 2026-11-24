@@ -103,8 +103,9 @@ public class SlideSound extends AbstractTickableSoundInstance {
 			heard *= (float) Mth.clamp(Math.abs(state.slide) / SIDEWAYS, 0, 1) * 0.8F;
 			pitch = 0.9F + run * 0.15F;
 		} else {
-			heard *= 0.15F + run * 0.4F;
-			pitch = 0.9F + run * 0.2F;
+			float carry = state.shown.carrying(1);
+			heard *= 0.15F + run * 0.4F + carry * 0.05F;
+			pitch = 0.9F + run * 0.2F + carry * 0.04F;
 		}
 		if (surface == Surface.POWDER || state.broken) {
 			// The skis run in it, out of sight and half out of hearing.
