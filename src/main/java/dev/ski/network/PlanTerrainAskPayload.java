@@ -6,6 +6,7 @@ import java.util.function.Consumer;
 
 import dev.ski.Ski;
 import dev.ski.core.route.Route;
+import dev.ski.core.route.RouteRecommender;
 import dev.ski.map.MapSurvey;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
@@ -37,7 +38,7 @@ public record PlanTerrainAskPayload(int request, MapAskPayload area) implements 
 	}
 
 	public static boolean valid(MapAskPayload area, double x, double z) {
-		return area.scale() >= 2 && area.half() * area.scale() <= Route.REACH_MOST
+		return area.scale() >= 2 && area.scale() <= 32 && area.half() * area.scale() <= RouteRecommender.REACH_MOST
 				&& Math.abs((long) area.x()) <= 30_000_000 && Math.abs((long) area.z()) <= 30_000_000
 				&& Math.abs(area.x() - x) <= Route.REACH_MOST && Math.abs(area.z() - z) <= Route.REACH_MOST;
 	}

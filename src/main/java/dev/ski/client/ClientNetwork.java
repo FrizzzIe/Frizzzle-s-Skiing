@@ -2,6 +2,7 @@ package dev.ski.client;
 
 import dev.ski.client.guide.RouteGuide;
 import dev.ski.client.map.MapHud;
+import dev.ski.client.map.RouteSuggestions;
 import dev.ski.client.workshop.WorkshopClient;
 import dev.ski.network.ModNetwork;
 import dev.ski.platform.ClientPlatform;
@@ -20,7 +21,10 @@ public final class ClientNetwork {
 		});
 		ModNetwork.WAY.receive(RouteGuide::planned);
 		ModNetwork.PROFILE_WAY.receive(RouteGuide::planned);
-		ModNetwork.PLAN_TERRAIN.receive(RouteGuide::terrain);
+		ModNetwork.PLAN_TERRAIN.receive(payload -> {
+			RouteGuide.terrain(payload);
+			RouteSuggestions.terrain(payload);
+		});
 		ModNetwork.MAP.receive(MapHud::had);
 		ModNetwork.MAP_PART.receive(MapHud::part);
 	}

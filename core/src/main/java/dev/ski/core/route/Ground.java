@@ -56,7 +56,12 @@ public final class Ground {
 	 * takes for there not to be too many of them, and of more than one, the plan being no more than that.
 	 */
 	public static Ground far(double x, double z, int reach) {
-		int far = Maths.clamp(reach, REACH, REACH_MOST), scale = 2;
+		return area(x, z, reach, REACH_MOST);
+	}
+
+	/** Like {@link #far(double, double, int)}, with an explicit maximum reach for wide recommendation scans. */
+	public static Ground area(double x, double z, int reach, int most) {
+		int far = Maths.clamp(reach, REACH, Math.max(REACH, most)), scale = 2;
 		while (2 * (far / scale) + 1 > CELLS) {
 			scale *= 2;
 		}

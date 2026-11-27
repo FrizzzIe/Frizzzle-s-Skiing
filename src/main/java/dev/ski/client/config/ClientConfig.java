@@ -10,6 +10,7 @@ import java.util.Properties;
 import java.util.StringJoiner;
 
 import dev.ski.core.route.Route;
+import dev.ski.core.route.RouteRecommender;
 import org.jetbrains.annotations.Nullable;
 
 import dev.ski.Ski;
@@ -24,6 +25,10 @@ public final class ClientConfig {
 	public static final int REACH_LEAST = 64, REACH_MOST = Route.REACH_MOST;
 	/** How far around the player a way down may go, in blocks. */
 	public static int reach = 1024;
+	/** The least and the most that {@link #recommendReach} can be set to, in blocks. */
+	public static final int RECOMMEND_REACH_LEAST = RouteRecommender.REACH_LEAST, RECOMMEND_REACH_MOST = RouteRecommender.REACH_MOST;
+	/** How far around the player automatic route recommendations search, in blocks. */
+	public static int recommendReach = RouteRecommender.REACH;
 	/** The least and the most that {@link #gentle} can be set to: the most is as good as no saying. */
 	public static final float GENTLE_LEAST = 0.1F, GENTLE_MOST = 16;
 	/** How much a way may drop for each block along before that is held against it. */
@@ -111,6 +116,7 @@ public final class ClientConfig {
 		try (Reader reader = Files.newBufferedReader(file)) {
 			kept.load(reader);
 			reach = Mth.clamp(Integer.parseInt(kept.getProperty("route_reach", String.valueOf(reach)).trim()), REACH_LEAST, REACH_MOST);
+			recommendReach = Mth.clamp(Integer.parseInt(kept.getProperty("recommend_reach", String.valueOf(recommendReach)).trim()), RECOMMEND_REACH_LEAST, RECOMMEND_REACH_MOST);
 			gentle = Mth.clamp(Float.parseFloat(kept.getProperty("route_gentle", String.valueOf(gentle)).trim()), GENTLE_LEAST, GENTLE_MOST);
 			routeMode = Route.Mode.parse(kept.getProperty("route_mode", "balanced"));
 			minimap = Boolean.parseBoolean(kept.getProperty("minimap", String.valueOf(minimap)).trim());
@@ -184,6 +190,7 @@ public final class ClientConfig {
 		}
 		Properties kept = new Properties();
 		kept.setProperty("route_reach", String.valueOf(reach));
+		kept.setProperty("recommend_reach", String.valueOf(recommendReach));
 		kept.setProperty("route_gentle", String.valueOf(gentle));
 		kept.setProperty("route_mode", routeMode.key());
 		kept.setProperty("minimap", String.valueOf(minimap));

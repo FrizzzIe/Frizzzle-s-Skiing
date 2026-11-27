@@ -20,10 +20,12 @@ class ClientConfigTest {
 	private final float jumpRest = ClientConfig.radioJumpRest, jumpActive = ClientConfig.radioJumpActive;
 	private final boolean grace = ClientConfig.radioGrace;
 	private final Route.Mode routeMode = ClientConfig.routeMode;
+	private final int recommendReach = ClientConfig.recommendReach;
 
 	@AfterEach
 	void restoreSettings() {
 		ClientConfig.routeMode = routeMode;
+		ClientConfig.recommendReach = recommendReach;
 		ClientConfig.radioGrace = grace;
 		System.arraycopy(channels, 0, ClientConfig.radioChannel, 0, channels.length);
 		System.arraycopy(backwards, 0, ClientConfig.radioBackwards, 0, backwards.length);
@@ -202,6 +204,23 @@ class ClientConfigTest {
 		ClientConfig.radioGrace = true;
 		ClientConfig.load(folder);
 		assertFalse(ClientConfig.radioGrace);
+	}
+
+	@Test
+	void recommendReachIsBoundedUpTo8192AndPersists() throws Exception {
+		Files.writeString(folder.resolve("ski.properties"), "recommend_reach=8192\n");
+		ClientConfig.load(folder);
+		assertEquals(8192, ClientConfig.recommendReach);
+		ClientConfig.save();
+		ClientConfig.recommendReach = 2048;
+		ClientConfig.load(folder);
+		assertEquals(8192, ClientConfig.recommendReach);
+		Files.writeString(folder.resolve("ski.properties"), "recommend_reach=99999\n");
+		ClientConfig.load(folder);
+		assertEquals(8192, ClientConfig.recommendReach);
+		Files.writeString(folder.resolve("ski.properties"), "recommend_reach=10\n");
+		ClientConfig.load(folder);
+		assertEquals(512, ClientConfig.recommendReach);
 	}
 
 	@Test

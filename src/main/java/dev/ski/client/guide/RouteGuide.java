@@ -168,6 +168,30 @@ public final class RouteGuide {
 		thereZ = z;
 	}
 
+	/** Follows a pre-planned recommended route to its endpoint, refining the near stretch locally. */
+	public static void follow(Player player, Route chosen) {
+		stop();
+		if (chosen == null || chosen.size < 2) {
+			return;
+		}
+		on = true;
+		asked = true;
+		told = true;
+		level = player.level();
+		there = true;
+		thereX = chosen.x[chosen.size - 1];
+		thereZ = chosen.z[chosen.size - 1];
+		plan = chosen;
+		route = chosen;
+		at = 0;
+		off = 0;
+		first = false;
+		fresh = true;
+		sinceAsked = 0;
+		askedX = player.getX();
+		askedZ = player.getZ();
+	}
+
 	/** Shows no way any more. */
 	public static void forget() {
 		stop();

@@ -25,7 +25,7 @@ public final class ModNetwork {
 	/** The version of the channels a client and server must both have to play together. */
 	public static final String VERSION = "3";
 	/** The version of the channels that came later: either side goes without them where the other has none. */
-	public static final String OPTIONAL_VERSION = "1";
+	public static final String OPTIONAL_VERSION = "2";
 
 	private static final Map<CustomPacketPayload.Type<?>, Channel<?>> CHANNELS = new LinkedHashMap<>();
 
