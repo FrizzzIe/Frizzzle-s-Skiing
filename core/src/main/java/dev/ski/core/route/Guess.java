@@ -1,6 +1,9 @@
 package dev.ski.core.route;
 
+import java.util.concurrent.CompletableFuture;
+
 import dev.ski.core.map.MapPrediction;
+import org.jetbrains.annotations.Nullable;
 
 /**
  * What can be told of ground that is not there to be looked at, from what the world is made out of: how
@@ -30,6 +33,26 @@ public abstract class Guess {
 	 */
 	public int reach() {
 		return Integer.MAX_VALUE;
+	}
+
+	/** How far from the player who asks, in blocks either way, cold regions should be baked for exact refinement. */
+	public int exactReach() {
+		return reach();
+	}
+
+	/** Samples a contiguous tile directly into {@code country}, optionally marking macro preview cells. */
+	public boolean sampleTile(Ground country, int x0, int z0, int width, int height, boolean allowMacro, @Nullable boolean[] preview) {
+		return false;
+	}
+
+	/** Flat {@code [wx0, wz0, ...]} world windows overlapping this box that are not yet ready for exact sampling. */
+	public int[] missingWindows(int minX, int minZ, int maxX, int maxZ) {
+		return new int[0];
+	}
+
+	/** Starts asynchronous preparation of one window; completes when ready for exact sampling. */
+	public CompletableFuture<Void> prepareWindowAsync(int wx, int wz) {
+		return CompletableFuture.completedFuture(null);
 	}
 
 	/** This guess, kept to its {@linkplain #reach() reach} of a place: the same guess where that is unlimited. */
@@ -70,6 +93,38 @@ public abstract class Guess {
 		@Override
 		public int reach() {
 			return reach;
+		}
+
+		@Override
+		public int exactReach() {
+			return guess.exactReach();
+		}
+
+		@Override
+		public boolean sampleTile(Ground country, int x0, int z0, int width, int height, boolean allowMacro, @Nullable boolean[] preview) {
+			if (!allowMacro) {
+				int half = country.scale / 2;
+				int minX = country.fromX + x0 * country.scale + half;
+				int maxX = country.fromX + (x0 + width - 1) * country.scale + half;
+				int minZ = country.fromZ + z0 * country.scale + half;
+				int maxZ = country.fromZ + (z0 + height - 1) * country.scale + half;
+				if (maxX < x - reach || minX > x + reach || maxZ < z - reach || minZ > z + reach) return true;
+			}
+			return guess.sampleTile(country, x0, z0, width, height, allowMacro, preview);
+		}
+
+		@Override
+		public int[] missingWindows(int minX, int minZ, int maxX, int maxZ) {
+			int r = Math.min(reach, guess.exactReach());
+			long cMinX = Math.max(minX, (long) x - r), cMaxX = Math.min(maxX, (long) x + r);
+			long cMinZ = Math.max(minZ, (long) z - r), cMaxZ = Math.min(maxZ, (long) z + r);
+			if (cMinX > cMaxX || cMinZ > cMaxZ) return new int[0];
+			return guess.missingWindows((int) cMinX, (int) cMinZ, (int) cMaxX, (int) cMaxZ);
+		}
+
+		@Override
+		public CompletableFuture<Void> prepareWindowAsync(int wx, int wz) {
+			return guess.prepareWindowAsync(wx, wz);
 		}
 	}
 }

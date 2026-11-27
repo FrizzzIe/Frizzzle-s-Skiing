@@ -48,13 +48,15 @@ class MapPayloadTest {
 	void codecPreservesObservedAndPredictedCellsAndLegacySurfaceColours() {
 		Ground ground = new Ground(-200, 100, 1, 1);
 		boolean[] observed = new boolean[ground.kind.length];
+		boolean[] preview = new boolean[ground.kind.length];
 		for (int i = 0; i < ground.kind.length; i++) {
 			ground.height[i] = i % 2 == 0 ? -60.5F : 319.5F;
 			ground.kind[i] = (byte) (i % 5);
 			ground.surface[i] = (byte) (i % 5);
 			observed[i] = i % 2 == 0;
+			preview[i] = i == 1;
 		}
-		MapPayload original = MapPayload.of(ground, observed);
+		MapPayload original = MapPayload.ofRegion(ground, observed, preview, 0, 0, ground.side, ground.side);
 		FriendlyByteBuf buffer = new FriendlyByteBuf(Unpooled.buffer());
 		try {
 			MapPayload.CODEC.encode(buffer, original);
@@ -63,6 +65,7 @@ class MapPayloadTest {
 			assertArrayEquals(original.land(), decoded.land());
 			for (int i = 0; i < ground.kind.length; i++) {
 				assertEquals(observed[i] && decoded.seen(i), decoded.observed(i));
+				assertEquals(preview[i] && decoded.seen(i), decoded.preview(i));
 				assertEquals(ground.surface[i], decoded.surface(i).ordinal());
 				assertEquals(ground.surface[i], Math.floorMod(decoded.land()[i] >> 3, 5));
 			}

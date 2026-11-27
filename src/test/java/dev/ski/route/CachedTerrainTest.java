@@ -119,7 +119,8 @@ class CachedTerrainTest {
 
 	@Test void terrainRequestsRejectExcessiveAreasAndFarAwayCentres() {
 		assertTrue(PlanTerrainAskPayload.valid(new MapAskPayload(-100, -200, 16, 256), -100, -200));
-		assertFalse(PlanTerrainAskPayload.valid(new MapAskPayload(0, 0, 32, 256), 0, 0));
+		assertTrue(PlanTerrainAskPayload.valid(new MapAskPayload(0, 0, 32, 256), 0, 0));
+		assertFalse(PlanTerrainAskPayload.valid(new MapAskPayload(0, 0, 64, 256), 0, 0));
 		assertFalse(PlanTerrainAskPayload.valid(new MapAskPayload(5000, 0, 2, 80), 0, 0));
 		assertFalse(PlanTerrainAskPayload.valid(new MapAskPayload(Integer.MIN_VALUE, 0, 2, 80), 0, 0));
 	}

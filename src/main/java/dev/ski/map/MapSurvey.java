@@ -22,6 +22,7 @@ import dev.ski.terrain.WorldGround;
 import net.minecraft.Util;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.Level;
+import org.jetbrains.annotations.Nullable;
 
 /** Samples loaded chunks only, on their owning thread, in resumable slices: short ones, unless the map is {@linkplain Planner#hurried open}. */
 public final class MapSurvey {
@@ -96,9 +97,14 @@ public final class MapSurvey {
 		return make(level, asked, later, ignored -> {}, () -> false, aroundX, aroundZ);
 	}
 
-	/** Guesses are kept to their reach of the player who asked, at {@code aroundX}, {@code aroundZ}, not of the map's middle. */
 	public static CompletableFuture<MapPayload> make(ServerLevel level, MapAskPayload asked, Executor later,
 			Consumer<MapPayload> publish, BooleanSupplier cancelled, int aroundX, int aroundZ) {
+		return make(level, asked, null, later, publish, cancelled, aroundX, aroundZ);
+	}
+
+	/** Guesses are kept to their reach of the player who asked, at {@code aroundX}, {@code aroundZ}, not of the map's middle. */
+	public static CompletableFuture<MapPayload> make(ServerLevel level, MapAskPayload asked, @Nullable byte[] missingMask,
+			Executor later, Consumer<MapPayload> publish, BooleanSupplier cancelled, int aroundX, int aroundZ) {
 		MapSurvey survey = new MapSurvey(asked);
 		Guess near = Guesses.of(level), guess = near == null ? null : near.around(aroundX, aroundZ);
 		CompletableFuture<MapPayload> result = new CompletableFuture<>();
@@ -114,7 +120,7 @@ public final class MapSurvey {
 						return;
 					}
 					if (guess != null && guess.exact()) {
-						MapStream.predict(survey.country, guess, Util.backgroundExecutor(), later, publish, cancelled)
+						MapStream.stream(survey.country, guess, missingMask, later, publish, cancelled)
 								.whenComplete((map, failure) -> {
 									if (failure != null) result.completeExceptionally(failure);
 									else result.complete(map);

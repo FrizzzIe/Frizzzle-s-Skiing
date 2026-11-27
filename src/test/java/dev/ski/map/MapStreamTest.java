@@ -147,7 +147,53 @@ class MapStreamTest {
 			assertFalse(area.contains(edge), "Known padding past the edge must be rejected");
 			assertThrows(IllegalArgumentException.class, () -> new MapStreamAskPayload(0, area));
 			assertThrows(IllegalArgumentException.class, () -> new MapPartPayload(-1, null));
+			var masked = new MapStreamAskPayload(10, area, new byte[] {0x05});
+			MapStreamAskPayload.CODEC.encode(buffer, masked);
+			assertEquals(masked, MapStreamAskPayload.CODEC.decode(buffer));
 		} finally { buffer.release(); }
+	}
+
+	@Test void parallelStreamSupportsMissingMaskAndTwoStagePreviewToExactUpgrade() {
+		Ground ground = new Ground(0, 0, 256, 4);
+		AtomicBoolean windowReady = new AtomicBoolean();
+		Guess twoStage = new Guess() {
+			@Override public boolean exact() { return true; }
+			@Override public void at(Ground c, int cell, int x, int z) {
+				c.height[cell] = 100;
+				c.kind[cell] = Route.OPEN;
+			}
+			@Override public boolean sampleTile(Ground c, int x0, int z0, int width, int height, boolean allowMacro, boolean[] preview) {
+				boolean ready = windowReady.get();
+				if (!ready && !allowMacro) return true;
+				for (int z = 0; z < height; z++) {
+					int row = x0 + (z0 + z) * c.side;
+					for (int x = 0; x < width; x++) {
+						int cell = row + x;
+						if (c.kind[cell] != Route.UNSEEN && (preview == null || !preview[cell])) continue;
+						c.height[cell] = ready ? 222 : 111;
+						c.kind[cell] = Route.OPEN;
+						if (preview != null) preview[cell] = !ready;
+					}
+				}
+				return true;
+			}
+			@Override public int[] missingWindows(int minX, int minZ, int maxX, int maxZ) {
+				return windowReady.get() ? new int[0] : new int[] {0, 0};
+			}
+			@Override public java.util.concurrent.CompletableFuture<Void> prepareWindowAsync(int wx, int wz) {
+				return java.util.concurrent.CompletableFuture.runAsync(() -> windowReady.set(true));
+			}
+		};
+		List<MapPayload> patches = new java.util.concurrent.CopyOnWriteArrayList<>();
+		var done = MapStream.stream(ground, twoStage, new byte[] {0x01}, Runnable::run, patches::add, () -> false);
+		MapPayload full = done.join();
+		// Only tile 0 was requested by missingMask (0x01); first preview patch + upgraded exact patch -> 2 patches.
+		assertEquals(2, patches.size());
+		assertTrue(patches.getFirst().preview(0));
+		assertEquals(111F, patches.getFirst().height(0));
+		assertFalse(patches.getLast().preview(0));
+		assertEquals(222F, patches.getLast().height(0));
+		assertEquals(222F, full.height(0));
 	}
 
 	private static Guess constant(AtomicInteger calls) {

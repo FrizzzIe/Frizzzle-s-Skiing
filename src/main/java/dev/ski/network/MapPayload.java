@@ -141,13 +141,19 @@ public record MapPayload(int fromX, int fromZ, int scale, int side, short[] heig
 
 	/** Copies only a completed rectangle; square padding remains unknown. */
 	public static MapPayload ofRegion(Ground ground, boolean[] observed, int x0, int z0, int width, int height) {
+		return ofRegion(ground, observed, null, x0, z0, width, height);
+	}
+
+	/** Copies a completed rectangle, marking macro preview cells in band 2 of {@code land}. */
+	public static MapPayload ofRegion(Ground ground, boolean[] observed, @Nullable boolean[] preview, int x0, int z0, int width, int height) {
 		int side = Math.max(width, height);
 		MapPayload map = new MapPayload(ground.fromX + x0 * ground.scale, ground.fromZ + z0 * ground.scale, ground.scale, side);
 		Arrays.fill(map.land, (byte) Route.UNSEEN);
 		for (int z = 0; z < height; z++) for (int x = 0; x < width; x++) {
 			int source = x0 + x + (z0 + z) * ground.side, cell = x + z * side;
 			map.height[cell] = (short) Math.round(ground.height[source] * 2);
-			map.land[cell] = (byte) (ground.kind[source] | (ground.surface[source] + (observed[source] ? Surface.LAND : 0)) << SURFACE);
+			int band = observed[source] ? Surface.LAND : preview != null && preview[source] ? 2 * Surface.LAND : 0;
+			map.land[cell] = (byte) (ground.kind[source] | (ground.surface[source] + band) << SURFACE);
 		}
 		return map;
 	}
@@ -164,7 +170,13 @@ public record MapPayload(int fromX, int fromZ, int scale, int side, short[] heig
 
 	/** Whether this cell was sampled from real blocks, rather than predicted from world generation. */
 	public boolean observed(int cell) {
-		return seen(cell) && ((land[cell] & 0x7F) >> SURFACE) >= Surface.LAND;
+		int band = (land[cell] & 0x7F) >> SURFACE;
+		return seen(cell) && band >= Surface.LAND && band < 2 * Surface.LAND;
+	}
+
+	/** Whether this cell holds an instant macro preview awaiting exact terrain baking. */
+	public boolean preview(int cell) {
+		return seen(cell) && ((land[cell] & 0x7F) >> SURFACE) >= 2 * Surface.LAND;
 	}
 
 	public boolean cached(int cell) { return seen(cell) && (land[cell] & CACHED) != 0; }
