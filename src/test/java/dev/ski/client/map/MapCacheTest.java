@@ -6,6 +6,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Locale;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
@@ -34,7 +35,48 @@ class MapCacheTest {
 
 	@Test
 	void migratesLegacyPredictionsWithoutLosingObservationsOrLods() throws Exception {
-		for (int version : new int[] {1, 2, 3, 4}) migrateLegacy(version);
+		for (int version : new int[] {1, 2, 3, 4, 5, 6}) migrateLegacy(version);
+	}
+
+	@Test
+	void previewCellsRenderImmediatelyAndUpgradeToExactWithoutBlockingCompletion() {
+		MapAskPayload asked = MapAskPayload.aligned(0, 0, 16, 16);
+		int side = 2 * asked.half() + 1;
+		int fromX = asked.x() - asked.half() * 16 - 8, fromZ = asked.z() - asked.half() * 16 - 8;
+		int cells = side * side;
+		byte[] land = new byte[cells];
+		short[] height = new short[cells];
+		Arrays.fill(height, (short) 200);
+		// Band 2 (2 * Surface.LAND = 10) marks macro preview.
+		Arrays.fill(land, (byte) (0 | (10 << 3)));
+		MapPayload preview = new MapPayload(fromX, fromZ, 16, side, height, land);
+		assertTrue(preview.preview(0));
+		assertFalse(preview.observed(0));
+
+		MapCache cache = new MapCache(folder.resolve("preview"));
+		assertTrue(cache.mergeAll(List.of(preview)));
+		MapCache.Snapshot previewSnap = cache.compose(asked);
+		assertFalse(previewSnap.complete(), "Preview cells allow exact upgrades");
+		assertEquals(100F, previewSnap.map().height(0));
+		assertNull(cache.missingTileMask(asked, 16));
+
+		byte[] exactLand = new byte[cells];
+		short[] exactHeight = new short[cells];
+		Arrays.fill(exactHeight, (short) 300);
+		MapPayload exact = new MapPayload(fromX, fromZ, 16, side, exactHeight, exactLand);
+		assertFalse(exact.preview(0));
+		assertTrue(cache.mergeAll(List.of(exact)));
+		MapCache.Snapshot exactSnap = cache.compose(asked);
+		assertTrue(exactSnap.complete());
+		assertEquals(150F, exactSnap.map().height(0));
+		byte[] maskAfterExact = cache.missingTileMask(asked, 16);
+		assertNotNull(maskAfterExact);
+		assertEquals(0, maskAfterExact.length);
+
+		var dirty = cache.drainDirtyForSave();
+		assertFalse(dirty.isEmpty());
+		MapCache.writeBatch(dirty);
+		assertTrue(new MapCache(folder.resolve("preview")).compose(asked).complete());
 	}
 
 	private void migrateLegacy(int version) throws Exception {
@@ -51,9 +93,11 @@ class MapCacheTest {
 				byte[] bytes;
 				try (var input = new GZIPInputStream(Files.newInputStream(path))) { bytes = input.readAllBytes(); }
 				ByteBuffer.wrap(bytes).putInt(4, version); // All older versions have the same array layout.
-				// Their pyramid stopped at 32 blocks to the cell: four levels fewer than now, so four less to every quality.
-				int quality = 20 + MapCache.TILE * MapCache.TILE * 3;
-				for (int at = quality; at < bytes.length; at++) if (bytes[at] > 0) bytes[at] -= 4;
+				if (version < 5) {
+					// Their pyramid stopped at 32 blocks to the cell: four levels fewer than now, so four less to every quality.
+					int quality = 20 + MapCache.TILE * MapCache.TILE * 3;
+					for (int at = quality; at < bytes.length; at++) if (bytes[at] > 0) bytes[at] -= 4;
+				}
 				try (var output = new GZIPOutputStream(Files.newOutputStream(path))) { output.write(bytes); }
 			}
 		}
@@ -252,6 +296,41 @@ class MapCacheTest {
 		assertEquals(123, display.height(cell));
 		assertThrows(IllegalArgumentException.class, () -> cache.compose(MapAskPayload.aligned(0, 0, 2, 16), 4));
 		assertThrows(IllegalArgumentException.class, () -> cache.compose(MapAskPayload.aligned(0, 0, 8, 16), 3));
+	}
+
+	@Test
+	void coarserPyramidCellsNeverOverwriteFinerExactDataAtZoomBoundaries() {
+		MapCache cache = new MapCache(folder.resolve("coarse_detail1"));
+		cache.merge(map(0, 0, 1, 100, 100, false));
+		cache.merge(map(0, 0, 1, 40, 300, true));
+		cache.merge(map(-256, -256, 4, 129, 200, false));
+
+		MapAskPayload asked = MapAskPayload.aligned(64, 64, 4, 32);
+		MapPayload composed = cache.compose(asked).map();
+		int c20 = cell(composed, 20, 20);
+		assertEquals(300F, composed.height(c20));
+		assertTrue(composed.observed(c20));
+
+		int c50 = cell(composed, 50, 50);
+		assertEquals(100F, composed.height(c50));
+		assertFalse(composed.observed(c50));
+
+		int c110 = cell(composed, 110, 64);
+		assertEquals(200F, composed.height(c110));
+
+		MapCache detailCache = new MapCache(folder.resolve("coarse_detail4"));
+		detailCache.merge(map(0, 0, 1, 5, 300, true));
+		detailCache.merge(map(0, 0, 2, 8, 250, false));
+		detailCache.merge(map(-128, -128, 8, 33, 200, false));
+
+		MapPayload display = detailCache.compose(MapAskPayload.aligned(0, 0, 8, 16), 4).map();
+		int d6 = cell(display, 6, 6);
+		assertEquals(250F, display.height(d6));
+		assertFalse(display.observed(d6));
+
+		int d2 = cell(display, 2, 2);
+		assertEquals(300F, display.height(d2));
+		assertTrue(display.observed(d2));
 	}
 
 	@Test

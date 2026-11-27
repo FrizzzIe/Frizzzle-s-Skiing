@@ -12,10 +12,12 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.zip.GZIPInputStream;
@@ -24,15 +26,18 @@ import java.util.zip.GZIPOutputStream;
 import dev.ski.Ski;
 import dev.ski.network.MapAskPayload;
 import dev.ski.network.MapPayload;
+import org.jetbrains.annotations.Nullable;
 
 /** A worker-owned atlas. Real, finer observations win; unknown cells never erase explored ground. */
 final class MapCache {
 	static final int TILE = 128;
-	private static final int MAGIC = 0x534B4931, VERSION = 5, LIMIT = 256;
-	/** One more than the pyramid's levels: a cell's quality is its source (64 seen, 32 LOD, 0 guessed) plus this less its level. */
+	private static final int TILE_SHIFT = 7, TILE_MASK = TILE - 1;
+	private static final int MAGIC = 0x534B4931, VERSION = 7, LIMIT = 256;
+	/** One more than the pyramid's levels: quality is source (64 seen, 32 LOD, 16 exact, 0 preview) plus this less level. */
 	private static final int LEVELS = Integer.numberOfTrailingZeros(MapAskPayload.SCALE_MOST) + 1;
 	/** A display falls back to cells this many times as wide at the most; wider ones would only smear the view. */
 	private static final int FALLBACK_LEVELS = 6;
+	static final int EXACT_QUALITY = 16;
 	private final Path directory;
 	private final int limit;
 	private final Set<Key> saved = new HashSet<>();
@@ -41,6 +46,7 @@ final class MapCache {
 	private boolean warned;
 
 	record Snapshot(MapPayload map, boolean complete, long revision) {}
+	record DirtyTile(Path target, int scale, int x, int z, short[] height, byte[] land, byte[] quality) {}
 	private record Key(int scale, int x, int z) {
 		String filename() { return scale + "_" + x + "_" + z + ".ski"; }
 	}
@@ -103,15 +109,66 @@ final class MapCache {
 		return recorded;
 	}
 
+	/**
+	 * Computes a compact 1-bit-per-tile mask for {@code area} indicating which tiles still need
+	 * exact ({@code quality >= EXACT_QUALITY}) cells. Returns {@code new byte[0]} if every tile is already exact,
+	 * {@code null} if every tile is missing (no mask needed on the wire), or a packed bitmask otherwise.
+	 */
+	@Nullable
+	byte[] missingTileMask(MapAskPayload area, int tileSize) {
+		int side = 2 * area.half() + 1;
+		int fromX = area.x() - area.half() * area.scale(), fromZ = area.z() - area.half() * area.scale();
+		int across = (side + tileSize - 1) / tileSize;
+		int total = across * across;
+		byte[] mask = new byte[(total + 7) >> 3];
+		Cursor cursor = new Cursor(area.scale());
+		int missingCount = 0;
+		for (int tz = 0; tz < across; tz++) {
+			int z0 = tz * tileSize, z1 = Math.min(side, z0 + tileSize);
+			for (int tx = 0; tx < across; tx++) {
+				int x0 = tx * tileSize, x1 = Math.min(side, x0 + tileSize);
+				boolean missing = false;
+				for (int z = z0; z < z1 && !missing; z++) {
+					int wz = fromZ + z * area.scale();
+					for (int x = x0; x < x1; x++) {
+						if (cursor.at(fromX + x * area.scale(), wz) < EXACT_QUALITY) {
+							missing = true;
+							break;
+						}
+					}
+				}
+				if (missing) {
+					int bit = tx + tz * across;
+					mask[bit >> 3] |= (byte) (1 << (bit & 7));
+					missingCount++;
+				}
+			}
+		}
+		if (missingCount == 0) return new byte[0];
+		if (missingCount == total) return null;
+		return mask;
+	}
+
 	void merge(MapPayload map) {
+		if (mergeInto(map)) revision++;
+	}
+
+	boolean mergeAll(List<MapPayload> maps) {
+		boolean changed = false;
+		for (MapPayload map : maps) changed |= mergeInto(map);
+		if (changed) revision++;
+		return changed;
+	}
+
+	private boolean mergeInto(MapPayload map) {
 		boolean changed = false;
 		// Keep a pyramid so zooming out never has to load every full-resolution tile in a large region.
 		for (int scale = map.scale(); scale <= MapAskPayload.SCALE_MOST; scale *= 2) {
 			int firstX = Math.floorDiv(map.fromX(), scale), firstZ = Math.floorDiv(map.fromZ(), scale);
 			int lastX = Math.floorDiv(map.fromX() + map.side() * map.scale() - 1, scale);
 			int lastZ = Math.floorDiv(map.fromZ() + map.side() * map.scale() - 1, scale);
-			for (int tz = Math.floorDiv(firstZ, TILE); tz <= Math.floorDiv(lastZ, TILE); tz++) {
-				for (int tx = Math.floorDiv(firstX, TILE); tx <= Math.floorDiv(lastX, TILE); tx++) {
+			for (int tz = firstZ >> TILE_SHIFT; tz <= lastZ >> TILE_SHIFT; tz++) {
+				for (int tx = firstX >> TILE_SHIFT; tx <= lastX >> TILE_SHIFT; tx++) {
 					Key key = new Key(scale, tx, tz);
 					Tile tile = null;
 					for (int z = Math.max(firstZ, tz * TILE); z <= Math.min(lastZ, (tz + 1) * TILE - 1); z++) {
@@ -122,8 +179,9 @@ final class MapCache {
 							int source = sourceX + sourceZ * map.side();
 							if (!map.seen(source)) continue;
 							if (tile == null) tile = tile(key, true);
-							int cell = Math.floorMod(x, TILE) + Math.floorMod(z, TILE) * TILE;
-							int quality = (map.observed(source) ? 64 : map.cached(source) ? 32 : 0) + LEVELS - Integer.numberOfTrailingZeros(map.scale());
+							int cell = (x & TILE_MASK) + (z & TILE_MASK) * TILE;
+							int base = map.observed(source) ? 64 : map.cached(source) ? 32 : map.preview(source) ? 0 : EXACT_QUALITY;
+							int quality = base + LEVELS - Integer.numberOfTrailingZeros(map.scale());
 							if (quality < tile.quality[cell]) continue;
 							if (quality == tile.quality[cell] && tile.height[cell] == map.height()[source] && tile.land[cell] == map.land()[source]) continue;
 							tile.height[cell] = map.height()[source];
@@ -135,7 +193,7 @@ final class MapCache {
 				}
 			}
 		}
-		if (changed) revision++;
+		return changed;
 	}
 
 	Snapshot compose(MapAskPayload asked) {
@@ -164,33 +222,35 @@ final class MapCache {
 				int worldX = fromX + x * asked.scale(), worldZ = fromZ + z * asked.scale();
 				// Read the fallback once for each requested cell, rather than for every display pixel.
 				int best = 0;
+				boolean exactAtAsked = false;
 				short high = 0;
 				byte ground = 3;
 				for (int i = 0; i < coarse.length; i++) {
 					Cursor cursor = coarse[i];
 					int quality = cursor.at(worldX + asked.scale() / 2, worldZ + asked.scale() / 2);
-					// Missing finer display detail must not repeat a completed server request.
-					if (i == 0 && quality == 0) complete = false;
-					if (quality > best) {
+					// Macro preview cells render immediately but still allow exact server upgrades; exact prediction completes the view.
+					if (i == 0 && quality < EXACT_QUALITY) complete = false;
+					if (quality > 0) {
 						best = quality;
+						exactAtAsked = i == 0 && quality >= EXACT_QUALITY;
 						high = cursor.tile.height[cursor.cell];
 						ground = cursor.tile.land[cursor.cell];
+						break;
 					}
-					if (best >= 64) break; // A coarser observation cannot improve on this one.
 				}
 				for (int dz = 0; dz < detail; dz++) {
 					for (int dx = 0; dx < detail; dx++) {
 						int cell = x * detail + dx + (z * detail + dz) * side, finer = 0;
 						for (Cursor cursor : fine) {
 							int quality = cursor.at(worldX + dx * scale + scale / 2, worldZ + dz * scale + scale / 2);
-							if (quality > finer) {
+							if (quality > 0) {
 								finer = quality;
 								heights[cell] = cursor.tile.height[cursor.cell];
 								land[cell] = cursor.tile.land[cursor.cell];
+								break;
 							}
-							if (finer >= 64) break;
 						}
-						if (finer < 64 && best > finer) {
+						if (finer == 0 || (finer < EXACT_QUALITY && exactAtAsked)) {
 							heights[cell] = high;
 							land[cell] = ground;
 						}
@@ -203,19 +263,22 @@ final class MapCache {
 
 	/** Holds the tile across adjacent pixels, avoiding a hash lookup/allocation for every sample. */
 	private final class Cursor {
-		final int scale;
+		final int scale, shift;
 		int x = Integer.MIN_VALUE, z, cell;
 		Tile tile;
-		Cursor(int scale) { this.scale = scale; }
+		Cursor(int scale) {
+			this.scale = scale;
+			this.shift = Integer.numberOfTrailingZeros(scale);
+		}
 		int at(int worldX, int worldZ) {
-			int sx = Math.floorDiv(worldX, scale), sz = Math.floorDiv(worldZ, scale);
-			int tx = Math.floorDiv(sx, TILE), tz = Math.floorDiv(sz, TILE);
+			int sx = worldX >> shift, sz = worldZ >> shift;
+			int tx = sx >> TILE_SHIFT, tz = sz >> TILE_SHIFT;
 			if (tx != x || tz != z) {
 				x = tx;
 				z = tz;
 				tile = tile(new Key(scale, x, z), false);
 			}
-			cell = Math.floorMod(sx, TILE) + Math.floorMod(sz, TILE) * TILE;
+			cell = (sx & TILE_MASK) + (sz & TILE_MASK) * TILE;
 			return tile == null ? 0 : tile.quality[cell];
 		}
 	}
@@ -276,31 +339,60 @@ final class MapCache {
 		for (Map.Entry<Key, Tile> entry : tiles.entrySet()) save(entry.getKey(), entry.getValue());
 	}
 
+	/** Snapshots dirty tiles so GZIP compression and atomic file moves can execute off the render/atlas worker. */
+	List<DirtyTile> drainDirtyForSave() {
+		List<DirtyTile> dirty = new ArrayList<>();
+		for (Map.Entry<Key, Tile> entry : tiles.entrySet()) {
+			Tile tile = entry.getValue();
+			if (!tile.dirty) continue;
+			Key key = entry.getKey();
+			dirty.add(new DirtyTile(directory.resolve(key.filename()), key.scale, key.x, key.z,
+					tile.height.clone(), tile.land.clone(), tile.quality.clone()));
+			tile.dirty = false;
+			saved.add(key);
+		}
+		return dirty;
+	}
+
+	static void writeBatch(List<DirtyTile> batch) {
+		for (DirtyTile tile : batch) {
+			writeFile(tile.target, tile.scale, tile.x, tile.z, tile.height, tile.land, tile.quality);
+		}
+	}
+
 	private void save(Key key, Tile tile) {
 		if (!tile.dirty) return;
-		Path target = directory.resolve(key.filename()), temporary = directory.resolve(key.filename() + ".tmp");
+		if (writeFile(directory.resolve(key.filename()), key.scale, key.x, key.z, tile.height, tile.land, tile.quality)) {
+			tile.dirty = false;
+			saved.add(key);
+		}
+	}
+
+	private static boolean writeFile(Path target, int scale, int x, int z, short[] height, byte[] land, byte[] quality) {
+		Path directory = target.getParent();
+		Path temporary = directory.resolve(target.getFileName() + ".tmp");
 		try {
 			Files.createDirectories(directory);
 			try (var file = Files.newOutputStream(temporary);
 					DataOutputStream output = new DataOutputStream(new BufferedOutputStream(new GZIPOutputStream(file)))) {
 				output.writeInt(MAGIC);
 				output.writeInt(VERSION);
-				output.writeInt(key.scale);
-				output.writeInt(key.x);
-				output.writeInt(key.z);
-				for (short height : tile.height) output.writeShort(height);
-				output.write(tile.land);
-				output.write(tile.quality);
+				output.writeInt(scale);
+				output.writeInt(x);
+				output.writeInt(z);
+				for (short h : height) output.writeShort(h);
+				output.write(land);
+				output.write(quality);
 			}
 			try {
 				Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
 			} catch (AtomicMoveNotSupportedException unsupported) {
 				Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING);
 			}
-			tile.dirty = false;
-			saved.add(key);
+			return true;
 		} catch (IOException failure) {
-			warn(failure);
+			Ski.LOGGER.warn("Some Ski map tiles could not be read or saved in {}", directory, failure);
+			return false;
 		}
 	}
 

@@ -2,14 +2,17 @@ package dev.ski.client.map;
 
 import dev.ski.client.ClientNetwork;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import dev.ski.core.route.Route;
+import dev.ski.map.MapStream;
 import dev.ski.route.Planner;
 import org.jetbrains.annotations.Nullable;
 
@@ -73,6 +76,8 @@ public final class MapHud {
 	private static final int AGAIN = 10, GIVEN_UP = 100;
 	/** A cold Tellus data tile can need network I/O; progress renews this inactivity timeout. */
 	private static final int STREAM_GIVEN_UP = 1200;
+	/** Minimum interval between progressive raster redraws while server patches arrive in bursts. */
+	private static final long STREAM_REDRAW_INTERVAL_NS = 120_000_000L;
 
 	private static final int UNSEEN = 0x20252B;
 	/** The colours of the frame of the small map, of what is behind the map, and of what goes around the things marked on it. */
@@ -87,21 +92,27 @@ public final class MapHud {
 	static final Sheet NEAR = new Sheet("near"), WIDE = new Sheet("wide");
 	/** The one that the server has been asked for and has not sent, what was asked of it, and for how many ticks. */
 	@Nullable
-	private static Sheet waiting;
+	private static Sheet waiting, maskChecking;
 	@Nullable
-	private static MapAskPayload pending;
+	private static MapAskPayload pending, maskArea;
 	private static int waited;
 	private static int nextRequest, streaming;
 	/** How many ticks ago a map was last asked for, and whether the last was made by the server. */
 	private static int sinceAsked = AGAIN;
-	private static boolean served = true;
+	private static boolean served = true, streamUnsupported;
 	/** The world that the maps are of. */
 	@Nullable
 	private static Level level;
-	/** File I/O, atlas merging and shading never run on the render thread. */
+	/** Atlas merging and shading run on WORKER; GZIP disk serialization runs off WORKER on DISK_WRITER. */
 	private static final ExecutorService WORKER = Executors.newSingleThreadExecutor(task -> {
 		Thread thread = new Thread(task, "Ski map atlas");
 		thread.setDaemon(true);
+		return thread;
+	});
+	private static final ExecutorService DISK_WRITER = Executors.newSingleThreadExecutor(task -> {
+		Thread thread = new Thread(task, "Ski map writer");
+		thread.setDaemon(true);
+		thread.setPriority(Thread.MIN_PRIORITY + 1);
 		return thread;
 	});
 	private static Session session;
@@ -112,7 +123,10 @@ public final class MapHud {
 
 	private static final class Session {
 		final CompletableFuture<MapCache> cache;
+		final ConcurrentLinkedQueue<MapPayload> incoming = new ConcurrentLinkedQueue<>();
+		final AtomicBoolean mergeScheduled = new AtomicBoolean();
 		CompletableFuture<?> storing = CompletableFuture.completedFuture(null);
+		CompletableFuture<?> diskSaving = CompletableFuture.completedFuture(null);
 		volatile long revision;
 		volatile boolean active = true;
 		private int sinceFlush;
@@ -122,37 +136,77 @@ public final class MapHud {
 		}
 
 		void store(List<MapPayload> maps) {
-			storing = storing.thenCombineAsync(cache, (ignored, atlas) -> {
-				for (MapPayload map : maps) atlas.merge(map);
-				revision = atlas.revision();
-				return null;
-			}, WORKER).exceptionally(failure -> {
-				Ski.LOGGER.warn("A Ski map could not be cached", failure);
-				return null;
-			});
+			if (maps.isEmpty()) return;
+			incoming.addAll(maps);
+			if (mergeScheduled.compareAndSet(false, true)) {
+				storing = storing.thenCombineAsync(cache, (ignored, atlas) -> {
+					drainQueued(atlas);
+					return null;
+				}, WORKER).exceptionally(failure -> {
+					Ski.LOGGER.warn("A Ski map could not be cached", failure);
+					return null;
+				});
+			}
+		}
+
+		private List<MapPayload> drainIncoming() {
+			List<MapPayload> batch = new ArrayList<>();
+			MapPayload next;
+			while ((next = incoming.poll()) != null) batch.add(next);
+			return batch;
+		}
+
+		private void drainQueued(MapCache atlas) {
+			for (;;) {
+				mergeScheduled.set(false);
+				List<MapPayload> batch = drainIncoming();
+				if (!batch.isEmpty() && atlas.mergeAll(batch)) revision = atlas.revision();
+				if (incoming.isEmpty() || !mergeScheduled.compareAndSet(false, true)) break;
+			}
 		}
 
 		void tickSave() {
-			if (++sinceFlush >= 40 && storing.isDone()) {
+			if (++sinceFlush >= 40 && storing.isDone() && diskSaving.isDone()) {
 				sinceFlush = 0;
-				flush();
+				diskSaving = storing.thenCombineAsync(cache, (ignored, atlas) -> {
+					drainQueued(atlas);
+					return atlas.drainDirtyForSave();
+				}, WORKER).thenAcceptAsync(dirty -> {
+					if (!dirty.isEmpty()) MapCache.writeBatch(dirty);
+				}, DISK_WRITER).exceptionally(failure -> {
+					Ski.LOGGER.warn("A Ski map could not be saved", failure);
+					return null;
+				});
 			}
 		}
 
 		CompletableFuture<?> flush() {
-			storing = storing.thenCombineAsync(cache, (ignored, atlas) -> {
-				atlas.flush();
-				return null;
-			}, WORKER).exceptionally(failure -> {
+			CompletableFuture<?> drained = storing.thenCombineAsync(cache, (ignored, atlas) -> {
+				drainQueued(atlas);
+				return atlas.drainDirtyForSave();
+			}, WORKER);
+			storing = drained;
+			diskSaving = CompletableFuture.allOf(diskSaving, drained).thenComposeAsync(v ->
+					drained.thenAcceptAsync(dirty -> {
+						@SuppressWarnings("unchecked")
+						List<MapCache.DirtyTile> list = (List<MapCache.DirtyTile>) dirty;
+						if (list != null && !list.isEmpty()) MapCache.writeBatch(list);
+					}, DISK_WRITER), DISK_WRITER).exceptionally(failure -> {
 				Ski.LOGGER.warn("A Ski map could not be saved", failure);
 				return null;
 			});
-			return storing;
+			return diskSaving;
 		}
 	}
 
 	private record Prepared(MapAskPayload asked, int detail, MapCache.Snapshot snapshot, NativeImage image,
-			MapRaster.Style style, List<MapRaster.ContourLabel> labels) {}
+			MapRaster.Style style, List<MapRaster.ContourLabel> labels, @Nullable MapTerrain3D.BuiltMesh mesh) implements AutoCloseable {
+		@Override
+		public void close() {
+			image.close();
+			if (mesh != null) mesh.close();
+		}
+	}
 
 	private MapHud() {
 	}
@@ -164,13 +218,15 @@ public final class MapHud {
 		private MapPayload map;
 		/** What is wanted in place of it, and what was asked for that it is. */
 		@Nullable
-		private MapAskPayload wanted, had;
+		private MapAskPayload wanted, had, settledArea;
 		private int age;
+		private long lastPaintNs;
 		private DynamicTexture texture;
 		private CompletableFuture<Prepared> painting;
 		private long revision = -1;
 		private boolean complete;
 		private int detail = 1;
+		private boolean linearFilter;
 		private MapRaster.Mode mode = MapRaster.Mode.SURFACE;
 		private MapRaster.Style style;
 		private List<MapRaster.ContourLabel> labels = List.of();
@@ -181,6 +237,17 @@ public final class MapHud {
 		private AtomicBoolean importCancelled;
 
 		void mode(MapRaster.Mode mode) { this.mode = mode; }
+		@Nullable MapPayload map() { return map; }
+		ResourceLocation textureId() { return id; }
+		long revision() { return revision; }
+		void linearFilter(boolean linear) {
+			if (this.linearFilter != linear) {
+				this.linearFilter = linear;
+				if (texture != null) {
+					texture.setFilter(linear, false);
+				}
+			}
+		}
 		@Nullable MapRaster.Style style() { return style; }
 		List<MapRaster.ContourLabel> labels() { return labels; }
 		int contourInterval() { return style == null ? 8 : MapRaster.interval(style.contourScale()); }
@@ -207,11 +274,15 @@ public final class MapHud {
 
 		/** Another is to be had in place of it, as soon as may be, or none if nothing is said. */
 		void want(@Nullable MapAskPayload asked) {
-			wanted = complete && asked != null && asked.equals(had) ? null : asked;
-			if (wanted == null && asked != null) age = 0;
+			if (asked != null && (complete && asked.equals(had) || asked.equals(settledArea))) {
+				wanted = null;
+				age = 0;
+			} else {
+				wanted = asked;
+			}
 		}
 
-		private void update(Session session, boolean visible, double zoom) {
+		private void update(Session session, boolean visible, double zoom, boolean activeStream, boolean build3D) {
 			sinceLod++;
 			MapAskPayload target = wanted != null ? wanted : had;
 			int wantedDetail = target == null ? 1 : MapDetail.choose(target.scale(), zoom, Minecraft.getInstance().getWindow().getGuiScale());
@@ -226,16 +297,20 @@ public final class MapHud {
 				painting = null;
 				if (ready != null) {
 					if (!visible || !ready.asked.equals(target) || ready.detail != wantedDetail || !ready.style.equals(wantedStyle)) {
-						ready.image.close();
+						ready.close();
 					} else {
 						map = ready.snapshot.map();
 						had = ready.asked;
 						revision = ready.snapshot.revision();
 						complete = ready.snapshot.complete();
+						lastPaintNs = System.nanoTime();
 						detail = ready.detail;
 						style = ready.style;
 						labels = ready.labels;
-						if (ready.snapshot.complete() && had.equals(wanted)) wanted = null;
+						if (ready.snapshot.complete() && had.equals(wanted)) {
+							wanted = null;
+							settledArea = had;
+						}
 						if (texture == null || texture.getPixels().getWidth() != map.side()) {
 							texture = new DynamicTexture(ready.image);
 							Minecraft.getInstance().getTextureManager().register(id, texture);
@@ -244,7 +319,10 @@ public final class MapHud {
 							texture.upload();
 						}
 						// DynamicTexture.upload resets filtering, so apply this after both creation and reuse.
-						texture.setFilter(false, false);
+						texture.setFilter(linearFilter, false);
+						if (ready.mesh != null) {
+							MapTerrain3D.uploadPrepared(ready.mesh);
+						}
 					}
 				}
 			}
@@ -259,21 +337,38 @@ public final class MapHud {
 					importing = session.cache.thenApplyAsync(atlas -> atlas.recorded(target), WORKER)
 							.thenApplyAsync(existing -> {
 								try (source) { return MapSurvey.cached(target, source, existing, () -> cancelled.get() || !session.active); }
-							}, Util.backgroundExecutor()).thenCombineAsync(session.cache, (map, atlas) -> {
-								if (session.active && !cancelled.get()) {
-									atlas.merge(map);
-									session.revision = atlas.revision();
+							}, Util.backgroundExecutor()).whenComplete((map, err) -> {
+								if (err != null) {
+									Ski.LOGGER.warn("LOD map import failed", err);
+								} else if (session.active && !cancelled.get() && map != null) {
+									session.store(List.of(map));
 								}
-								return null;
-							}, WORKER).exceptionally(failure -> { Ski.LOGGER.warn("LOD map import failed", failure); return null; });
+							});
 				}
 			}
-			if (visible && target != null && painting == null && (!target.equals(had) || detail != wantedDetail || revision != session.revision || !wantedStyle.equals(style))) {
+			boolean needsDraw = visible && target != null && painting == null
+					&& (!target.equals(had) || detail != wantedDetail || revision != session.revision || !wantedStyle.equals(style));
+			if (needsDraw) {
+				boolean sameView = target.equals(had) && detail == wantedDetail && wantedStyle.equals(style);
+				if (sameView && activeStream && lastPaintNs != 0 && System.nanoTime() - lastPaintNs < STREAM_REDRAW_INTERVAL_NS) {
+					return;
+				}
 				// At most one job per sheet. A drag changes only target; outdated results are discarded above.
 				painting = session.cache.thenApplyAsync(atlas -> {
 					MapCache.Snapshot snapshot = atlas.compose(target, wantedDetail);
 					List<MapRaster.ContourLabel> labels = wantedStyle.mode() == MapRaster.Mode.ELEVATION ? MapRaster.labels(snapshot.map(), wantedStyle.contourScale()) : List.of();
-					return new Prepared(target, wantedDetail, snapshot, drawn(snapshot.map(), wantedStyle), wantedStyle, labels);
+					NativeImage image = drawn(snapshot.map(), wantedStyle);
+					MapTerrain3D.BuiltMesh mesh = null;
+					try {
+						if (build3D) {
+							mesh = MapTerrain3D.buildMesh(snapshot.map());
+						}
+						return new Prepared(target, wantedDetail, snapshot, image, wantedStyle, labels, mesh);
+					} catch (Throwable failure) {
+						image.close();
+						if (mesh != null) mesh.close();
+						throw failure;
+					}
 				}, WORKER);
 			}
 		}
@@ -286,10 +381,14 @@ public final class MapHud {
 				Minecraft.getInstance().getTextureManager().release(id);
 			}
 			texture = null;
-			if (painting != null) painting.thenAccept(ready -> ready.image.close());
+			if (painting != null) painting.whenComplete((ready, err) -> {
+				if (ready != null) ready.close();
+			});
 			painting = null;
 			revision = -1;
+			lastPaintNs = 0;
 			complete = false;
+			linearFilter = false;
 			lodArea = null;
 			sinceLod = 100;
 			map = null;
@@ -297,6 +396,7 @@ public final class MapHud {
 			labels = List.of();
 			wanted = null;
 			had = null;
+			settledArea = null;
 		}
 
 		/** How high the ground is at a place, or NaN where the map does not say. */
@@ -337,10 +437,12 @@ public final class MapHud {
 		}
 		if (wanted(player) && NEAR.wanted == null && (NEAR.had == null || NEAR.age > (served ? STALE : STALE_SEEN)
 				|| Math.max(Math.abs(player.getBlockX() - NEAR.had.x()), Math.abs(player.getBlockZ() - NEAR.had.z())) > MOVED)) {
+			if (NEAR.age > (served ? STALE : STALE_SEEN)) NEAR.settledArea = null;
 			NEAR.want(MapAskPayload.aligned(player.getBlockX(), player.getBlockZ(), NEAR_SCALE, NEAR_HALF));
 		}
-		NEAR.update(session, wanted(player), SMALL_ZOOM);
-		WIDE.update(session, minecraft.screen instanceof MapScreen, minecraft.screen instanceof MapScreen screen ? screen.zoom() : 1);
+		NEAR.update(session, wanted(player), SMALL_ZOOM, waiting == NEAR && streaming != 0, false);
+		MapScreen mapScreen = minecraft.screen instanceof MapScreen screen ? screen : null;
+		WIDE.update(session, mapScreen != null, mapScreen != null ? mapScreen.zoom() : 1, waiting == WIDE && streaming != 0, mapScreen != null && mapScreen.wants3D());
 		session.tickSave();
 		sinceAsked++;
 		if (waiting != null && (++waited > (streaming != 0 ? STREAM_GIVEN_UP : GIVEN_UP)
@@ -349,23 +451,48 @@ public final class MapHud {
 				|| waiting == NEAR && (!wanted(player) || minecraft.screen instanceof MapScreen && WIDE.wanted != null))) cancelRequest();
 		// One at a time, and the one that is being looked at first.
 		Sheet sheet = minecraft.screen instanceof MapScreen && WIDE.wanted != null ? WIDE : wanted(player) && NEAR.wanted != null ? NEAR : null;
-		if (waiting != null || sinceAsked < AGAIN || sheet == null || !sheet.wanted.equals(sheet.had)) {
+		int minAskInterval = streamUnsupported ? AGAIN : MapStreamAskPayload.STREAM_AGAIN;
+		if (waiting != null || maskChecking != null || sinceAsked < minAskInterval || sheet == null) {
 			return;
 		}
-		sinceAsked = 0;
 		MapAskPayload asked = sheet.wanted;
-		int request = nextRequest = nextRequest == Integer.MAX_VALUE ? 1 : nextRequest + 1;
-		streaming = ClientNetwork.send(new MapStreamAskPayload(request, asked)) ? request : 0;
-		served = streaming != 0 || ClientNetwork.send(asked);
-		if (served) {
-			waiting = sheet;
-			pending = asked;
-			waited = 0;
-		} else {
-			// The local recorder is already filling the atlas in small slices. Do not scan a whole map here.
+		if (asked == null) return;
+		if (asked.equals(sheet.settledArea)) {
 			sheet.wanted = null;
-			sheet.age = 0;
+			return;
 		}
+		Session activeSession = session;
+		maskChecking = sheet;
+		maskArea = asked;
+		int tileSize = MapStream.tileSize(2 * asked.half() + 1);
+		activeSession.cache.thenApplyAsync(atlas -> atlas.missingTileMask(asked, tileSize), WORKER)
+				.whenComplete((mask, failure) -> minecraft.execute(() -> {
+					if (maskChecking == sheet && java.util.Objects.equals(maskArea, asked)) {
+						maskChecking = null;
+						maskArea = null;
+					}
+					if (session != activeSession || !activeSession.active || waiting != null || !asked.equals(sheet.wanted)) return;
+					if (mask != null && mask.length == 0) {
+						sheet.settledArea = asked;
+						sheet.wanted = null;
+						sheet.age = 0;
+						return;
+					}
+					int request = nextRequest = nextRequest == Integer.MAX_VALUE ? 1 : nextRequest + 1;
+					streaming = ClientNetwork.send(new MapStreamAskPayload(request, asked, mask)) ? request : 0;
+					if (streaming == 0) streamUnsupported = true;
+					served = streaming != 0 || (sinceAsked >= AGAIN && ClientNetwork.send(asked));
+					sinceAsked = 0;
+					if (served) {
+						waiting = sheet;
+						pending = asked;
+						waited = 0;
+					} else if (streaming == 0 && sinceAsked >= AGAIN) {
+						// The local recorder is already filling the atlas in small slices. Do not scan a whole map here.
+						sheet.wanted = null;
+						sheet.age = 0;
+					}
+				}));
 	}
 
 	private static void collect(Player player) {
@@ -387,11 +514,17 @@ public final class MapHud {
 		}
 	}
 
+	static ExecutorService worker() {
+		return WORKER;
+	}
+
 	/** Called on disconnect and before changing dimensions. Queued disk writes keep their original scope. */
 	public static void disconnect() {
+		RouteSuggestions.clearAll();
 		cancelRequest();
 		NEAR.clear();
 		WIDE.clear();
+		MapTerrain3D.clear();
 		Planner.hurried = false;
 		if (session != null) { session.active = false; saving = session.flush(); }
 		session = null;
@@ -399,9 +532,12 @@ public final class MapHud {
 		survey = null;
 		surveyed = null;
 		waiting = null;
+		maskChecking = null;
+		maskArea = null;
 		pending = null;
 		sinceAsked = AGAIN;
 		sinceSurvey = 40;
+		streamUnsupported = false;
 	}
 
 	/** Only game shutdown waits for disk I/O; ordinary disconnects and dimension changes remain asynchronous. */
@@ -442,7 +578,10 @@ public final class MapHud {
 			session.store(List.of(part.patch()));
 			return;
 		}
-		if (pending.equals(waiting.wanted)) waiting.wanted = null;
+		if (pending.equals(waiting.wanted)) {
+			waiting.settledArea = pending;
+			waiting.wanted = null;
+		}
 		waiting.age = 0;
 		waiting = null;
 		pending = null;
@@ -453,6 +592,8 @@ public final class MapHud {
 		if (streaming != 0) ClientNetwork.send(new MapStreamAskPayload(streaming, null));
 		streaming = 0;
 		waiting = null;
+		maskChecking = null;
+		maskArea = null;
 		pending = null;
 	}
 
@@ -489,8 +630,21 @@ public final class MapHud {
 		graphics.disableScissor();
 	}
 
+	/** Reads a non-blocking snapshot of the cached atlas for route recommendation fallback. */
+	static CompletableFuture<@Nullable MapPayload> snapshot(MapAskPayload area) {
+		Session active = session;
+		if (active == null || !active.active) {
+			return CompletableFuture.completedFuture(null);
+		}
+		return active.cache.thenApplyAsync(atlas -> atlas.compose(area, 1).map(), WORKER)
+				.exceptionally(failure -> {
+					Ski.LOGGER.warn("Could not read cached map terrain for route suggestions", failure);
+					return null;
+				});
+	}
+
 	/** A line from one place on the screen to another, so wide to each side. */
-	private static void line(GuiGraphics graphics, double fromX, double fromY, double toX, double toY, float wide, int colour) {
+	static void line(GuiGraphics graphics, double fromX, double fromY, double toX, double toY, float wide, int colour) {
 		PoseStack pose = graphics.pose();
 		pose.pushPose();
 		pose.translate(fromX, fromY, 0);
@@ -510,7 +664,7 @@ public final class MapHud {
 		vertices.addVertex(matrix, left, bottom, 0).setColor(colour);
 	}
 
-	private static int solid(float[] colour) {
+	static int solid(float[] colour) {
 		return 0xFF000000 | (int) (colour[0] * 255) << 16 | (int) (colour[1] * 255) << 8 | (int) (colour[2] * 255);
 	}
 
@@ -546,11 +700,15 @@ public final class MapHud {
 				flagY = Mth.clamp(flagY, top + 10, top + height - 2);
 			}
 			int poleX = Mth.floor(flagX), poleY = Mth.floor(flagY);
-			graphics.fill(poleX - 1, poleY - 10, poleX + 7, poleY + 1, AROUND);
-			graphics.fill(poleX, poleY - 9, poleX + 1, poleY, POLE);
-			graphics.fill(poleX + 1, poleY - 9, poleX + 6, poleY - 5, FLAG);
+			drawFlag(graphics, poleX, poleY);
 		}
 		graphics.disableScissor();
+	}
+
+	static void drawFlag(GuiGraphics graphics, int poleX, int poleY) {
+		graphics.fill(poleX - 1, poleY - 10, poleX + 7, poleY + 1, AROUND);
+		graphics.fill(poleX, poleY - 9, poleX + 1, poleY, POLE);
+		graphics.fill(poleX + 1, poleY - 9, poleX + 6, poleY - 5, FLAG);
 	}
 
 	/** Draws the player at a place on the screen, as a point that points the way they face. */
