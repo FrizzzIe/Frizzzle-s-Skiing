@@ -16,6 +16,14 @@
     {
       "id": "octant:packed_ice",
       "required": false
+    },
+    {
+      "id": "alpine:dirty_ice",
+      "required": false
+    },
+    {
+      "id": "alpine:terrain_dirty_ice",
+      "required": false
     }
   ]
 }

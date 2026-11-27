@@ -76,7 +76,7 @@ if (project.hasProperty('skiAlpinePrediction')) {
 		// Keep the published pure Java model, excluding loader metadata and production mixins.
 		def model = rootProject.file(project.property('skiAlpinePrediction'))
 		from(model.isDirectory() ? model : zipTree(model))
-		include 'dev/nano/alpine/core/**'
+		include 'dev/nano/alpine/core/**', 'dev/nano/alpine/diag/**', 'data/alpine/terrain/**'
 		archiveFileName = 'alpine-prediction-model.jar'
 		destinationDirectory = layout.buildDirectory.dir('alpine-prediction')
 	}
@@ -119,5 +119,11 @@ test {
 	if (project.hasProperty('skiMapBenchmark')) {
 		systemProperty 'ski.map.benchmark', 'true'
 		testLogging.showStandardStreams = true
+	}
+	if (project.hasProperty('skiAlpineMapBenchmark')) {
+		systemProperty 'ski.alpine.map.benchmark', 'true'
+		systemProperty 'alpine.timing', 'false'
+		testLogging.showStandardStreams = true
+		maxHeapSize = '4g'
 	}
 }

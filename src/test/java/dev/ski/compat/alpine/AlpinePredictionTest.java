@@ -87,28 +87,28 @@ class AlpinePredictionTest {
 		Terrain terrain = new Terrain();
 		AlpinePrediction guess = prediction(terrain, cold, -1000);
 		Ground ground = ground();
-		for (int material = 0; material <= 8; material++) {
+		for (int material = 0; material <= 17; material++) {
 			terrain.point = new Surface(500.25, material, Double.NaN, 0, 0, false);
 			guess.at(ground, material, -17, 31);
 			dev.ski.core.terrain.Surface expected = switch (material) {
-				case 0 -> dev.ski.core.terrain.Surface.GRASS;
-				case 1 -> dev.ski.core.terrain.Surface.SNOW;
-				case 2, 3 -> dev.ski.core.terrain.Surface.ICE;
+				case 0, 14, 15 -> dev.ski.core.terrain.Surface.GRASS;
+				case 1, 16 -> dev.ski.core.terrain.Surface.SNOW;
+				case 2, 3, 17 -> dev.ski.core.terrain.Surface.ICE;
 				default -> dev.ski.core.terrain.Surface.NONE;
 			};
 			expect(ground, material, 501, Route.OPEN, expected);
 		}
-		for (int material : new int[] {0, 4, 5, 6, 7, 8}) {
+		for (int material : new int[] {0, 4, 5, 6, 7, 8, 13, 14, 15}) {
 			terrain.point = new Surface(500.25, material, Double.NaN, 0, 3, true);
-			guess.at(ground, 9 + material, 17, -31);
-			expect(ground, 9 + material, 501, Route.OPEN, dev.ski.core.terrain.Surface.SNOW);
+			guess.at(ground, 18 + material, 17, -31);
+			expect(ground, 18 + material, 501, Route.OPEN, dev.ski.core.terrain.Surface.SNOW);
 		}
 		terrain.point = new Surface(500.25, 6, Double.NaN, 0, 16, true);
-		guess.at(ground, 20, 0, 0);
-		expect(ground, 20, 501, Route.OPEN, dev.ski.core.terrain.Surface.SNOW);
+		guess.at(ground, 34, 0, 0);
+		expect(ground, 34, 501, Route.OPEN, dev.ski.core.terrain.Surface.SNOW);
 		terrain.point = new Surface(500.25, 7, Double.NaN, 0, 3, false);
-		guess.at(ground, 21, 0, 0);
-		expect(ground, 21, 501, Route.OPEN, dev.ski.core.terrain.Surface.NONE);
+		guess.at(ground, 35, 0, 0);
+		expect(ground, 35, 501, Route.OPEN, dev.ski.core.terrain.Surface.NONE);
 	}
 
 	@Test void roadsAndTracksKeepPredictionAvailableAndRespectThinSnow() throws Exception {
@@ -225,11 +225,16 @@ class AlpinePredictionTest {
 	public record FreerideSurface(double height, int cover, double waterLevel, int biome, double forestFactor,
 			int snowLayers, boolean snowfall, Mix mix) {}
 	public record Settings(boolean freeridePreview) {}
+	public static class CliffSample {
+		public boolean cliffRock;
+		public byte shelfCover;
+	}
 	/** As Alpine's freeride model is seen through AlpineTerrain: every sample is recorded as x, z, detailed, footprint. */
 	public static class Freeride {
 		FreerideSurface point = new FreerideSurface(500.25, 0, Double.NaN, 3, 0, 0, false, null);
-		double river = Double.NaN;
-		boolean freeride = true;
+		double river = Double.NaN, cliffHeight = 82.4;
+		boolean freeride = true, seaCliff = false, cliffIsRock = true;
+		byte cliffShelf = 0;
 		final List<double[]> samples = new ArrayList<>(), rivers = new ArrayList<>();
 		public int version() { return 7; }
 		public Settings settings() { return new Settings(freeride); }
@@ -244,6 +249,14 @@ class AlpinePredictionTest {
 		public double riverAcross(double x0, double z0, double size, double minHalf) {
 			rivers.add(new double[] {x0, z0, size, minHalf});
 			return river;
+		}
+		public boolean seaCliff3DPoint(double x, double z) {
+			return seaCliff;
+		}
+		public double seaCliff3DLodHeight(double x, double z, double baseH, CliffSample diag) {
+			diag.cliffRock = cliffIsRock;
+			diag.shelfCover = cliffShelf;
+			return cliffIsRock ? cliffHeight : baseH;
 		}
 		public Column column(int x, int z) { throw new AssertionError("Freeride surface already owns its cover"); }
 	}
@@ -275,29 +288,79 @@ class AlpinePredictionTest {
 		int[][] cases = {
 				// habitat, trees x100, kind, surface
 				{20, 80, Route.WOODED, 1}, {22, 80, Route.WOODED, 1}, {2, 80, Route.WOODED, 1},
+				{28, 80, Route.WOODED, 1}, {29, 80, Route.WOODED, 1}, {30, 80, Route.WOODED, 1},
+				{36, 80, Route.WOODED, 1}, {37, 80, Route.WOODED, 1}, {38, 80, Route.WOODED, 1},
+				{39, 80, Route.WOODED, 1}, {40, 80, Route.WOODED, 1}, {45, 80, Route.WOODED, 1},
+				{52, 80, Route.WOODED, 1}, {53, 80, Route.WOODED, 1},
 				{20, 10, Route.OPEN, 1}, {3, 80, Route.OPEN, 1}, {50, 0, Route.OPEN, 1},
+				{58, 80, Route.OPEN, 1}, {59, 80, Route.OPEN, 1},
+				{56, 0, Route.OPEN, 1}, {57, 0, Route.OPEN, 1},
 				{1, 0, Route.OPEN, 0}, {17, 0, Route.OPEN, 0}, {19, 0, Route.OPEN, 0},
+				{31, 0, Route.OPEN, 0}, {34, 0, Route.OPEN, 0}, {43, 0, Route.OPEN, 0}, {49, 0, Route.OPEN, 0},
 		};
 		for (int i = 0; i < cases.length; i++) {
 			terrain.point = new FreerideSurface(500.25, 0, Double.NaN, cases[i][0], cases[i][1] / 100.0, 0, false, null);
 			guess.at(ground, i, 0, 0);
 			expect(ground, i, 501, (byte) cases[i][2], cases[i][3] == 1 ? dev.ski.core.terrain.Surface.GRASS : dev.ski.core.terrain.Surface.NONE);
 		}
+		int offset = cases.length;
 		terrain.point = new FreerideSurface(500.25, 0, Double.NaN, 3, 0, 0, false, new Mix(7, .6));
-		guess.at(ground, 20, 0, 0);
-		expect(ground, 20, 501, Route.OPEN, dev.ski.core.terrain.Surface.NONE);
+		guess.at(ground, offset, 0, 0);
+		expect(ground, offset++, 501, Route.OPEN, dev.ski.core.terrain.Surface.NONE);
 		terrain.point = new FreerideSurface(500.25, 0, Double.NaN, 3, 0, 0, false, new Mix(7, .3));
-		guess.at(ground, 21, 0, 0);
-		expect(ground, 21, 501, Route.OPEN, dev.ski.core.terrain.Surface.GRASS);
+		guess.at(ground, offset, 0, 0);
+		expect(ground, offset++, 501, Route.OPEN, dev.ski.core.terrain.Surface.GRASS);
 		terrain.point = new FreerideSurface(500.25, 0, Double.NaN, 3, 0, 3, true, new Mix(7, .9));
-		guess.at(ground, 22, 0, 0);
-		expect(ground, 22, 501, Route.OPEN, dev.ski.core.terrain.Surface.SNOW);
+		guess.at(ground, offset, 0, 0);
+		expect(ground, offset++, 501, Route.OPEN, dev.ski.core.terrain.Surface.SNOW);
 		terrain.point = new FreerideSurface(500.25, 6, Double.NaN, 0, 0, 16, true, null);
-		guess.at(ground, 23, 0, 0);
-		expect(ground, 23, 501, Route.OPEN, dev.ski.core.terrain.Surface.SNOW);
+		guess.at(ground, offset, 0, 0);
+		expect(ground, offset++, 501, Route.OPEN, dev.ski.core.terrain.Surface.SNOW);
 		terrain.point = new FreerideSurface(500.25, 2, Double.NaN, 5, 0, 0, true, null);
-		guess.at(ground, 24, 0, 0);
-		expect(ground, 24, 501, Route.OPEN, dev.ski.core.terrain.Surface.ICE);
+		guess.at(ground, offset, 0, 0);
+		expect(ground, offset++, 501, Route.OPEN, dev.ski.core.terrain.Surface.ICE);
+		terrain.point = new FreerideSurface(500.25, 13, Double.NaN, 3, 0, 0, false, null);
+		guess.at(ground, offset, 0, 0);
+		expect(ground, offset++, 501, Route.OPEN, dev.ski.core.terrain.Surface.NONE);
+		terrain.point = new FreerideSurface(500.25, 14, Double.NaN, 36, 0.8, 0, false, null);
+		guess.at(ground, offset, 0, 0);
+		expect(ground, offset++, 501, Route.WOODED, dev.ski.core.terrain.Surface.GRASS);
+		terrain.point = new FreerideSurface(500.25, 15, Double.NaN, 52, 0.8, 0, false, null);
+		guess.at(ground, offset, 0, 0);
+		expect(ground, offset++, 501, Route.WOODED, dev.ski.core.terrain.Surface.GRASS);
+		terrain.point = new FreerideSurface(500.25, 14, Double.NaN, 22, 0.8, 0, true, new Mix(6, .6));
+		guess.at(ground, offset, 0, 0);
+		expect(ground, offset++, 501, Route.WOODED, dev.ski.core.terrain.Surface.SNOW);
+		terrain.point = new FreerideSurface(500.25, 0, Double.NaN, 3, 0, 0, true, new Mix(6, .4));
+		guess.at(ground, offset, 0, 0);
+		expect(ground, offset, 501, Route.OPEN, dev.ski.core.terrain.Surface.GRASS);
+	}
+
+	@Test void freerideSeaCliffsKeepShelfCoverAndSubmergedSea() throws Exception {
+		Freeride terrain = new Freeride();
+		terrain.seaCliff = true;
+		terrain.point = new FreerideSurface(60.25, 0, 63, 34, 0, 0, false, null);
+		AlpinePrediction guess = freeride(terrain);
+		Ground ground = ground();
+		byte[] covers = {0, 1, 2, 3};
+		dev.ski.core.terrain.Surface[] expected = {
+				dev.ski.core.terrain.Surface.NONE,
+				dev.ski.core.terrain.Surface.GRASS,
+				dev.ski.core.terrain.Surface.GRASS,
+				dev.ski.core.terrain.Surface.NONE
+		};
+		for (int i = 0; i < covers.length; i++) {
+			terrain.cliffShelf = covers[i];
+			guess.at(ground, i, 0, 0);
+			expect(ground, i, 83, Route.OPEN, expected[i]);
+		}
+		terrain.cliffHeight = 58.0;
+		guess.at(ground, 4, 0, 0);
+		expect(ground, 4, 63, Route.WET, dev.ski.core.terrain.Surface.NONE);
+		terrain.cliffIsRock = false;
+		terrain.point = new FreerideSurface(500.25, 0, Double.NaN, 3, 0, 0, false, null);
+		guess.at(ground, 5, 0, 0);
+		expect(ground, 5, 501, Route.OPEN, dev.ski.core.terrain.Surface.GRASS);
 	}
 
 	@Test void freerideRiversNarrowerThanACellAndTheSeaStayVisible() throws Exception {
@@ -387,5 +450,24 @@ class AlpinePredictionTest {
 		// Rare soil scars need not intersect a 256-block grid in every Alpine release.
 		// All cover codes, including soil, are exercised by newCoversAndThinSnowDoNotDisableTheMap.
 		assertTrue(scree && negativeLand && wet && snowy, "Observed scree=" + scree + ", soil=" + soil + ", negativeLand=" + negativeLand + ", wet=" + wet + ", snowy=" + snowy);
+
+		// Verify FreeridePreviewTerrain and SeaCliff3D integration.
+		Object previewSettings = settingsType.getField("FREERIDE_PREVIEW").get(null);
+		Class<?> layoutType = Class.forName("dev.nano.alpine.core.MountainLayout");
+		var withLayout = settingsType.getMethod("withMountainLayout", layoutType);
+		Object previewTerrain = constructor.newInstance(8691716290065098958L, 7,
+				withLayout.invoke(previewSettings, Enum.valueOf((Class) layoutType, "RANGES_V3")));
+		int previewSea = (int) settingsType.getMethod("seaLevel").invoke(previewSettings);
+		int previewMax = (int) settingsType.getMethod("maxHeight").invoke(previewSettings);
+		AlpinePrediction previewGuess = new AlpinePrediction(previewTerrain, new FixedBiomeSource(warm), null, previewSea, -2032, previewMax);
+		assertEquals(AlpinePrediction.FREERIDE_REACH, previewGuess.reach());
+		// Invoking SeaCliff3D directly on AlpineTerrain avoids FreerideWorld's mod-logger dependency in the pure-model test jar.
+		Class<?> cliffSampleType = Class.forName("dev.nano.alpine.core.SeaCliff3D$SurfaceSample");
+		Object cliffDiag = cliffSampleType.getConstructor().newInstance();
+		assertDoesNotThrow(() -> {
+			modelType.getMethod("seaCliff3DPoint", double.class, double.class).invoke(previewTerrain, 0.0, 0.0);
+			modelType.getMethod("seaCliff3DLodHeight", double.class, double.class, double.class, cliffSampleType)
+					.invoke(previewTerrain, 0.0, 0.0, 0.0, cliffDiag);
+		});
 	}
 }

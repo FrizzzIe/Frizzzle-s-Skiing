@@ -16,6 +16,30 @@
     {
       "id": "octant:snow",
       "required": false
+    },
+    {
+      "id": "alpine:wind_slab",
+      "required": false
+    },
+    {
+      "id": "alpine:terrain_wind_slab",
+      "required": false
+    },
+    {
+      "id": "alpine:snow_crust",
+      "required": false
+    },
+    {
+      "id": "alpine:terrain_snow_crust",
+      "required": false
+    },
+    {
+      "id": "alpine:firn_ice",
+      "required": false
+    },
+    {
+      "id": "alpine:terrain_firn_ice",
+      "required": false
     }
   ]
 }

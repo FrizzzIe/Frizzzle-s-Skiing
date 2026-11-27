@@ -1,6 +1,12 @@
 package dev.ski.compat.alpine;
 
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.Arrays;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import dev.ski.Ski;
@@ -28,20 +34,47 @@ public final class AlpinePrediction extends Guess {
 	 * as Alpine's own horizon reaches by default, so a map shares the windows that it has baked already.
 	 */
 	static final int FREERIDE_REACH = 16_384;
-	/** AlpineEcology habitats: forested ones, and ground too stony or sandy for grass. */
+	private static final int FLAG_ALLOW_MACRO = 1, FLAG_CACHED_SECONDARY = 2, FLAG_RIVERS_ACROSS = 4, FLAG_ALLOW_SUMMARY = 8;
+	/** AlpineEcology and LowlandRelief habitats: forested ones, and ground too stony or sandy for grass. */
 	private static final int GROVE = 2, STONY_PEAKS = 1, FOREST = 20, BIRCH_FOREST = 21, TAIGA = 22, SNOWY_TAIGA = 23,
-			WINDSWEPT_FOREST = 25, FLOWER_FOREST = 26, BEACH = 17, SNOWY_BEACH = 18, STONY_SHORE = 19;
+			WINDSWEPT_FOREST = 25, FLOWER_FOREST = 26, BEACH = 17, SNOWY_BEACH = 18, STONY_SHORE = 19,
+			CHERRY_GROVE = 28, OLD_GROWTH_SPRUCE_TAIGA = 29, DARK_FOREST = 30, BADLANDS = 31,
+			LOWLAND_BEACH = 34, LOWLAND_FOREST = 36, LOWLAND_BIRCH = 37, LOWLAND_FLOWER = 38,
+			LOWLAND_TAIGA = 39, LOWLAND_SNOWY_TAIGA = 40, LOWLAND_DESERT = 43, LOWLAND_JUNGLE = 45,
+			LOWLAND_ROCKY_SHORE = 49, CLOUD_FOREST = 52, LARCH_HIGHLANDS = 53;
 	/** Above this a cell is to be taken for woods; and broken ground over at least this share of it is bare. */
 	private static final double WOODS = .18, BROKEN = .5;
 	private final Object terrain;
-	private final Method sample, height, cover, column, columnCover, waterLevel, snowLayers, snowfall, forestFactor;
-	/** Only freeride worlds: the sample for a cell of a width, its habitat and broken ground, and narrow rivers across it. */
-	@Nullable private final Method wide, habitat, mix, mixCover, mixShare, riverAcross;
+	private final MethodHandle sample, height, cover, column, columnCover;
+	@Nullable private final MethodHandle waterLevel, snowLayers, snowfall, forestFactor;
+	/** Only freeride worlds: wide-cell sampling, habitat, broken ground, narrow rivers, 3D sea cliffs, and batch map APIs. */
+	@Nullable private final MethodHandle wide, habitat, mix, mixCover, mixShare, riverAcross, cliffPoint, cliffLodHeight;
+	@Nullable private final MethodHandle sampleMapTile, missingMapWindows, prepareMapWindowAsync, pushCachedSecondaryOnly, popCachedSecondaryOnly;
+	@Nullable private final Constructor<?> cliffSample;
+	@Nullable private final Field cliffRock, cliffShelfCover;
+	@Nullable private final ThreadLocal<Object> cliffDiag;
+	private final ThreadLocal<TileScratch> tileScratch = ThreadLocal.withInitial(TileScratch::new);
 	private final BiomeSource biomes;
 	private final Climate.Sampler climate;
 	private final int sea, bottom, top;
 	private final boolean glacial, freeride;
 	private final AtomicBoolean failed = new AtomicBoolean();
+
+	private static final class TileScratch {
+		float[] height = new float[0];
+		byte[] kind = new byte[0];
+		byte[] surface = new byte[0];
+		byte[] preview = new byte[0];
+
+		void ensure(int cells) {
+			if (height.length < cells) {
+				height = new float[cells];
+				kind = new byte[cells];
+				surface = new byte[cells];
+				preview = new byte[cells];
+			}
+		}
+	}
 
 	public static boolean supports(ChunkGenerator generator) {
 		return generator.getBiomeSource().getClass().getName().equals(BIOMES);
@@ -72,40 +105,104 @@ public final class AlpinePrediction extends Guess {
 		if (terrain == null) throw new IllegalStateException("Alpine terrain is not bound to this world");
 		this.terrain = terrain;
 		Class<?> type = terrain.getClass();
+		MethodHandles.Lookup lookup = MethodHandles.lookup();
 		int version = (int) type.getMethod("version").invoke(terrain);
 		if (version < 4 || version > 7) throw new IllegalArgumentException("Unsupported Alpine algorithm " + version);
 		glacial = version >= 5;
-		sample = type.getMethod("surface", double.class, double.class, boolean.class);
-		height = sample.getReturnType().getMethod("height");
-		cover = sample.getReturnType().getMethod("cover");
-		waterLevel = version >= 6 ? sample.getReturnType().getMethod("waterLevel") : null;
+		Method sampleM = type.getMethod("surface", double.class, double.class, boolean.class);
+		Class<?> surfType = sampleM.getReturnType();
+		sample = lookup.unreflect(sampleM);
+		height = lookup.unreflect(surfType.getMethod("height"));
+		cover = lookup.unreflect(surfType.getMethod("cover"));
+		waterLevel = version >= 6 ? lookup.unreflect(surfType.getMethod("waterLevel")) : null;
 		// Older Alpine releases delegate snow to biomes and have no explicit tree mask.
-		snowLayers = version == 7 ? optional(sample.getReturnType(), "snowLayers") : null;
-		snowfall = version == 7 ? optional(sample.getReturnType(), "snowfall") : null;
-		forestFactor = optional(sample.getReturnType(), "forestFactor");
-		column = type.getMethod("column", int.class, int.class);
-		columnCover = column.getReturnType().getMethod("cover");
+		snowLayers = version == 7 ? unreflectOptional(lookup, surfType, "snowLayers") : null;
+		snowfall = version == 7 ? unreflectOptional(lookup, surfType, "snowfall") : null;
+		forestFactor = unreflectOptional(lookup, surfType, "forestFactor");
+		Method colM = type.getMethod("column", int.class, int.class);
+		column = lookup.unreflect(colM);
+		columnCover = lookup.unreflect(colM.getReturnType().getMethod("cover"));
 		freeride = version == 7 && freeride(terrain);
 		if (freeride) {
 			// Algorithm 7 with freeride always reports snow, trees and a habitat: no biome source is consulted,
 			// which would evaluate the whole terrain a second time for every cell.
-			wide = type.getMethod("surface", double.class, double.class, boolean.class, double.class);
-			if (wide.getReturnType() != sample.getReturnType() || snowLayers == null || snowfall == null || forestFactor == null) {
+			Method wideM = type.getMethod("surface", double.class, double.class, boolean.class, double.class);
+			if (wideM.getReturnType() != surfType || snowLayers == null || snowfall == null || forestFactor == null) {
 				throw new NoSuchMethodException("Alpine freeride surface is incomplete");
 			}
-			habitat = sample.getReturnType().getMethod("biome");
-			mix = optional(sample.getReturnType(), "mix");
-			mixCover = mix == null ? null : mix.getReturnType().getMethod("cover");
-			mixShare = mix == null ? null : mix.getReturnType().getMethod("share");
-			riverAcross = optionalMethod(type, "riverAcross", double.class, double.class, double.class, double.class);
+			wide = lookup.unreflect(wideM);
+			habitat = lookup.unreflect(surfType.getMethod("biome"));
+			Method mixM = optional(surfType, "mix");
+			mix = mixM == null ? null : lookup.unreflect(mixM);
+			mixCover = mixM == null ? null : lookup.unreflect(mixM.getReturnType().getMethod("cover"));
+			mixShare = mixM == null ? null : lookup.unreflect(mixM.getReturnType().getMethod("share"));
+			riverAcross = unreflectOptional(lookup, type, "riverAcross", double.class, double.class, double.class, double.class);
+			Method hasCliff = optionalMethod(type, "seaCliff3DPoint", double.class, double.class);
+			Method lodCliff = hasCliff == null ? null : cliffLodMethod(type);
+			Constructor<?> diagCtor = null;
+			Field diagRock = null, diagCover = null;
+			if (lodCliff != null) {
+				try {
+					Class<?> diagType = lodCliff.getParameterTypes()[3];
+					diagCtor = diagType.getDeclaredConstructor();
+					diagCtor.setAccessible(true);
+					diagRock = diagType.getField("cliffRock");
+					diagCover = diagType.getField("shelfCover");
+				} catch (NoSuchMethodException | NoSuchFieldException absent) {
+					lodCliff = null;
+					diagCtor = null;
+					diagRock = diagCover = null;
+				}
+			}
+			cliffPoint = diagCtor != null ? lookup.unreflect(hasCliff) : null;
+			cliffLodHeight = lodCliff == null ? null : lookup.unreflect(lodCliff);
+			cliffSample = diagCtor;
+			cliffRock = diagRock;
+			cliffShelfCover = diagCover;
+			cliffDiag = diagCtor == null ? null : ThreadLocal.withInitial(() -> {
+				try { return cliffSample.newInstance(); }
+				catch (ReflectiveOperationException impossible) { throw new IllegalStateException(impossible); }
+			});
+			sampleMapTile = unreflectOptional(lookup, type, "sampleMapTile",
+					double.class, double.class, double.class, int.class, int.class,
+					int.class, int.class, int.class,
+					float[].class, byte[].class, byte[].class, byte[].class);
+			missingMapWindows = unreflectOptional(lookup, type, "missingMapWindows", double.class, double.class, double.class, double.class);
+			prepareMapWindowAsync = unreflectOptional(lookup, type, "prepareMapWindowAsync", int.class, int.class);
+			pushCachedSecondaryOnly = unreflectOptional(lookup, type, "pushCachedSecondaryOnly");
+			popCachedSecondaryOnly = unreflectOptional(lookup, type, "popCachedSecondaryOnly", boolean.class);
 		} else {
-			wide = habitat = mix = mixCover = mixShare = riverAcross = null;
+			wide = habitat = mix = mixCover = mixShare = riverAcross = cliffPoint = cliffLodHeight = null;
+			sampleMapTile = missingMapWindows = prepareMapWindowAsync = pushCachedSecondaryOnly = popCachedSecondaryOnly = null;
+			cliffSample = null;
+			cliffRock = cliffShelfCover = null;
+			cliffDiag = null;
 		}
 		this.biomes = biomes;
 		this.climate = climate;
 		this.sea = sea;
 		this.bottom = bottom;
 		this.top = top;
+	}
+
+	@Nullable
+	private static Method cliffLodMethod(Class<?> type) {
+		for (Method method : type.getMethods()) {
+			if (!method.getName().equals("seaCliff3DLodHeight") || method.getParameterCount() != 4) continue;
+			Class<?>[] params = method.getParameterTypes();
+			if (params[0] == double.class && params[1] == double.class && params[2] == double.class
+					&& !params[3].isPrimitive() && method.getReturnType() == double.class) {
+				return method;
+			}
+		}
+		return null;
+	}
+
+	@Nullable
+	private static MethodHandle unreflectOptional(MethodHandles.Lookup lookup, Class<?> type, String name, Class<?>... parameters)
+			throws IllegalAccessException {
+		Method m = optionalMethod(type, name, parameters);
+		return m == null ? null : lookup.unreflect(m);
 	}
 
 	private static Method optional(Class<?> type, String name) {
@@ -142,11 +239,119 @@ public final class AlpinePrediction extends Guess {
 	}
 
 	@Override
+	public int[] missingWindows(int minX, int minZ, int maxX, int maxZ) {
+		if (!freeride || missingMapWindows == null || failed.get()) return new int[0];
+		try {
+			return (int[]) missingMapWindows.invoke(terrain, (double) minX, (double) minZ, (double) maxX, (double) maxZ);
+		} catch (Throwable failure) {
+			return new int[0];
+		}
+	}
+
+	@Override
+	@SuppressWarnings("unchecked")
+	public CompletableFuture<Void> prepareWindowAsync(int wx, int wz) {
+		if (!freeride || prepareMapWindowAsync == null || failed.get()) {
+			return CompletableFuture.completedFuture(null);
+		}
+		try {
+			return (CompletableFuture<Void>) prepareMapWindowAsync.invoke(terrain, wx, wz);
+		} catch (Throwable failure) {
+			return CompletableFuture.completedFuture(null);
+		}
+	}
+
+	@Override
+	public boolean sampleTile(Ground country, int x0, int z0, int width, int height, boolean allowMacro, @Nullable boolean[] preview) {
+		if (!freeride) return false;
+		if (failed.get()) return true;
+		int scale = country.scale, half = scale / 2;
+		if (sampleMapTile != null) {
+			int cells = width * height;
+			TileScratch scratch = tileScratch.get();
+			scratch.ensure(cells);
+			float[] outH = scratch.height;
+			byte[] outK = scratch.kind;
+			byte[] outS = scratch.surface;
+			byte[] outP = scratch.preview;
+			for (int z = 0; z < height; z++) {
+				int row = x0 + (z0 + z) * country.side;
+				int dstRow = z * width;
+				for (int x = 0; x < width; x++) {
+					int src = row + x, dst = dstRow + x;
+					outK[dst] = country.kind[src];
+					outP[dst] = preview != null && preview[src] ? (byte) 1 : (byte) 0;
+				}
+			}
+			double startX = country.fromX + x0 * (double) scale + half;
+			double startZ = country.fromZ + z0 * (double) scale + half;
+			int flags = FLAG_CACHED_SECONDARY | FLAG_RIVERS_ACROSS | FLAG_ALLOW_SUMMARY | (allowMacro ? FLAG_ALLOW_MACRO : 0);
+			try {
+				boolean handled = (boolean) sampleMapTile.invoke(terrain, startX, startZ, (double) scale,
+						width, height, bottom, top, flags, outH, outK, outS, outP);
+				if (handled) {
+					for (int z = 0; z < height; z++) {
+						int row = x0 + (z0 + z) * country.side;
+						int dstRow = z * width;
+						for (int x = 0; x < width; x++) {
+							int src = row + x, dst = dstRow + x;
+							if (outK[dst] == Route.UNSEEN) continue;
+							if (country.kind[src] == Route.UNSEEN || (preview != null && preview[src] && outP[dst] == 0)) {
+								country.height[src] = outH[dst];
+								country.kind[src] = outK[dst];
+								country.surface[src] = outS[dst];
+								if (preview != null) preview[src] = outP[dst] != 0;
+							}
+						}
+					}
+					return true;
+				}
+			} catch (Throwable failure) {
+				if (failed.compareAndSet(false, true)) {
+					Ski.LOGGER.warn("Alpine batch terrain prediction failed; remaining cells will stay unknown", failure);
+				}
+				return true;
+			}
+		}
+		// Fallback for older Alpine builds (e.g. 0.20.34) or unit-test mocks: use detailed=false for map cells
+		// and cached secondary layers when available.
+		boolean pushed = false, prev = false;
+		if (pushCachedSecondaryOnly != null) {
+			try {
+				prev = (boolean) pushCachedSecondaryOnly.invoke();
+				pushed = true;
+			} catch (Throwable ignored) {}
+		}
+		try {
+			for (int z = 0; z < height; z++) {
+				int wz = country.fromZ + (z0 + z) * scale + half;
+				int row = x0 + (z0 + z) * country.side;
+				for (int x = 0; x < width; x++) {
+					int cell = row + x;
+					if (country.kind[cell] != Route.UNSEEN && (preview == null || !preview[cell])) continue;
+					freerideCell(country, cell, country.fromX + (x0 + x) * scale + half, wz, true);
+					if (preview != null) preview[cell] = false;
+				}
+			}
+			return true;
+		} catch (Throwable failure) {
+			if (failed.compareAndSet(false, true)) {
+				Ski.LOGGER.warn("Alpine terrain prediction failed; remaining cells will stay unknown", failure);
+			}
+			return true;
+		} finally {
+			if (pushed && popCachedSecondaryOnly != null) {
+				try { popCachedSecondaryOnly.invoke(prev); } catch (Throwable ignored) {}
+			}
+		}
+	}
+
+	@Override
 	public void at(Ground country, int cell, int x, int z) {
 		if (failed.get() || country.kind[cell] != Route.UNSEEN) return;
 		try {
 			if (freeride) {
-				freeride(country, cell, x, z);
+				freerideCell(country, cell, x, z, false);
 				return;
 			}
 			Object point = sample.invoke(terrain, (double) x, (double) z, true);
@@ -174,22 +379,15 @@ public final class AlpinePrediction extends Guess {
 				BlockPos pos = new BlockPos(x, (int) high - 1, z);
 				Holder<Biome> biome = material == 0 || Double.isFinite(trees) && trees > .18 ? biome(pos) : null;
 				if (biome != null && wooded(biome) && (!Double.isFinite(trees) || trees > .18)) kind = Route.WOODED;
-				surface = switch (material) {
-					case 0 -> natural(biome, pos, layers);
-					case 1 -> Surface.SNOW; // FIRN
-					case 6 -> layers < 0 || layers >= 8 ? Surface.SNOW : Surface.NONE;
-					case 2, 3 -> Surface.ICE; // PACKED_ICE, BLUE_ICE
-					case 4, 5, 7, 8 -> Surface.NONE; // ROCK, MORAINE, SCREE, ALPINE_SOIL
-					case 9, 10, 11, 12 -> Surface.NONE; // ROAD, ROAD_EDGE, ROAD_LINE, TRACK
-					default -> throw new IllegalArgumentException("Unknown Alpine cover " + material);
-				};
+				Surface naturalSurface = material == 0 ? natural(biome, pos, layers) : Surface.NONE;
+				surface = coverSurface(material, naturalSurface, layers, true);
 				// New Alpine owns thin snow even on scree/rock; zero depth is explicitly dry.
 				if (layers > 0 && layers % 8 != 0 && !Boolean.FALSE.equals(snowy)) surface = Surface.SNOW;
 			}
 			country.height[cell] = (float) high;
 			country.surface[cell] = (byte) surface.ordinal();
 			country.kind[cell] = kind;
-		} catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
+		} catch (Throwable failure) {
 			if (failed.compareAndSet(false, true)) {
 				Ski.LOGGER.warn("Alpine terrain prediction failed; remaining cells will stay unknown", failure);
 			}
@@ -197,12 +395,13 @@ public final class AlpinePrediction extends Guess {
 	}
 
 	/**
-	 * A freeride cell as Alpine's own horizon samples it: one-metre detail only where cells are fine enough to
-	 * show it, turf averaged over the width of the cell, and rivers narrower than the cell kept where they cross it.
+	 * A freeride cell as Alpine's own horizon samples it: one-metre detail on direct route queries where
+	 * requested, macro/LOD surface on bulk map rendering, turf averaged over cell width, and narrow rivers.
 	 */
-	private void freeride(Ground country, int cell, int x, int z) throws ReflectiveOperationException {
+	private void freerideCell(Ground country, int cell, int x, int z, boolean mapMode) throws Throwable {
 		int scale = country.scale;
-		Object point = scale > 1 ? wide.invoke(terrain, (double) x, (double) z, scale <= 2, (double) scale)
+		Object point = (scale > 1 || mapMode)
+				? wide.invoke(terrain, (double) x, (double) z, !mapMode && scale <= 2, (double) scale)
 				: sample.invoke(terrain, (double) x, (double) z, true);
 		double ground = (double) height.invoke(point), high = Math.ceil(ground);
 		if (!(high > bottom && high <= top)) return;
@@ -212,8 +411,19 @@ public final class AlpinePrediction extends Guess {
 		boolean snowy = (boolean) snowfall.invoke(point);
 		double trees = (double) forestFactor.invoke(point);
 		int biome = (int) habitat.invoke(point);
+		byte cliffCover = -1;
+		if (cliffPoint != null && (boolean) cliffPoint.invoke(terrain, (double) x, (double) z)) {
+			Object diag = cliffDiag.get();
+			double cliffGround = (double) cliffLodHeight.invoke(terrain, (double) x, (double) z, ground, diag);
+			if (cliffRock.getBoolean(diag)) {
+				double cliffHigh = Math.ceil(cliffGround);
+				if (!(cliffHigh > bottom && cliffHigh <= top)) return;
+				high = cliffHigh;
+				cliffCover = cliffShelfCover.getByte(diag);
+			}
+		}
 		boolean river = false;
-		if (scale > 1 && riverAcross != null && !(water > high)) {
+		if (cliffCover < 0 && scale > 1 && (!mapMode || scale <= 32) && riverAcross != null && !(water > high)) {
 			// A river narrower than the cell can miss its middle; Alpine's horizon keeps it the same way.
 			double level = (double) riverAcross.invoke(terrain, x - scale / 2.0, z - scale / 2.0, (double) scale, scale / 16.0);
 			if (level > Math.floor(ground)) {
@@ -228,32 +438,51 @@ public final class AlpinePrediction extends Guess {
 			if (!(high > bottom && high <= top)) return;
 			kind = snowy ? Route.OPEN : Route.WET;
 			surface = snowy ? Surface.ICE : Surface.NONE;
+		} else if (cliffCover >= 0) {
+			// 3D coastal sea cliff or stack above sea: rock/scree face, or turf/moss bench.
+			surface = cliffCover == 1 || cliffCover == 2 ? Surface.GRASS : Surface.NONE;
 		} else {
 			if (trees > WOODS && wooded(biome)) kind = Route.WOODED;
 			Object broken = mix == null ? null : mix.invoke(point);
-			if (material == 0 && broken != null && (double) mixShare.invoke(broken) >= BROKEN) material = (int) mixCover.invoke(broken);
-			surface = switch (material) {
-				case 0 -> bare(biome) ? Surface.NONE : Surface.GRASS;
-				case 1 -> Surface.SNOW; // FIRN
-				case 6 -> layers >= 8 ? Surface.SNOW : Surface.NONE; // ALPINE_SNOW
-				case 2, 3 -> Surface.ICE; // PACKED_ICE, BLUE_ICE
-				case 4, 5, 7, 8, 9, 10, 11, 12 -> Surface.NONE; // rock, scree, soil, roads and tracks
-				default -> throw new IllegalArgumentException("Unknown Alpine cover " + material);
-			};
-			if (layers > 0 && layers % 8 != 0 && snowy) surface = Surface.SNOW;
+			boolean mixedSnow = false;
+			if (broken != null && (double) mixShare.invoke(broken) >= BROKEN) {
+				int mixedCover = (int) mixCover.invoke(broken);
+				if (mixedCover == 6) mixedSnow = true;
+				else if (material == 0) material = mixedCover;
+			}
+			surface = coverSurface(material, bare(biome) ? Surface.NONE : Surface.GRASS, layers, false);
+			if (mixedSnow || (layers > 0 && layers % 8 != 0 && snowy)) surface = Surface.SNOW;
 		}
 		country.height[cell] = (float) high;
 		country.surface[cell] = (byte) surface.ordinal();
 		country.kind[cell] = kind;
 	}
 
+	private static Surface coverSurface(int material, Surface naturalSurface, int layers, boolean allowNegativeFullSnow) {
+		return switch (material) {
+			case 0 -> naturalSurface;
+			case 1, 16 -> Surface.SNOW; // FIRN, FIRN_ICE
+			case 6 -> (allowNegativeFullSnow && layers < 0) || layers >= 8 ? Surface.SNOW : Surface.NONE; // ALPINE_SNOW
+			case 2, 3, 17 -> Surface.ICE; // PACKED_ICE, BLUE_ICE, DIRTY_ICE
+			case 4, 5, 7, 8, 9, 10, 11, 12, 13 -> Surface.NONE; // rock, scree, soil, roads, tracks, railway ballast
+			case 14, 15 -> Surface.GRASS; // FOREST_FLOOR, FOREST_MOSS
+			default -> throw new IllegalArgumentException("Unknown Alpine cover " + material);
+		};
+	}
+
 	private static boolean wooded(int habitat) {
 		return habitat == FOREST || habitat == BIRCH_FOREST || habitat == TAIGA || habitat == SNOWY_TAIGA
-				|| habitat == GROVE || habitat == WINDSWEPT_FOREST || habitat == FLOWER_FOREST;
+				|| habitat == GROVE || habitat == WINDSWEPT_FOREST || habitat == FLOWER_FOREST
+				|| habitat == CHERRY_GROVE || habitat == OLD_GROWTH_SPRUCE_TAIGA || habitat == DARK_FOREST
+				|| habitat == LOWLAND_FOREST || habitat == LOWLAND_BIRCH || habitat == LOWLAND_FLOWER
+				|| habitat == LOWLAND_TAIGA || habitat == LOWLAND_SNOWY_TAIGA || habitat == LOWLAND_JUNGLE
+				|| habitat == CLOUD_FOREST || habitat == LARCH_HIGHLANDS;
 	}
 
 	private static boolean bare(int habitat) {
-		return habitat == STONY_PEAKS || habitat == BEACH || habitat == SNOWY_BEACH || habitat == STONY_SHORE;
+		return habitat == STONY_PEAKS || habitat == BEACH || habitat == SNOWY_BEACH || habitat == STONY_SHORE
+				|| habitat == BADLANDS || habitat == LOWLAND_BEACH || habitat == LOWLAND_DESERT
+				|| habitat == LOWLAND_ROCKY_SHORE;
 	}
 
 	private Holder<Biome> biome(BlockPos pos) {

@@ -112,3 +112,38 @@
 ```
 
 普通测试跳过性能计时。构造世界探针同时包含已有路线跟随检查，已知的两个陡坡 `stuck` 案例见 `route-performance.md`，与本次地图验证分开判断。
+
+## 端到端流水线与 Alpine Freeride 极限优化（2026-11-26）
+
+除 Alpine 侧批量采样与摘要旁路外，端到端同步优化了服务端扫描与客户端缓存/着色流水线：
+
+- **服务端并行分片与反压（`MapStream` / `MapSurvey` / `MapStreamAskPayload` / `WorldGround`）**：
+  - 保留 `MapStream.predict` 兼容原确定性切片测试，新增 `MapStream.stream` 用于正式服务推流：根据图宽自适应分片（16/32/64，`513×513` 从 1089 片降为 81 片），并采用 `MAX_IN_FLIGHT = 8` 有界队列取代每片等待主线程 `TickTask` 往返的串行锁步。
+  - `MapStreamAskPayload` 可选协议升至版本 `2`，支持流式节流 `STREAM_AGAIN = 2` tick 与 `missingMask` 位图按需跳过客户端已精确缓存的分片；`WorldGround.survey` 在 `scale >= 4` 时只探测玩家视距/出生点/强制加载区块包围盒内的区块。
+- **客户端缓存与并行着色（`MapCache` / `MapHud` / `MapRaster`）**：
+  - `MapCache` 升级至版本 `7`（`TILE_SHIFT = 7` 位运算寻址），提供 `mergeAll` 批量合并，并通过 `drainDirtyForSave` + 独立 `DISK_WRITER` 线程将 GZIP 落盘从 `WORKER` 渲染/合并线程移出。
+  - `MapHud` 在活跃流式期间将全图重绘节流至 120 ms，取消开图/拖动等待本地重绘完成才发包的延迟，记录 `settledArea` 避免重复请求已完成或越界稳定视图。
+  - `MapRaster` 为高程模式增加 1024 项颜色 LUT，并在 `side >= 513` 时启用 `IntStream.range(0, side).parallel()` 多核着色。
+
+### 基准对比（`AlpineMapBenchmarkTest` / `MapCacheTest`，纯 Java Alpine 模型、Windows / Java 21、同配置重测）
+
+| 场景 | 指标 | 优化前（0.21.0 旧版） | 优化后（新 Alpine + 新 Ski） | 提升 |
+|---|---|---:|---:|---:|
+| `[HOT] scale=1`（513×513） | `patches` | 1089 | 81 | 13.4× |
+| `[HOT] scale=1`（513×513） | `firstPatch` / `stream` | 778.3 ms / 4214.8 ms | 142.7 ms / 661.7 ms | 5.5× / 6.4× |
+| `[HOT] scale=2`（513×513） | `stream` / `raster(d1)` | 1441.7 ms / 33.3 ms | 535.4 ms / 2.0 ms | 2.7× / 16.7× |
+| `[HOT] scale=4`（513×513） | `stream` / `raster(d4)` | 1556.1 ms / 260.8 ms | 429.8 ms / 23.2 ms | 3.6× / 11.2× |
+| `[COLD] scale=16`（129×129） | `firstPatch` / `stage1` 预览 | 10975.6 ms / — | 12.8 ms / 154.3 ms | **857× 首图** |
+| `[COLD] scale=16`（129×129） | `stream`（含异步精确烘焙） | 69482.2 ms | 13916.8 ms | 5.0× |
+| `[COLD] scale=64`（65×65） | `firstPatch` / `stage1` 预览 | 3579.5 ms / — | 8.6 ms / 15.3 ms | **416× 首图** |
+| `[COLD] scale=64`（65×65） | `stream`（含异步精确烘焙） | 102362.4 ms | 4381.5 ms | **23.4×** |
+| `[HOT2] scale=64`（64m 摘要） | `firstPatch` / `stream` | 6.6 ms / 37.7 ms | 1.8 ms / 7.5 ms | 3.7× / 5.0× |
+| `MapCacheTest`（513×513） | 缓存组装 / 着色 | — | 2.080 ms / 1.941 ms | — |
+
+复现测试与基准命令：
+
+```powershell
+$env:JAVA_HOME = '<path-to-jdk-21>'
+./gradlew.bat :1.21.1-fabric:test :1.21.1-fabric:build :1.21.1-neoforge:build "-PskiAlpinePrediction=<path-to-frizzzles-dream-jar>" --offline --console=plain
+./gradlew.bat :1.21.1-fabric:test --tests dev.ski.compat.alpine.AlpineMapBenchmarkTest --tests dev.ski.client.map.MapCacheTest.benchmarkCachedMapAndRaster "-PskiAlpinePrediction=<path-to-frizzzles-dream-jar>" -PskiAlpineMapBenchmark -PskiMapBenchmark --offline --rerun-tasks --console=plain
+```
