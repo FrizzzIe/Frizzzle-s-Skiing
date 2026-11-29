@@ -40,6 +40,7 @@ public final class GearModel {
 
 	private static ModelPart pole;
 	private static final GearRenderPass renderPass = new GearRenderPass();
+	private static final Object RIGHT_SKI_MOTION = new Object(), LEFT_SKI_MOTION = new Object(), BOARD_MOTION = new Object();
 
 	private GearModel() {
 	}
@@ -100,9 +101,14 @@ public final class GearModel {
 		pose.translate(foot.x / 16, foot.y / 16, foot.z / 16);
 		pose.mulPose(Axis.YP.rotation(yaw));
 		pose.mulPose(Axis.XP.rotation(pitch));
-		DeckMesh.SKI.render(pose, consumer, light, custom);
-		BindingModel.SKI.render(pose, consumer, light);
-		pose.popPose();
+		boolean motion = NanoXessMotion.begin(hipX < 0 ? RIGHT_SKI_MOTION : LEFT_SKI_MOTION, pose);
+		try {
+			DeckMesh.SKI.render(pose, consumer, light, custom);
+			BindingModel.SKI.render(pose, consumer, light);
+		} finally {
+			NanoXessMotion.end(motion);
+			pose.popPose();
+		}
 	}
 
 	/**
@@ -119,9 +125,14 @@ public final class GearModel {
 		pose.translate((right.x + left.x) / 32, (right.y + left.y) / 32, (right.z + left.z) / 32);
 		pose.mulPose(Axis.YP.rotation(-Mth.HALF_PI));
 		pose.mulPose(Axis.XP.rotation(pitch));
-		DeckMesh.BOARD.render(pose, consumer, light, custom);
-		BindingModel.renderBoard(pose, consumer, light);
-		pose.popPose();
+		boolean motion = NanoXessMotion.begin(BOARD_MOTION, pose);
+		try {
+			DeckMesh.BOARD.render(pose, consumer, light, custom);
+			BindingModel.renderBoard(pose, consumer, light);
+		} finally {
+			NanoXessMotion.end(motion);
+			pose.popPose();
+		}
 	}
 
 	/** Draws the board under the feet of two legs that begin at {@code hipX} to either side and are turned as given, the right one first. */
@@ -202,6 +213,15 @@ public final class GearModel {
 		pose.scale(-scale, -scale, scale);
 		pose.translate(0, -1.501F, 0);
 
+		boolean motion = NanoXessMotion.beginFirstPerson(player, partialTick);
+		try {
+			renderFirstPersonGear(pose, player, partialTick, state, stance);
+		} finally {
+			NanoXessMotion.endFirstPerson(motion);
+		}
+	}
+
+	private static void renderFirstPersonGear(PoseStack pose, AbstractClientPlayer player, float partialTick, RiderState state, RiderPose stance) {
 		int light = LevelRenderer.getLightColor(player.level(), BlockPos.containing(player.getEyePosition(partialTick)));
 		MultiBufferSource.BufferSource buffers = Minecraft.getInstance().renderBuffers().bufferSource();
 		var stack = player.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.FEET);
