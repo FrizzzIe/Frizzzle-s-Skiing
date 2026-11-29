@@ -488,8 +488,8 @@ public class MapScreen extends Screen {
 		if (RouteGuide.bound()) {
 			double fy = sampleHeightOrFallback(sheet, RouteGuide.thereX(), RouteGuide.thereZ(), targetY);
 			if (VIEW_3D.project(RouteGuide.thereX(), fy, RouteGuide.thereZ(), pt)
-					&& pt[0] >= 2 && pt[0] <= width - 7 && pt[1] >= 10 && pt[1] <= height - 2) {
-				MapHud.drawFlag(graphics, Mth.floor(pt[0]), Mth.floor(pt[1]));
+					&& pt[0] >= -12 && pt[0] <= width + 12 && pt[1] >= -4 && pt[1] <= height + 20) {
+				MapHud.drawDestinationMarker(graphics, pt[0], pt[1], 1.0F);
 			}
 		}
 		drawSuggestionBadges3D(graphics, sheet);
@@ -724,21 +724,26 @@ public class MapScreen extends Screen {
 			}
 		}
 		graphics.flush();
-		// Draw numbered endpoint badges 1..6.
+		// Draw circular numbered endpoint badges 1..6.
 		for (int idx = 0; idx < list.size(); idx++) {
 			Route r = list.get(idx).route();
-			int ex = Mth.floor(middleX + (r.x[r.size - 1] - x) * size);
-			int ey = Mth.floor(middleY + (r.z[r.size - 1] - z) * size);
+			double ex = middleX + (r.x[r.size - 1] - x) * size;
+			double ey = middleY + (r.z[r.size - 1] - z) * size;
 			if (ex < 8 || ex > width - 8 || ey < 8 || ey > height - 8) {
 				continue;
 			}
-			boolean hovered = idx == hoveredSuggestion;
-			int half = hovered ? 7 : 6;
-			graphics.fill(ex - half - 1, ey - half - 1, ex + half + 1, ey + half + 1, hovered ? WAY_PICKED : 0xD0000000);
-			graphics.fill(ex - half, ey - half, ex + half, ey + half, SUGGEST_BADGE[idx % SUGGEST_BADGE.length]);
-			String num = String.valueOf(idx + 1);
-			graphics.drawString(font, num, ex - font.width(num) / 2, ey - font.lineHeight / 2 + 1, WHITE, false);
+			drawSuggestionBadge(graphics, ex, ey, idx, idx == hoveredSuggestion);
 		}
+	}
+
+	private void drawSuggestionBadge(GuiGraphics graphics, double ex, double ey, int idx, boolean hovered) {
+		double radius = hovered ? 7.5 : 6.5;
+		MapHud.fillCircle(graphics, ex, ey, radius + 1.4, 0x80090D14, 24);
+		MapHud.fillCircle(graphics, ex, ey, radius, SUGGEST_BADGE[idx % SUGGEST_BADGE.length], 24);
+		MapHud.drawRing(graphics, ex, ey, radius - 0.5, radius + 0.8, hovered ? WAY_PICKED : 0xE8FFFFFF, hovered ? WAY_PICKED : 0xE8FFFFFF, 24);
+		graphics.flush();
+		String num = String.valueOf(idx + 1);
+		graphics.drawString(font, num, Mth.floor(ex - font.width(num) / 2.0 + 0.5), Mth.floor(ey - font.lineHeight / 2.0 + 1.0), WHITE, false);
 	}
 
 	private void drawSuggestionPanel(GuiGraphics graphics, MapHud.Sheet sheet) {
@@ -1088,16 +1093,11 @@ public class MapScreen extends Screen {
 			if (!VIEW_3D.project(r.x[last], eyWorld, r.z[last], pt)) {
 				continue;
 			}
-			int ex = Mth.floor(pt[0]), ey = Mth.floor(pt[1]);
+			double ex = pt[0], ey = pt[1];
 			if (ex < 8 || ex > width - 8 || ey < 8 || ey > height - 8) {
 				continue;
 			}
-			boolean hovered = idx == hoveredSuggestion;
-			int half = hovered ? 7 : 6;
-			graphics.fill(ex - half - 1, ey - half - 1, ex + half + 1, ey + half + 1, hovered ? WAY_PICKED : 0xD0000000);
-			graphics.fill(ex - half, ey - half, ex + half, ey + half, SUGGEST_BADGE[idx % SUGGEST_BADGE.length]);
-			String num = String.valueOf(idx + 1);
-			graphics.drawString(font, num, ex - font.width(num) / 2, ey - font.lineHeight / 2 + 1, WHITE, false);
+			drawSuggestionBadge(graphics, ex, ey, idx, idx == hoveredSuggestion);
 		}
 	}
 
