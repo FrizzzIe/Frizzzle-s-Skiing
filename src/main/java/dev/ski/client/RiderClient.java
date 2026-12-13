@@ -22,6 +22,7 @@ import dev.ski.client.sound.ModSounds;
 import dev.ski.client.sound.SlideSound;
 import dev.ski.client.sound.WindSound;
 import dev.ski.network.AttitudePayload;
+import dev.ski.network.ImpactPayload;
 import dev.ski.network.StowPayload;
 import dev.ski.rider.Attitude;
 import dev.ski.rider.GearItem;
@@ -61,7 +62,7 @@ public final class RiderClient {
 	public static final KeyMapping GRAB = new KeyMapping("key.ski.grab", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_B, KEYS);
 	private static final Quaternionf told = new Quaternionf();
 	private static RiderState toldBy;
-	private static int toldChest;
+	private static int toldChest, toldCrash;
 	@Nullable
 	private static Grab toldGrab;
 	/** Resend periodically so a player newly tracking us gets our current attitude even when it is held still. */
@@ -86,7 +87,7 @@ public final class RiderClient {
 	/** Called each tick for the player of this client, before they are moved. */
 	public static void keys(Player player) {
 		while (STOW.consumeClick()) {
-			if (GearItem.carriedBy(player)) {
+			if (GearItem.carriedBy(player) && !RiderState.of(player).isCrashing()) {
 				ClientNetwork.send(StowPayload.INSTANCE);
 			}
 		}
@@ -222,13 +223,21 @@ public final class RiderClient {
 	/** Called at the end of each tick of a player seen skiing. */
 	private static void tick(Player player, RiderState state) {
 		if (player.isLocalPlayer()) {
-			if (toldBy != state || toldChest != state.chest || toldGrab != state.grab || player.tickCount % RESEND == 0
+			int crashCode = state.crashCode();
+			if (toldBy != state || toldChest != state.chest || toldGrab != state.grab || toldCrash != crashCode || player.tickCount % RESEND == 0
 					|| Attitude.difference(state.attitude, told) >= CHANGED) {
-				ClientNetwork.send(new AttitudePayload(player.getId(), state.attitude, state.chest < 0, state.grab));
+				ClientNetwork.send(new AttitudePayload(player.getId(), state.attitude, state.chest < 0, state.grab, crashCode));
 				told.set(state.attitude);
 				toldBy = state;
 				toldChest = state.chest;
 				toldGrab = state.grab;
+				toldCrash = crashCode;
+			}
+			if (state.pendingLanding != null) {
+				ClientNetwork.send(new ImpactPayload(state.pendingLanding));
+			}
+			if (state.pendingWall != null) {
+				ClientNetwork.send(new ImpactPayload(state.pendingWall));
 			}
 		}
 		if (player.isLocalPlayer() && ModSounds.over(wind)) {
@@ -276,9 +285,25 @@ public final class RiderClient {
 		if (state.crashed) {
 			level.playLocalSound(x, y, z, SoundEvents.PLAYER_BIG_FALL, SoundSource.PLAYERS, 0.8F, 0.8F + random.nextFloat() * 0.2F, false);
 		}
+		if (state.crashPhase == RiderState.CrashPhase.TUMBLE && !state.airborne && state.speed > 0.08 && snow && player.tickCount % 2 == 0) {
+			SnowSpray.landed(player, state, powder, x, y, z, 0.35F);
+			if (player.tickCount % 4 == 0) {
+				level.playLocalSound(x, y, z, fall, SoundSource.PLAYERS, 0.35F, 0.65F + random.nextFloat() * 0.15F, false);
+			}
+		}
 		if (player.isLocalPlayer()) {
-			Component did = state.crashed ? Component.translatable("message.ski.crashed")
-					: landed(trick(state.landed, state.rolled, state.spun, state.corked, state.rode), state.grabbed, state.landing, state.flown);
+			Component did;
+			if (state.crashed) {
+				String key = switch (state.crashCause) {
+					case IMPACT -> "message.ski.crashed.impact";
+					case EDGE_CATCH -> "message.ski.crashed.edge";
+					case WALL -> "message.ski.crashed.wall";
+					default -> "message.ski.crashed";
+				};
+				did = Component.translatable(key);
+			} else {
+				did = landed(trick(state.landed, state.rolled, state.spun, state.corked, state.rode), state.grabbed, state.landing, state.flown);
+			}
 			if (did != null) {
 				player.displayClientMessage(did, true);
 			}

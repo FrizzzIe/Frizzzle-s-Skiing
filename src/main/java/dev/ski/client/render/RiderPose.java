@@ -164,9 +164,10 @@ public record RiderPose(float amount, float knee, float kneeRight, float kneeLef
 		float roll = roll(player, partialTick), planted = share * (1 - air);
 		Grab grab = state.shown.gripped();
 		float grip = grab == null ? 0 : amount * state.shown.grip(partialTick), wobble = amount * state.shown.wobble(partialTick);
+		float crash = amount * state.shown.crash(partialTick), getup = amount * state.shown.getup(partialTick);
 		float edge = board ? edge(chest * roll, planted) : 0, heel = Math.max(0, -edge), toe = Math.max(0, edge);
 		float stood = 0.5F + 0.4F * tuck - 0.1F * air + 0.06F * crunch + 0.2F * slide + motion * (2 * weight.load(partialTick) - 0.15F * air * weight.reach(partialTick))
-				+ 0.55F * stow + SKIM_SAT * skim + GRAB_DRAWN * grip;
+				+ 0.55F * stow + SKIM_SAT * skim + GRAB_DRAWN * grip + 0.25F * crash + 0.35F * getup;
 		if (board) {
 			stood = stood * UPRIGHT + HEEL_SAT * heel - TOE_STRAIGHT * toe;
 		}
@@ -187,7 +188,7 @@ public record RiderPose(float amount, float knee, float kneeRight, float kneeLef
 			ahead = over;
 		}
 		float body = Mth.clamp(amount * Mth.lerp(share, given, late) * 1.1F + 0.3F * crunch + fore + 0.15F * stow
-				+ THROWN_OVER * ahead - SKIM_UPRIGHT * skim - TOE_UP * toe + GRAB_BENT * grip, board ? -0.4F : -0.2F, 1.55F);
+				+ THROWN_OVER * ahead - SKIM_UPRIGHT * skim - TOE_UP * toe + GRAB_BENT * grip + 0.25F * crash + 0.30F * getup, board ? -0.4F : -0.2F, 1.55F);
 		float tilt = Mth.clamp(sway + THROWN_SIDE * aside + WOBBLE_TILT * wobble, -0.6F, 0.6F);
 		float twist = Mth.clamp(motion * weight.twist(partialTick) * Mth.DEG_TO_RAD + THROWN_ROUND * round - (board ? state.shown.lead(partialTick) * amount * OPEN : 0), -0.8F, 0.8F);
 		float spread = board ? amount * (ASTRIDE + 0.04F * slide) : amount * (0.05F + 0.15F * brake + 0.08F * slide) + planted * APART * Math.min(1, Math.abs(roll) / EDGED);
@@ -221,6 +222,10 @@ public record RiderPose(float amount, float knee, float kneeRight, float kneeLef
 		// The arms lead it: down and back to go over forwards, up to go over backwards, out to go over sideways, and round to go round.
 		armX += (ahead > 0 ? ARMS_DOWN : ARMS_UP) * ahead;
 		armZ += ARMS_OUT * Math.abs(aside);
+		if (crash > 0F || getup > 0F) {
+			armX = Mth.lerp(crash, armX, -0.4F) - 0.65F * getup;
+			armZ += 0.85F * crash + 0.35F * getup;
+		}
 		float armSwing = Mth.clamp(motion * (0.6F * weight.swing(partialTick) + 0.8F * weight.flail(partialTick)) + ARMS_ROUND * round, -1.2F, 1.2F);
 
 		// The poles are a matter of where the ground is, so they are worked out as seen from the skis, which lie on

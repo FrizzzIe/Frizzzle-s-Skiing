@@ -90,14 +90,17 @@ public abstract class CameraMixin implements RiderCamera {
 		}
 
 		float roll = state.shown.roll(partialTick), air = state.shown.air(partialTick), compress = state.shown.compress(partialTick), slam = state.shown.slam(partialTick);
+		float crash = state.shown.crash(partialTick), getup = state.shown.getup(partialTick);
+		float crashMix = Mth.clamp(Math.max(crash, getup), 0F, 1F);
 		// Two waves that never quite repeat, at a pace set by the distance covered.
 		double phase = state.shown.phase(partialTick);
 		float shake = (float) (Math.sin(phase) * 0.6 + Math.sin(phase * 1.73 + 1.3) * 0.4) * amount * Math.min(1, state.shown.rush(partialTick) / 0.5F) * (1 - air);
 
 		// Of what the body does of its own weight the eyes have only what the legs give under them: the rest is for whoever looks on.
 		double down = amount * STANCE * (1 - 0.5 * air) + state.shown.tuck(partialTick) * (player.isCrouching() ? 0.05 : TUCK) + compress + slam
-				+ ClientConfig.body / 100F * state.shown.body().load(partialTick) - shake * CHATTER;
-		down = Math.min(down, Math.max(0, player.getEyeHeight() - KNEES));
+				+ ClientConfig.body / 100F * state.shown.body().load(partialTick) - shake * CHATTER + state.shown.crashDip(partialTick) * amount;
+		double kneeFloor = Mth.lerp(crashMix, KNEES, 0.55);
+		down = Math.min(down, Math.max(0, player.getEyeHeight() - kneeFloor));
 		double side = Math.sin(roll * Mth.DEG_TO_RAD) * RiderPose.SWAY, ahead = Math.sin(state.shown.lean(partialTick) * Mth.DEG_TO_RAD) * RiderPose.REACH;
 		float yaw = Mth.rotLerp(partialTick, player.yBodyRotO, player.yBodyRot) * Mth.DEG_TO_RAD;
 		double headX = -Mth.sin(yaw), headZ = Mth.cos(yaw);
@@ -106,10 +109,16 @@ public abstract class CameraMixin implements RiderCamera {
 		// Leaning right turns the view clockwise, for one who looks the way they go; landing nods the head, and a
 		// hard one nods it hard. Coming down, the eyes go some of the way to where the fall is taking them.
 		// One that was not clean rocks it from side to side, for as long as the skier takes to have their skis again.
-		rotation.rotateZ(-(roll * ROLL * state.lookAlong(player, partialTick) + shake * 0.25F + state.shown.wobble(partialTick) * WOBBLE * amount) * Mth.DEG_TO_RAD);
-		rotation.rotateX(-compress * 0.15F - slam * SLAM_NOD - Math.min(state.shown.dive(partialTick), DIVE_MOST) * ClientConfig.fallLook / 100F * Mth.DEG_TO_RAD);
+		// During a crash, keep first-person camera tilt bounded and upright rather than spinning 360 degrees.
+		rotation.rotateZ(-(roll * ROLL * state.lookAlong(player, partialTick) + shake * 0.25F
+				+ (state.shown.wobble(partialTick) * WOBBLE + state.shown.crashRoll(partialTick)) * amount) * Mth.DEG_TO_RAD);
+		rotation.rotateX(-compress * 0.15F - slam * SLAM_NOD
+				- (Math.min(state.shown.dive(partialTick), DIVE_MOST) * ClientConfig.fallLook / 100F + state.shown.crashPitch(partialTick) * amount) * Mth.DEG_TO_RAD);
 		// The same world attitude as the model, about the same point of it; the optional level view takes only horizontal radio yaw.
 		Quaternionf over = state.viewRotation(partialTick, ClientConfig.level);
+		if (crashMix > 0F) {
+			over = new Quaternionf(over).slerp(new Quaternionf(), Mth.clamp(crashMix * 1.4F, 0F, 1F)).normalize();
+		}
 		Vector3f middle = RiderPose.pivot(player, partialTick).rotateY(Mth.PI - yaw);
 		Vector3f arm = new Vector3f((float) (position.x - Mth.lerp(partialTick, player.xo, player.getX())),
 				(float) (position.y - Mth.lerp(partialTick, player.yo, player.getY()) - lift),

@@ -61,6 +61,11 @@ public final class Shown {
 	float compress, compressO, compressSpeed;
 	float slam, slamO, slamSpeed;
 	float wobble, wobbleO, wobbleSpeed;
+	float crash, crashO;
+	float getup, getupO;
+	float crashRoll, crashRollO;
+	float crashDip, crashDipO;
+	float crashPitch, crashPitchO;
 	/** How much a hand is on the skis, and which grab it is or last was, to let go of. */
 	float grip, gripO;
 	@Nullable
@@ -96,6 +101,11 @@ public final class Shown {
 		compressO = compress;
 		slamO = slam;
 		wobbleO = wobble;
+		crashO = crash;
+		getupO = getup;
+		crashRollO = crashRoll;
+		crashDipO = crashDip;
+		crashPitchO = crashPitch;
 		gripO = grip;
 		phaseO = phase;
 		shownO = shown;
@@ -107,7 +117,7 @@ public final class Shown {
 
 		amount = Mth.approach(amount, state.skiing ? 1 : 0, 0.15F);
 		if (amount <= 0 && amountO <= 0) {
-			roll = pitch = tuck = brake = slid = air = rush = fall = dive = compress = compressSpeed = slam = slamSpeed = wobble = wobbleSpeed = grip = sunk = skim = stored = charging = carrying = 0;
+			roll = pitch = tuck = brake = slid = air = rush = fall = dive = compress = compressSpeed = slam = slamSpeed = wobble = wobbleSpeed = crash = getup = crashRoll = crashDip = crashPitch = grip = sunk = skim = stored = charging = carrying = 0;
 			shown = shownO = y;
 			lead = leadO = state.chest;
 			body.rest();
@@ -190,6 +200,14 @@ public final class Shown {
 		wobbleSpeed += state.shaken * WOBBLE;
 		wobbleSpeed -= wobble * 0.3F + wobbleSpeed * 0.12F;
 		wobble = Mth.clamp(wobble + wobbleSpeed, -1, 1);
+		// Multi-tick crash smoothing: keeps first-person view gentle while third-person sees the full wipeout.
+		boolean tumbling = state.skiing && state.crashPhase == RiderState.CrashPhase.TUMBLE;
+		boolean gettingUp = state.skiing && state.crashPhase == RiderState.CrashPhase.GETUP;
+		crash = Mth.approach(crash, tumbling ? 1F : 0F, tumbling ? 0.35F : 0.2F);
+		getup = Mth.approach(getup, gettingUp ? 1F : 0F, 0.25F);
+		crashRoll += ((tumbling ? state.crashDir * 20F : gettingUp ? state.crashDir * 6F : 0F) - crashRoll) * 0.25F;
+		crashDip += ((tumbling ? 0.55F : gettingUp ? 0.28F : 0F) - crashDip) * 0.25F;
+		crashPitch += ((state.crashed ? 12F : tumbling ? 4F : 0F) - crashPitch) * 0.22F;
 		// A hand goes to the skis quickly, and as quickly comes away again.
 		if (state.skiing && state.airborne && state.grab != null) {
 			gripped = state.grab;
@@ -328,6 +346,31 @@ public final class Shown {
 	/** How far a landing that was not clean has the skier rocking, to the right if more than none: from -1 to 1. */
 	public float wobble(float partialTick) {
 		return Mth.lerp(partialTick, wobbleO, wobble);
+	}
+
+	/** Smoothed tumble state intensity, from 0 to 1. */
+	public float crash(float partialTick) {
+		return Mth.lerp(partialTick, crashO, crash);
+	}
+
+	/** Smoothed get-up phase intensity, from 0 to 1. */
+	public float getup(float partialTick) {
+		return Mth.lerp(partialTick, getupO, getup);
+	}
+
+	/** Gentle bounded first-person camera roll during a crash, in degrees. */
+	public float crashRoll(float partialTick) {
+		return Mth.lerp(partialTick, crashRollO, crashRoll);
+	}
+
+	/** Smooth eye-height sink toward the snow during a crash, in blocks. */
+	public float crashDip(float partialTick) {
+		return Mth.lerp(partialTick, crashDipO, crashDip);
+	}
+
+	/** Mild bounded downward camera nod during a crash, in degrees. */
+	public float crashPitch(float partialTick) {
+		return Mth.lerp(partialTick, crashPitchO, crashPitch);
 	}
 
 	/** How much of the way a hand is to the grab that {@link #gripped} is, from 0 to 1. */

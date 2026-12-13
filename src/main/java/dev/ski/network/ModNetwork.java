@@ -11,6 +11,8 @@ import org.jetbrains.annotations.Nullable;
 
 import dev.ski.platform.Platform;
 import dev.ski.rider.GearItem;
+import dev.ski.rider.Grab;
+import dev.ski.rider.RiderState;
 import dev.ski.workshop.WorkshopMenu;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
@@ -36,7 +38,11 @@ public final class ModNetwork {
 	public static final Channel<ToolPayload> TOOL = toServer(ToolPayload.TYPE, ToolPayload.CODEC, (payload, player) -> payload.apply(player));
 	public static final Channel<StowPayload> STOW = toServer(StowPayload.TYPE, StowPayload.CODEC, (payload, player) -> GearItem.toggle(player));
 	public static final Channel<AttitudePayload> ATTITUDE = add(new Channel<>(AttitudePayload.TYPE, AttitudePayload.CODEC, false, true,
-			(payload, player) -> Platform.get().sendToTrackingAndSelf(player, payload.from(player))));
+			(payload, player) -> {
+				RiderState.of(player).acceptServerAttitude(payload.rotation(), payload.switched(), Grab.of(payload.grab()), payload.crash());
+				Platform.get().sendToTrackingAndSelf(player, payload.from(player));
+			}));
+	public static final Channel<ImpactPayload> IMPACT = toServer(ImpactPayload.TYPE, ImpactPayload.CODEC, (payload, player) -> payload.apply(player)).optional();
 	public static final Channel<WayAskPayload> WAY_ASK = toServer(WayAskPayload.TYPE, WayAskPayload.CODEC,
 			(payload, player) -> payload.answer(player, way -> send(player, way)));
 	public static final Channel<WayPayload> WAY = toClient(WayPayload.TYPE, WayPayload.CODEC);
