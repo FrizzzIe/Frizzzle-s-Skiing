@@ -1,6 +1,8 @@
 package dev.ski.rider;
 
+import dev.ski.compat.microvoxel.DeepSnow;
 import dev.ski.core.rider.Forces;
+import dev.ski.core.rider.Penalties;
 import dev.ski.core.terrain.Surface;
 import dev.ski.terrain.Terrain;
 import dev.ski.terrain.WallSurface;
@@ -115,26 +117,36 @@ public final class Wall {
 		Vector3f up = new Vector3f(0, 1, 0);
 		Quaternionf level = new Quaternionf().rotationTo(new Vector3f((float) normal.x(), (float) normal.y(), (float) normal.z()), up);
 		Vector3f going = level.transform(new Vector3f((float) velocity.x, (float) velocity.y, (float) velocity.z));
-		Tricks.land(state, new Quaternionf(level).mul(state.attitude), going.x, going.z);
+		Surface wallSurface = surface(player.level(), at, normal);
+		double fresh = DeepSnow.fresh(player.level(), at.x(), at.y(), at.z());
+		int kind = DeepSnow.kind(player.level(), at.x(), at.y(), at.z());
+		Penalties.SurfaceProfile profile = Penalties.surfaceProfile(wallSurface, fresh, kind, false);
+		Quaternionf relAttitude = new Quaternionf(level).mul(state.attitude);
+		Penalties.LandingEval eval = Tricks.land(state, relAttitude, going.x, going.z, into, profile);
 		state.impact = (float) Math.max(state.impact, into);
+		float relTilt = Attitude.tilt(relAttitude);
+		if (!profile.fluid() && (into > 0.35 || eval.grade() == Penalties.Grade.CRASH)) {
+			byte flags = (byte) ((eval.headFirst() ? RiderState.PendingImpact.FLAG_HEAD_FIRST : 0)
+					| (eval.cause() == Penalties.CrashCause.EDGE_CATCH ? RiderState.PendingImpact.FLAG_EDGE_CATCH : 0));
+			state.pendingLanding = new RiderState.PendingImpact(RiderState.PendingImpact.KIND_LANDING, (float) into, relTilt,
+					(byte) eval.grade().ordinal(), flags, 0F, 0F);
+		}
 		if (state.crashed) {
 			// Down on anything but the skis, on a wall: off it, and down.
-			state.impact = Math.max(state.impact, 0.8F);
-			velocity.fma(into, normal).mul(Tricks.TUMBLE);
-			state.store *= Tricks.TUMBLE * Tricks.TUMBLE;
+			state.impact = Math.max(state.impact, 0.85F);
+			velocity.fma(into, normal).mul(0.5);
 			state.peak = at.y();
 			state.wallLeft = false;
+			float leanX = Attitude.lean(relAttitude, new Vector3f()).x;
+			float dir = leanX != 0 ? Math.signum(leanX) : 1F;
+			float severity = (float) Mth.clamp(Math.max(into / Math.max(0.5, Penalties.CRASH_INTO * profile.impactForgive()), relTilt / 90.0), 0.45, 1.0);
+			state.startCrash(eval.cause(), severity, dir, profile);
 			sent(player, state, velocity);
 			return true;
 		}
 		velocity.fma(into, normal);
-		if (into > 0.4) {
-			double kept = 1 - Math.min(0.12, (into - 0.4) * 0.2);
-			velocity.mul(kept);
-			state.store *= kept;
-		}
-		if (state.landing != null && state.landing != RiderState.Landing.CLEAN) {
-			double kept = 1 - (state.landing == RiderState.Landing.BACKSEAT ? Tricks.BACKSEAT_COST : Tricks.SKETCHY_COST) * Math.abs(state.shaken);
+		if (eval.speedCost() > 0) {
+			double kept = Math.max(0.25, 1.0 - eval.speedCost());
 			velocity.mul(kept);
 			state.store *= kept;
 		}

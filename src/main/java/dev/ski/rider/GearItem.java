@@ -85,7 +85,7 @@ public class GearItem extends Item implements Equipable {
 	/** Steps a player out of the skis they have on, or back into them. To be called on the server. */
 	public static void toggle(Player player) {
 		ItemStack stack = player.getItemBySlot(EquipmentSlot.FEET);
-		if (!(stack.getItem() instanceof GearItem) || player.isSpectator()) {
+		if (!(stack.getItem() instanceof GearItem) || player.isSpectator() || RiderState.of(player).isCrashing()) {
 			return;
 		}
 		boolean stowed = !stowed(stack);

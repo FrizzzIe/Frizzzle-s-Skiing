@@ -1,5 +1,8 @@
 package dev.ski.rider;
 
+import dev.ski.core.rider.Penalties;
+import dev.ski.core.terrain.Surface;
+import org.joml.Quaternionf;
 import org.joml.Quaternionfc;
 import org.joml.Vector3f;
 
@@ -23,21 +26,13 @@ public final class Tricks {
 	/** Maximum body-axis rate in degrees per second, including the existing tuck multiplier. */
 	public static final float AIR_RATE = SPIN_MOST * SPIN_TUCK * 20;
 	/** Up to this far from upright the skis take a landing, and what is left of the speed when they do not. */
-	private static final float UPRIGHT = 55;
+	private static final float UPRIGHT = Penalties.UPRIGHT_LIMIT;
 	static final double TUMBLE = 0.3;
 	/** Having leant this far over in a flight that turned the skis right round, and come upright again, is a trick with a name to it. */
 	private static final float CORKED = 45;
 	/** Skis that came down this far short of another half turn round are taken to have made it. */
 	private static final float SHORT = 45;
-	/**
-	 * Skis that come down no further than this from upright, in degrees, with no hand on them, come down clean.
-	 * Further over than that, or with hold of them still, the landing is sketchy; and with the head back
-	 * against where they go by more than {@link #BACKSEAT}, the skier sat back on the tails for it. It costs as
-	 * much as these shares of the speed, at the most: see {@link RiderState#shaken}. A hand still on the skis
-	 * shakes the skier at least {@link #HELD_ON} as much as can be.
-	 */
-	private static final float CLEAN = 20, BACKSEAT = 25, HELD_ON = 0.5F, BACKSEAT_LEAST = 0.6F;
-	static final double SKETCHY_COST = 0.2, BACKSEAT_COST = 0.3;
+	static final double SKETCHY_COST = Penalties.SKETCHY_COST, BACKSEAT_COST = Penalties.BACKSEAT_COST;
 	/** A grab held for this many ticks counts for something. */
 	static final int GRABBED = 6;
 
@@ -114,6 +109,17 @@ public final class Tricks {
 		}
 	}
 
+	/**
+	 * Rotation from the weighted slope reference up-axis to world up (0, 1, 0), used so steep downhill landings
+	 * judge attitude mostly against the slope while cross-slope traverses remain weighted toward gravity.
+	 */
+	static Quaternionf referenceFrame(double gradX, double gradZ, double vx, double vz) {
+		double[] grad = new double[2];
+		Penalties.weightedGradient(gradX, gradZ, vx, vz, grad);
+		Vector3f refUp = new Vector3f((float) -grad[0], 1F, (float) -grad[1]).normalize();
+		return new Quaternionf().rotationTo(refUp, new Vector3f(0F, 1F, 0F));
+	}
+
 	/** Records the landed trick from body-axis travel, and the landing from the actual body's up direction. */
 	static void land(RiderState state) {
 		land(state, 0, 0);
@@ -126,9 +132,28 @@ public final class Tricks {
 
 	/** As {@link #land(RiderState, double, double)}, with the skier stood as given to what they come down on, as if it were level. */
 	static void land(RiderState state, Quaternionfc attitude, double vx, double vz) {
+		land(state, attitude, vx, vz, 0.0, Penalties.surfaceProfile(Surface.SNOW, 0.0, Penalties.SNOW_NONE, false));
+	}
+
+	/**
+	 * Unified landing evaluator combining attitude tilt, backseat angle, ski yaw misalignment (edge catch),
+	 * normal impact speed, grab hold state, and surface profile.
+	 */
+	static Penalties.LandingEval land(
+			RiderState state,
+			Quaternionfc attitude,
+			double vx,
+			double vz,
+			double into,
+			Penalties.SurfaceProfile profile) {
 		float tilt = Attitude.tilt(attitude);
-		state.crashed = tilt > UPRIGHT;
+		float backseatDeg = backseatDegrees(attitude, vx, vz);
+		float yawMisalignDeg = yawMisalignDegrees(attitude, vx, vz);
+		double horizSpeed = Math.hypot(vx, vz);
 		boolean holding = state.grab != null;
+		Penalties.LandingEval eval = Penalties.evaluateLanding(tilt, backseatDeg, yawMisalignDeg, horizSpeed, into, holding, profile);
+		state.crashed = eval.grade() == Penalties.Grade.CRASH;
+		state.crashCause = eval.cause();
 		letGo(state);
 		if (!state.crashed) {
 			state.landed = flipped(state.flip);
@@ -137,31 +162,67 @@ public final class Tricks {
 			state.corked = Math.abs(state.askew) < CORKED ? 0 : state.askew > 0 ? 1 : -1;
 			state.rode = state.gear.across ? state.chest : 0;
 			state.grabbed = state.best;
-			state.landing = landing(attitude, vx, vz, holding);
+			state.landing = toRiderLanding(eval.grade());
 			if (state.landing != RiderState.Landing.CLEAN) {
-				float shaken = Math.max(Mth.clamp((tilt - CLEAN) / (UPRIGHT - CLEAN), 0, 1), holding ? HELD_ON : 0);
-				if (state.landing == RiderState.Landing.BACKSEAT) {
-					shaken = Math.max(shaken, BACKSEAT_LEAST);
-				}
 				// Thrown the way they are over already: to the right if the head is to the right.
-				state.shaken = Attitude.lean(attitude, new Vector3f()).x < 0 ? -shaken : shaken;
+				state.shaken = Attitude.lean(attitude, new Vector3f()).x < 0 ? -eval.shaken() : eval.shaken();
 			}
+		} else {
+			state.landing = null;
+			state.shaken = 0;
 		}
 		state.flown = state.aloft;
 		state.best = null;
 		state.bestTicks = 0;
 		state.flip = state.wheel = state.twist = 0;
 		state.spin = state.wheeling = state.yawing = 0;
+		return eval;
 	}
 
-	/** How skis that are down on themselves came down: see {@link #CLEAN}. */
+	/** How skis that are down on themselves came down on default snow without excess impact. */
 	static RiderState.Landing landing(Quaternionfc attitude, double vx, double vz, boolean holding) {
-		Vector3f up = attitude.transform(new Vector3f(0, 1, 0));
-		double speed = Math.sqrt(vx * vx + vz * vz);
-		if (speed > 1.0E-3 && (up.x * vx + up.z * vz) / speed < -Mth.sin(BACKSEAT * Mth.DEG_TO_RAD)) {
-			return RiderState.Landing.BACKSEAT;
+		Penalties.LandingEval eval = Penalties.evaluateLanding(
+				Attitude.tilt(attitude),
+				backseatDegrees(attitude, vx, vz),
+				yawMisalignDegrees(attitude, vx, vz),
+				Math.hypot(vx, vz),
+				0.0,
+				holding,
+				Penalties.surfaceProfile(Surface.SNOW, 0.0, Penalties.SNOW_NONE, false));
+		return toRiderLanding(eval.grade());
+	}
+
+	private static float backseatDegrees(Quaternionfc attitude, double vx, double vz) {
+		double speed = Math.hypot(vx, vz);
+		if (speed <= 1.0E-3) {
+			return 0F;
 		}
-		return holding || Attitude.tilt(attitude) > CLEAN ? RiderState.Landing.SKETCHY : RiderState.Landing.CLEAN;
+		Vector3f up = attitude.transform(new Vector3f(0, 1, 0));
+		double dotBack = -(up.x * vx + up.z * vz) / speed;
+		return (float) Math.toDegrees(Math.asin(Mth.clamp(dotBack, -1.0, 1.0)));
+	}
+
+	private static float yawMisalignDegrees(Quaternionfc attitude, double vx, double vz) {
+		double speed = Math.hypot(vx, vz);
+		if (speed <= 1.0E-3) {
+			return 0F;
+		}
+		Vector3f fwd = attitude.transform(new Vector3f(0, 0, 1));
+		double fwdHoriz = Math.hypot(fwd.x, fwd.z);
+		if (fwdHoriz <= 1.0E-3) {
+			return 0F;
+		}
+		double cos = Math.abs((fwd.x * vx + fwd.z * vz) / (speed * fwdHoriz));
+		return (float) Math.toDegrees(Math.acos(Mth.clamp(cos, 0.0, 1.0)));
+	}
+
+	private static RiderState.Landing toRiderLanding(Penalties.Grade grade) {
+		return switch (grade) {
+			case CLEAN -> RiderState.Landing.CLEAN;
+			case SKETCHY -> RiderState.Landing.SKETCHY;
+			case BACKSEAT -> RiderState.Landing.BACKSEAT;
+			case CRASH -> null;
+		};
 	}
 
 	/**

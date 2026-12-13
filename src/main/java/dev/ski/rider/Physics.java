@@ -9,14 +9,18 @@ import static dev.ski.core.rider.Forces.REAL;
 import static dev.ski.core.rider.Forces.SLIDE;
 import static dev.ski.core.rider.Forces.STORE_MOST;
 
+import dev.ski.compat.microvoxel.DeepSnow;
 import dev.ski.core.rider.Forces;
+import dev.ski.core.rider.Penalties;
 import dev.ski.core.terrain.Crust;
 import dev.ski.core.terrain.Powder;
 import dev.ski.core.terrain.Surface;
 import dev.ski.terrain.Terrain;
+import org.joml.Quaternionf;
 import org.joml.Vector3d;
 import org.joml.Vector3f;
 
+import net.minecraft.core.BlockPos;
 import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
@@ -270,8 +274,20 @@ public final class Physics {
 	static final int GATHER = 8;
 	/** For this many ticks after the ground has dropped away a jump can still be made off it. */
 	private static final int LATE = 4;
+	private static final int GETUP_TICKS = 12, RECOVER_TICKS = 12;
 
 	private Physics() {
+	}
+
+	static Penalties.SurfaceProfile surfaceProfile(Player player, RiderState state, Surface surface, double into) {
+		Level level = player.level();
+		double x = player.getX(), y = player.getY(), z = player.getZ();
+		double fresh = DeepSnow.fresh(level, x, y, z);
+		int kind = DeepSnow.kind(level, x, y, z);
+		if (kind == DeepSnow.CRUST && !state.broken && into > 0.35) {
+			state.broken = state.cracked = true;
+		}
+		return Penalties.surfaceProfile(surface, fresh, kind, state.broken);
 	}
 
 	/** One whose board was turned about under them looks round to where it goes, and it waits for them there. */
@@ -336,6 +352,7 @@ public final class Physics {
 		state.storeGained = state.storePaid = 0;
 		state.drifting = false;
 		state.wall = state.wallLeft = false;
+		state.resetCrash();
 	}
 
 	public static void move(Player player, RiderState state, Vec3 input, boolean jumping) {
@@ -344,13 +361,15 @@ public final class Physics {
 		double vx = velocity.x, vz = velocity.z;
 		// As fast as they go into the tick, they are held up on water for all of it, or for none.
 		Gear gear = state.wear(player);
-		state.floats = vx * vx + vz * vz >= gear.skim * gear.skim;
+		boolean crashing = state.isCrashing();
+		state.floats = !crashing && vx * vx + vz * vz >= gear.skim * gear.skim;
 
 		if (!state.running) {
 			start(player, state, velocity);
+			crashing = state.isCrashing();
 		}
 		state.ran = true;
-		if (state.wall) {
+		if (state.wall && !crashing) {
 			Wall.ride(player, state, input, jumping, gear);
 			player.walkAnimation.update(0, 0.4F);
 			return;
@@ -375,10 +394,11 @@ public final class Physics {
 		}
 
 		// The jump. Having only just left the ground is not too late for it, but there is one to a flight.
-		boolean springy = !state.airborne || state.aloft <= LATE && !state.sprung;
+		boolean springy = !crashing && (!state.airborne || state.aloft <= LATE && !state.sprung);
 		if (jumping && springy) {
 			if (!state.airborne) {
-				state.gather = Math.min(1, state.gather + 1.0 / GATHER);
+				double cap = state.inRecovery() ? 0.3 : 1.0;
+				state.gather = Math.min(cap, state.gather + 1.0 / GATHER);
 			}
 		} else {
 			if (state.gather > 0 && springy && !state.eased) {
@@ -392,17 +412,17 @@ public final class Physics {
 		}
 
 		// A hand to the skis, in the air, which draws the skier up as a tuck does.
-		Tricks.hold(state, gear, state.grabbing, input.z, input.x);
-		boolean tucked = player.isShiftKeyDown() || state.grab != null;
+		Tricks.hold(state, gear, !crashing && state.grabbing, input.z, input.x);
+		boolean tucked = !crashing && (player.isShiftKeyDown() || state.grab != null);
 
 		// The skis turn towards where the player looks, as fast as the skier can turn them. They were slipping
 		// sideways this fast before that. A board that is held back is put across instead, wherever its rider looks.
-		boolean forward = input.z > 1.0E-3, back = input.z < -1.0E-3, stopping = gear.across && back && !state.airborne;
+		boolean forward = !crashing && input.z > 1.0E-3, back = input.z < -1.0E-3, stopping = !crashing && gear.across && back && !state.airborne;
 		double speed = Math.sqrt(vx * vx + vz * vz);
 		float was = state.heading * Mth.DEG_TO_RAD;
 		double carried = Math.abs(vx * Mth.cos(was) + vz * Mth.sin(was));
 		lookOn(player, state);
-		float turn = stopping ? swing(state, vx, vz) : turn(player.getYRot() + state.lookRound - state.heading, state.airborne);
+		float turn = crashing ? 0F : stopping ? swing(state, vx, vz) : turn(player.getYRot() + state.lookRound - state.heading, state.airborne);
 		state.heading += turn;
 		state.turn = turn;
 		float yaw = state.heading * Mth.DEG_TO_RAD;
@@ -410,7 +430,24 @@ public final class Physics {
 		double rightX = -headZ, rightZ = headX;
 
 		// All three sticks rotate about the current body axes. Mouse turning keeps its world-up axis.
-		if (state.airborne) {
+		if (state.crashPhase == RiderState.CrashPhase.TUMBLE) {
+			state.flip = state.wheel = state.twist = 0;
+			state.spin = state.wheeling = state.yawing = 0;
+			if (state.airborne) {
+				Attitude.rotateBody(state.attitude, 4F, state.crashDir * 7F, state.crashDir * 3F);
+			} else {
+				Quaternionf lying = Attitude.upright(state.heading).rotateZ(state.crashDir * 78F * Mth.DEG_TO_RAD).rotateX(14F * Mth.DEG_TO_RAD);
+				state.attitude.slerp(lying, 0.35F).normalize();
+			}
+			state.levelYaw = Mth.wrapDegrees(state.levelYaw) * 0.6F;
+			state.askew = 0;
+		} else if (state.crashPhase == RiderState.CrashPhase.GETUP) {
+			state.flip = state.wheel = state.twist = 0;
+			state.spin = state.wheeling = state.yawing = 0;
+			state.attitude.slerp(Attitude.upright(state.heading), 0.28F).normalize();
+			state.levelYaw = Mth.wrapDegrees(state.levelYaw) * 0.6F;
+			state.askew = 0;
+		} else if (state.airborne) {
 			Tricks.turnInAir(state, turn, tucked);
 		} else {
 			state.flip = state.wheel = state.twist = 0;
@@ -427,11 +464,35 @@ public final class Physics {
 		state.braking = false;
 		state.skid = state.held = state.slide = 0;
 		state.storeGained = state.storePaid = 0;
-		state.tucking = player.isShiftKeyDown();
+		state.tucking = !crashing && player.isShiftKeyDown();
 		if (state.airborne) {
 			vx *= 1 - AIR_DRAG;
 			vz *= 1 - AIR_DRAG;
 			state.drifting = false;
+		} else if (crashing) {
+			state.drifting = false;
+			if (state.contact) {
+				double steep = 1 + state.gradX * state.gradX + state.gradZ * state.gradZ;
+				vx += -SLIDE * state.gradX / steep;
+				vz += -SLIDE * state.gradZ / steep;
+			}
+			Penalties.SurfaceProfile profile = surfaceProfile(player, state, surface, 0.0);
+			double spd = Math.sqrt(vx * vx + vz * vz);
+			if (state.crashPhase == RiderState.CrashPhase.TUMBLE) {
+				if (spd > 0) {
+					double fric = profile.tumbleFriction() + (back ? 0.035 : 0.0);
+					double nextSpd = Math.max(0.0, spd - fric - 0.03 * spd * spd);
+					if (state.crashTicks >= state.crashMaxTicks) {
+						nextSpd *= 0.72;
+					}
+					vx *= nextSpd / spd;
+					vz *= nextSpd / spd;
+				}
+				state.braking = back && spd > 0.05;
+			} else {
+				vx *= 0.72;
+				vz *= 0.72;
+			}
 		} else {
 			double along = vx * headX + vz * headZ, across = vx * rightX + vz * rightZ;
 			double turned = across, came = speed;
@@ -461,7 +522,7 @@ public final class Physics {
 			// The edges: skis go the way they point, for as much as the snow holds them to it, and it holds the
 			// less the steeper it is, as there is the less of the skier's weight on it.
 			double weight = 1 / Math.sqrt(1 + state.gradX * state.gradX + state.gradZ * state.gradZ);
-			double slipping = Math.abs(across), grip = GRIP * surface.grip * weight;
+			double slipping = Math.abs(across), grip = GRIP * surface.grip * weight * (state.inRecovery() ? 0.75 : 1.0);
 			state.skid = slipping;
 			state.drifting |= slipping > gear.loose * grip;
 			double holds = state.drifting && !back ? DRIFT * grip : grip;
@@ -621,14 +682,15 @@ public final class Physics {
 			blocked |= player.horizontalCollision;
 		}
 		// Come down on a wall, or run into one that can be ridden up.
-		if (state.walls && (blocked || state.airborne && state.wallLeft) && wall(player, state, gear, vx, vz, height)) {
+		if (!crashing && state.walls && (blocked || state.airborne && state.wallLeft) && wall(player, state, gear, vx, vz, height)) {
 			player.walkAnimation.update(0, 0.4F);
 			return;
 		}
 		if (blocked) {
 			// Ran into something: what is left of the speed is what the entity managed to move.
 			double movedX = player.getX() - fromX, movedZ = player.getZ() - fromZ;
-			double lost = Math.sqrt((vx - movedX) * (vx - movedX) + (vz - movedZ) * (vz - movedZ));
+			double diffX = vx - movedX, diffZ = vz - movedZ;
+			double lost = Math.sqrt(diffX * diffX + diffZ * diffZ);
 			state.impact = (float) Math.max(state.impact, lost * 0.6);
 			double had = vx * vx + vz * vz, left = movedX * movedX + movedZ * movedZ;
 			if (left < had) {
@@ -636,6 +698,34 @@ public final class Physics {
 			}
 			vx = movedX;
 			vz = movedZ;
+			if (!crashing && lost > 0.05) {
+				double nx = diffX / lost, nz = diffZ / lost;
+				BlockPos wallPos = BlockPos.containing(player.getX() + nx * 0.55, player.getY() + 0.9, player.getZ() + nz * 0.55);
+				Surface wallSurface = Terrain.surface(level.getBlockState(wallPos));
+				Penalties.WallEval wallEval = Penalties.evaluateWall(lost, Penalties.wallHardness(wallSurface));
+				float sideSign = (float) Math.signum(nx * rightX + nz * rightZ);
+				float dir = sideSign != 0 ? -sideSign : 1F;
+				if (wallEval.tier() == Penalties.WallTier.STAGGER) {
+					vx *= wallEval.speedKeep();
+					vz *= wallEval.speedKeep();
+					state.store *= 0.3;
+					state.shaken = dir * wallEval.shaken();
+					state.pendingWall = new RiderState.PendingImpact(RiderState.PendingImpact.KIND_WALL, (float) lost, 0F,
+							(byte) Penalties.Grade.SKETCHY.ordinal(), (byte) 0, (float) nx, (float) nz);
+				} else if (wallEval.tier() == Penalties.WallTier.CRASH) {
+					double bounce = Math.min(0.25, lost * 0.15);
+					vx = vx * 0.35 - nx * bounce;
+					vz = vz * 0.35 - nz * bounce;
+					state.crashed = true;
+					state.crashCause = Penalties.CrashCause.WALL;
+					state.impact = Math.max(state.impact, 0.95F);
+					state.pendingWall = new RiderState.PendingImpact(RiderState.PendingImpact.KIND_WALL, (float) lost, 0F,
+							(byte) Penalties.Grade.CRASH.ordinal(), (byte) 0, (float) nx, (float) nz);
+					Penalties.SurfaceProfile groundProfile = surfaceProfile(player, state, state.surface, 0.0);
+					state.startCrash(Penalties.CrashCause.WALL, (float) Mth.clamp(wallEval.effectiveImpact() / 1.2, 0.5, 1.0), dir, groundProfile);
+					crashing = true;
+				}
+			}
 		}
 
 		// The ground where the skier has got to.
@@ -687,53 +777,78 @@ public final class Physics {
 		} else if (!Double.isNaN(ground) && height <= ground) {
 			// Coming down on it. The ground takes the speed that goes into it, and leaves the rest.
 			double steep = Math.sqrt(1 + gradX * gradX + gradZ * gradZ);
-			double into = (follow - state.climb) / steep;
+			double into = Math.max(0.0, (follow - state.climb) / steep);
 			if (into > 0) {
 				vx -= into * gradX / steep;
 				vz -= into * gradZ / steep;
-				if (state.airborne) {
-					state.impact = (float) Math.max(state.impact, into);
-					// What they have come down on, which the entity is on already if it is on anything.
-					if (player.onGround()) {
-						state.surface = Terrain.surface(player);
-					}
-					if (state.surface.fluid()) {
-						// Water takes more of it than legs do, and the more the harder it is hit: see SPLASH.
-						double kept = 1 - Mth.clamp((into - SPLASH) * SPLASHED, 0, PLUNGE);
-						vx *= kept;
-						vz *= kept;
-						state.store *= kept * kept;
-					} else if (into > 0.4) {
-						// A hard landing costs speed: some, as legs take most of it.
-						double kept = 1 - Math.min(0.12, (into - 0.4) * 0.2);
-						vx *= kept;
-						vz *= kept;
-						state.store *= kept;
-					}
+				if (state.airborne && player.onGround()) {
+					state.surface = Terrain.surface(player);
 				}
 			}
-			if (state.airborne) {
-				Tricks.land(state, vx, vz);
-				if (state.landing != null && state.landing != RiderState.Landing.CLEAN) {
-					// Not clean: the skier rocks on the skis to keep them, and what that takes is speed.
-					double kept = 1 - (state.landing == RiderState.Landing.BACKSEAT ? Tricks.BACKSEAT_COST : Tricks.SKETCHY_COST) * Math.abs(state.shaken);
+			if (state.airborne && crashing) {
+				if (into > 0.35) {
+					surfaceProfile(player, state, state.surface, into);
+					state.impact = (float) Math.max(state.impact, into);
+					double kept = 1.0 - Math.min(0.45, into * 0.35);
+					vx *= kept;
+					vz *= kept;
+					if (state.crashPhase == RiderState.CrashPhase.TUMBLE) {
+						state.crashTicks = Math.min(state.crashTicks, 10);
+					}
+					if (!state.surface.fluid()) {
+						state.pendingLanding = new RiderState.PendingImpact(RiderState.PendingImpact.KIND_LANDING, (float) into, 80F,
+								(byte) Penalties.Grade.CRASH.ordinal(), (byte) 0, 0F, 0F);
+					}
+				}
+			} else if (state.airborne) {
+				if (into > 0) {
+					state.impact = (float) Math.max(state.impact, into);
+				}
+				Penalties.SurfaceProfile profile = surfaceProfile(player, state, state.surface, into);
+				Quaternionf refToUp = Tricks.referenceFrame(gradX, gradZ, vx, vz);
+				Quaternionf relAttitude = new Quaternionf(refToUp).mul(state.attitude);
+				Vector3f relVel = refToUp.transform(new Vector3f((float) vx, (float) state.climb, (float) vz));
+				Penalties.LandingEval eval = Tricks.land(state, relAttitude, relVel.x, relVel.z, into, profile);
+				if (eval.plungeWater()) {
+					state.floats = false;
+					vx *= 0.35;
+					vz *= 0.35;
+					state.store *= 0.1225;
+				} else if (profile.fluid() && into > SPLASH) {
+					double kept = 1 - Mth.clamp((into - SPLASH) * SPLASHED, 0, PLUNGE);
+					vx *= kept;
+					vz *= kept;
+					state.store *= kept * kept;
+				} else if (eval.grade() != Penalties.Grade.CRASH && eval.speedCost() > 0) {
+					double kept = Math.max(0.25, 1.0 - eval.speedCost());
 					vx *= kept;
 					vz *= kept;
 					state.store *= kept;
 				}
-				state.landFacing(player);
-				if (gear.across && tailFirst(state, vx, vz)) {
-					state.lookRound = state.lookWhole = lookRound(player.getYRot() - state.heading, state.chest);
-					state.lookTicks = 0;
-					state.turnAbout(player);
+				float relTilt = Attitude.tilt(relAttitude);
+				if (!profile.fluid() && (into > 0.35 || eval.grade() == Penalties.Grade.CRASH)) {
+					byte flags = (byte) ((eval.headFirst() ? RiderState.PendingImpact.FLAG_HEAD_FIRST : 0)
+							| (eval.cause() == Penalties.CrashCause.EDGE_CATCH ? RiderState.PendingImpact.FLAG_EDGE_CATCH : 0));
+					state.pendingLanding = new RiderState.PendingImpact(RiderState.PendingImpact.KIND_LANDING, (float) into, relTilt,
+							(byte) eval.grade().ordinal(), flags, 0F, 0F);
 				}
-				if (state.crashed) {
-					// Down on anything but the skis: a fall, and the skier picks themselves up out of it.
-					state.impact = Math.max(state.impact, 0.8F);
-					vx *= Tricks.TUMBLE;
-					vz *= Tricks.TUMBLE;
-					state.store *= Tricks.TUMBLE * Tricks.TUMBLE;
+				if (eval.grade() == Penalties.Grade.CRASH) {
+					state.impact = Math.max(state.impact, 0.85F);
+					vx *= 0.55;
+					vz *= 0.55;
 					state.peak = ground;
+					float leanX = Attitude.lean(relAttitude, new Vector3f()).x;
+					float dir = leanX != 0 ? Math.signum(leanX) : 1F;
+					float severity = (float) Mth.clamp(Math.max(into / Math.max(0.5, Penalties.CRASH_INTO * profile.impactForgive()), relTilt / 90.0), 0.45, 1.0);
+					state.startCrash(eval.cause(), severity, dir, profile);
+					crashing = true;
+				} else {
+					state.landFacing(player);
+					if (gear.across && tailFirst(state, vx, vz)) {
+						state.lookRound = state.lookWhole = lookRound(player.getYRot() - state.heading, state.chest);
+						state.lookTicks = 0;
+						state.turnAbout(player);
+					}
 				}
 			}
 			state.contact = true;
@@ -745,8 +860,30 @@ public final class Physics {
 			state.airborne = true;
 		}
 
+		// Advance multi-tick crash state machine.
+		if (state.crashPhase == RiderState.CrashPhase.TUMBLE) {
+			if (!state.airborne) {
+				state.crashTicks += back ? 2 : 1;
+				double spd = Math.sqrt(vx * vx + vz * vz);
+				if (state.crashTicks >= 14 && (spd < 0.12 || state.crashTicks >= state.crashMaxTicks + 8)) {
+					state.crashPhase = RiderState.CrashPhase.GETUP;
+					state.crashTicks = 0;
+				}
+			}
+		} else if (state.crashPhase == RiderState.CrashPhase.GETUP) {
+			if (++state.crashTicks >= GETUP_TICKS) {
+				state.crashPhase = RiderState.CrashPhase.RECOVER;
+				state.crashTicks = 0;
+			}
+		} else if (state.crashPhase == RiderState.CrashPhase.RECOVER) {
+			if (++state.crashTicks >= RECOVER_TICKS) {
+				state.crashPhase = RiderState.CrashPhase.NONE;
+				state.crashTicks = 0;
+			}
+		}
+
 		// Up a slope that gets steeper than the heightfield should be trusted with, and on to the wall that it is.
-		if (state.walls && state.contact && !state.airborne && fit.valid() && state.climb > 0 && gradX * gradX + gradZ * gradZ > Wall.STEEP * Wall.STEEP) {
+		if (!crashing && state.walls && state.contact && !state.airborne && fit.valid() && state.climb > 0 && gradX * gradX + gradZ * gradZ > Wall.STEEP * Wall.STEEP) {
 			Vector3d slope = new Vector3d(-gradX, 1, -gradZ).normalize();
 			Vector3d ahead = new Vector3d(headX, gradX * headX + gradZ * headZ, headZ);
 			if (Wall.enter(player, state, new Vector3d(x, ground, z), slope, slope, new Vector3d(vx, state.climb, vz), ahead)) {

@@ -3,6 +3,7 @@ package dev.ski.rider;
 import java.util.function.BiConsumer;
 
 import dev.ski.core.rider.Forces;
+import dev.ski.core.rider.Penalties;
 import dev.ski.core.terrain.Crust;
 import dev.ski.core.terrain.Powder;
 import dev.ski.core.terrain.Surface;
@@ -173,6 +174,19 @@ public final class RiderState {
 	public int landed, rolled, spun, corked, rode;
 	/** Whether it was not the skis that landed. */
 	public boolean crashed;
+	/** What caused a crash or stumble in this tick, for action-bar feedback. */
+	public Penalties.CrashCause crashCause = Penalties.CrashCause.NONE;
+	/** Current multi-tick wipeout state machine phase. */
+	public CrashPhase crashPhase = CrashPhase.NONE;
+	/** Ticks elapsed in the current crash phase, and the max ticks before automatic arrest in {@link CrashPhase#TUMBLE}. */
+	public int crashTicks, crashMaxTicks;
+	/** Roll/lean direction during a crash: 1 for right, -1 for left. */
+	public float crashDir = 1;
+	/** Normalized severity of the active crash (0.4 to 1.0). */
+	public float crashSeverity;
+	/** Pending client-to-server impact notifications queued by {@link Physics} / {@link Wall} and sent by {@code RiderClient}. */
+	@Nullable
+	public PendingImpact pendingLanding, pendingWall;
 	/** How the skis came down this tick, if it was they that did and from a flight: see {@link Landing}. */
 	@Nullable
 	public Landing landing;
@@ -272,6 +286,11 @@ public final class RiderState {
 	private int kept;
 	boolean wasAirborne, wasDrifting;
 	private final double[] pastX = new double[HISTORY], pastZ = new double[HISTORY];
+	private final double[] pastDown = new double[HISTORY], pastHoriz = new double[HISTORY];
+	private float recentFallDistance;
+	private CrashPhase toldCrashPhase = CrashPhase.NONE;
+	private float toldCrashDir = 1;
+	private int fallHandledUntil = -1, lastLandingImpactTick = -10, lastWallImpactTick = -10;
 
 	/** Whether the skier rides a wall, as the client that moves them has it. */
 	public boolean onWall() {
@@ -314,7 +333,11 @@ public final class RiderState {
 			for (int i = 0; i < HISTORY; i++) {
 				pastX[i] = x;
 				pastZ[i] = z;
+				pastDown[i] = 0;
+				pastHoriz[i] = 0;
 			}
+			recentFallDistance = 0;
+			resetCrash();
 		}
 		boolean physics = ran;
 		running = ran;
@@ -402,12 +425,22 @@ public final class RiderState {
 			skiing = false;
 			attitudeTold = false;
 			attitude.set(Attitude.upright(heading));
+			resetCrash();
 		} else if (player.onGround() && !(physics ? wall : toldSteep())) {
 			if (Terrain.surface(player).skiable()) {
 				skiing = true;
 			} else if (speed < 0.08) {
 				// Off anything that slides the skis grind to a halt, and then it is back to walking.
 				skiing = false;
+				resetCrash();
+			}
+		}
+		if (!physics) {
+			if (skiing && attitudeTold) {
+				crashPhase = toldCrashPhase;
+				crashDir = toldCrashDir;
+			} else {
+				resetCrash();
 			}
 		}
 		// Nobody is held up on water who does not ski.
@@ -430,15 +463,23 @@ public final class RiderState {
 		cracked = false;
 		landed = rolled = spun = corked = rode = 0;
 		crashed = false;
+		crashCause = Penalties.CrashCause.NONE;
 		landing = null;
 		flown = 0;
 		grabbed = null;
 		shaken = 0;
+		pendingLanding = null;
+		pendingWall = null;
 
 		System.arraycopy(pastX, 0, pastX, 1, HISTORY - 1);
 		System.arraycopy(pastZ, 0, pastZ, 1, HISTORY - 1);
+		System.arraycopy(pastDown, 0, pastDown, 1, HISTORY - 1);
+		System.arraycopy(pastHoriz, 0, pastHoriz, 1, HISTORY - 1);
 		pastX[0] = x;
 		pastZ[0] = z;
+		pastDown[0] = Math.max(0.0, -dy);
+		pastHoriz[0] = Math.sqrt(dx * dx + dz * dz);
+		recentFallDistance = player.fallDistance > 0 ? Math.max(recentFallDistance, player.fallDistance) : recentFallDistance * 0.85F;
 		lastX = x;
 		lastY = y;
 		lastZ = z;
@@ -515,15 +556,133 @@ public final class RiderState {
 
 	/** @param switched whether they ride a board with their chest to the left of where it goes: see {@link #chest} */
 	public void acceptAttitude(Quaternionfc rotation, boolean switched) {
-		acceptAttitude(rotation, switched, null);
+		acceptAttitude(rotation, switched, null, 0);
 	}
 
 	/** @param grab what they have hold of, in the air */
 	public void acceptAttitude(Quaternionfc rotation, boolean switched, @Nullable Grab grab) {
+		acceptAttitude(rotation, switched, grab, 0);
+	}
+
+	/** Accepts attitude and encoded crash state from the network for remote players. */
+	public void acceptAttitude(Quaternionfc rotation, boolean switched, @Nullable Grab grab, int crashCode) {
 		toldAttitude.set(Attitude.normalized(rotation.x(), rotation.y(), rotation.z(), rotation.w()));
 		toldChest = switched ? -1 : 1;
 		toldGrab = grab;
+		toldCrashPhase = decodeCrashPhase(crashCode);
+		toldCrashDir = decodeCrashDir(crashCode);
 		attitudeTold = true;
+	}
+
+	/** Accepts attitude and crash state on the server so stow locks and fallback damage reflect active crashes. */
+	public void acceptServerAttitude(Quaternionfc rotation, boolean switched, @Nullable Grab grab, int crashCode) {
+		acceptAttitude(rotation, switched, grab, crashCode);
+		crashPhase = toldCrashPhase;
+		crashDir = toldCrashDir;
+	}
+
+	/** Whether the skier is currently tumbling or getting up from a crash (forbids stowing skis). */
+	public boolean isCrashing() {
+		return crashPhase == CrashPhase.TUMBLE || crashPhase == CrashPhase.GETUP;
+	}
+
+	/** Whether the skier just stood up and still has reduced edge grip / jump power. */
+	public boolean inRecovery() {
+		return crashPhase == CrashPhase.RECOVER;
+	}
+
+	/** Encodes {@link #crashPhase} and {@link #crashDir} into a 3-bit code (0..5). */
+	public int crashCode() {
+		return switch (crashPhase) {
+			case NONE -> 0;
+			case TUMBLE -> crashDir < 0 ? 1 : 2;
+			case GETUP -> crashDir < 0 ? 3 : 4;
+			case RECOVER -> 5;
+		};
+	}
+
+	private static CrashPhase decodeCrashPhase(int code) {
+		return switch (code) {
+			case 1, 2 -> CrashPhase.TUMBLE;
+			case 3, 4 -> CrashPhase.GETUP;
+			case 5 -> CrashPhase.RECOVER;
+			default -> CrashPhase.NONE;
+		};
+	}
+
+	private static float decodeCrashDir(int code) {
+		return (code == 1 || code == 3) ? -1F : 1F;
+	}
+
+	/** Enters the multi-tick wipeout state machine. */
+	public void startCrash(Penalties.CrashCause cause, float severity, float dir, Penalties.SurfaceProfile profile) {
+		crashPhase = CrashPhase.TUMBLE;
+		crashCause = cause;
+		crashTicks = 0;
+		crashSeverity = Mth.clamp(severity, 0.4F, 1.0F);
+		crashDir = dir >= 0 ? 1F : -1F;
+		int base = Math.round(Mth.lerp(crashSeverity, 35F, 55F));
+		if (profile.tumbleFriction() < 0.01) {
+			crashMaxTicks = 60;
+		} else if (profile.tumbleFriction() > 0.035) {
+			crashMaxTicks = Math.max(35, Math.round(base * 0.78F));
+		} else {
+			crashMaxTicks = Mth.clamp(base, 35, 60);
+		}
+		gather = 0;
+		grab = best = null;
+		grabTicks = bestTicks = 0;
+		wall = wallLeft = false;
+		store = 0;
+	}
+
+	/** Clears any active crash state (e.g. entering water, dying, teleporting, or unequipping gear). */
+	public void resetCrash() {
+		crashPhase = CrashPhase.NONE;
+		crashCause = Penalties.CrashCause.NONE;
+		crashTicks = crashMaxTicks = 0;
+		crashSeverity = 0F;
+		toldCrashPhase = CrashPhase.NONE;
+	}
+
+	public void markFallHandled(int tick) {
+		fallHandledUntil = tick + 2;
+	}
+
+	public boolean canAcceptLandingImpact(int tick) {
+		if (tick - lastLandingImpactTick < 4) {
+			return false;
+		}
+		lastLandingImpactTick = tick;
+		return true;
+	}
+
+	public boolean canAcceptWallImpact(int tick) {
+		if (tick - lastWallImpactTick < 6) {
+			return false;
+		}
+		lastWallImpactTick = tick;
+		return true;
+	}
+
+	public double maxObservedDownSpeed() {
+		double max = Math.max(0.0, -Math.min(lastClimb, earlierClimb));
+		for (double v : pastDown) {
+			if (v > max) max = v;
+		}
+		return max;
+	}
+
+	public double maxObservedHorizSpeed() {
+		double max = speed;
+		for (double v : pastHoriz) {
+			if (v > max) max = v;
+		}
+		return max;
+	}
+
+	public float recentFallDistance() {
+		return recentFallDistance;
 	}
 
 	/** Keep the previous world attitude across landings; wrapping counters must never change interpolation. */
@@ -632,27 +791,54 @@ public final class RiderState {
 	}
 
 	/**
-	 * The fall that a skier should be hurt for, having come down {@code distance}: only the part of the speed
-	 * that goes into the ground counts, so landing on a slope that falls away is soft.
+	 * The fall that a skier should be hurt for, having come down {@code distance}: uses the unified
+	 * {@link Penalties} formula as a server fallback when no {@code ImpactPayload} handled the landing.
 	 */
 	public float fallDistance(Player player, float distance) {
-		Surface on = distance <= 0 || !GearItem.wornBy(player) || !seen ? Surface.NONE : Terrain.surface(player);
-		if (!on.skiable()) {
-			return distance <= 0 || !GearItem.wornBy(player) || !seen ? distance : wallFall(player, distance);
+		if (distance <= 0 || player.tickCount <= fallHandledUntil) {
+			return 0;
 		}
+		if (!GearItem.wornBy(player) || !seen) {
+			return distance;
+		}
+		Surface on = Terrain.surface(player);
 		if (on.fluid()) {
 			// Water is soft to whoever is on top of it as it is to whoever is in it, and lava too.
 			return 0;
 		}
-		Terrain.Fit fit = Terrain.fit(player.level(), player.getX(), player.getY(), player.getZ(), false);
-		if (!fit.valid()) {
-			return distance;
+		double into;
+		if (!on.skiable()) {
+			float reduced = wallFall(player, distance);
+			into = Math.sqrt(2 * Forces.GRAVITY * Math.max(0, reduced));
+		} else {
+			Terrain.Fit fit = Terrain.fit(player.level(), player.getX(), player.getY(), player.getZ(), false);
+			if (!fit.valid()) {
+				into = Math.sqrt(2 * Forces.GRAVITY * distance);
+			} else {
+				double vx = (player.getX() - pastX[HISTORY - 1]) / HISTORY, vz = (player.getZ() - pastZ[HISTORY - 1]) / HISTORY;
+				double vy = -Math.min(Math.sqrt(2 * Forces.GRAVITY * distance), Math.max(0, -Math.min(lastClimb, earlierClimb)) + 1.5 * Forces.GRAVITY);
+				into = -(vy - fit.gradX() * vx - fit.gradZ() * vz) / Math.sqrt(1 + fit.gradX() * fit.gradX() + fit.gradZ() * fit.gradZ());
+			}
 		}
-		double vx = (player.getX() - pastX[HISTORY - 1]) / HISTORY, vz = (player.getZ() - pastZ[HISTORY - 1]) / HISTORY;
-		// No faster down than the fall would have got to, nor much faster than the skier was seen to come: one who flies is held up by the air.
-		double vy = -Math.min(Math.sqrt(2 * Forces.GRAVITY * distance), Math.max(0, -Math.min(lastClimb, earlierClimb)) + 1.5 * Forces.GRAVITY);
-		double into = -(vy - fit.gradX() * vx - fit.gradZ() * vz) / Math.sqrt(1 + fit.gradX() * fit.gradX() + fit.gradZ() * fit.gradZ());
-		return into <= 0 ? 0 : (float) Math.min(distance, into * into / (2 * Forces.GRAVITY));
+		if (into <= 0) {
+			return 0;
+		}
+		double fresh = DeepSnow.fresh(player.level(), player.getX(), player.getY(), player.getZ());
+		int kind = DeepSnow.kind(player.level(), player.getX(), player.getY(), player.getZ());
+		Penalties.SurfaceProfile profile = Penalties.surfaceProfile(on, fresh, kind, broken);
+		float tilt = attitudeTold ? Attitude.tilt(toldAttitude) : 0F;
+		Penalties.Grade grade;
+		if (tilt > Penalties.UPRIGHT_LIMIT + profile.tiltBonus() || into > Penalties.CRASH_INTO * profile.impactForgive()) {
+			grade = Penalties.Grade.CRASH;
+		} else if (into >= Penalties.BACKSEAT_INTO * profile.impactForgive()) {
+			grade = Penalties.Grade.BACKSEAT;
+		} else if (tilt > Penalties.CLEAN_TILT || into >= Penalties.SKETCHY_INTO * profile.impactForgive()) {
+			grade = Penalties.Grade.SKETCHY;
+		} else {
+			grade = Penalties.Grade.CLEAN;
+		}
+		float damage = Penalties.landingDamage(into, grade, tilt > Penalties.HEAD_FIRST_TILT, profile);
+		return damage > 0F ? damage + 3.0F : 0F;
 	}
 
 	/** As {@link #fallDistance}, for one who came down on a wall: only what went into it counts, if it was the skis that did and they slide on it. */
@@ -718,5 +904,16 @@ public final class RiderState {
 		SKETCHY,
 		/** Sat back against where they go, over the tails: more of the speed goes than for being only over. */
 		BACKSEAT
+	}
+
+	/** Phases of the multi-tick wipeout and recovery state machine. */
+	public enum CrashPhase {
+		NONE, TUMBLE, GETUP, RECOVER
+	}
+
+	/** Queued landing or wall-collision impact to be sent to the server by the client hook. */
+	public record PendingImpact(byte kind, float normalSpeed, float tiltDeg, byte grade, byte flags, float dirX, float dirZ) {
+		public static final byte KIND_LANDING = 0, KIND_WALL = 1;
+		public static final byte FLAG_HEAD_FIRST = 1, FLAG_EDGE_CATCH = 2;
 	}
 }
