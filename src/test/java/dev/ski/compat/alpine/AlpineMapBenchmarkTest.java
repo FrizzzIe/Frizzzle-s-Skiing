@@ -54,14 +54,14 @@ class AlpineMapBenchmarkTest {
 	@Test
 	@EnabledIfSystemProperty(named = "ski.alpine.map.benchmark", matches = "true")
 	void benchmarkHotAndColdAlpineMaps() throws Exception {
-		Class<?> regionType = Class.forName("dev.nano.alpine.core.FreerideRegion");
+		Class<?> regionType = Class.forName("dev.nano.frizzzlesdream.core.FreerideRegion");
 		Method getDir = regionType.getDeclaredMethod("cacheDirectory");
 		Method setDir = regionType.getDeclaredMethod("cacheDirectory", Path.class);
 		getDir.setAccessible(true);
 		setDir.setAccessible(true);
 		Path previousDir = (Path) getDir.invoke(null);
 
-		Class<?> worldType = Class.forName("dev.nano.alpine.core.FreerideWorld");
+		Class<?> worldType = Class.forName("dev.nano.frizzzlesdream.core.FreerideWorld");
 		Method forget = worldType.getDeclaredMethod("forget");
 		forget.setAccessible(true);
 
@@ -70,8 +70,8 @@ class AlpineMapBenchmarkTest {
 			setDir.invoke(null, alpineCache);
 			forget.invoke(null);
 
-			Class<?> modelType = Class.forName("dev.nano.alpine.core.AlpineTerrain");
-			Class<?> settingsType = Class.forName("dev.nano.alpine.core.TerrainSettings");
+			Class<?> modelType = Class.forName("dev.nano.frizzzlesdream.core.DreamTerrain");
+			Class<?> settingsType = Class.forName("dev.nano.frizzzlesdream.core.TerrainSettings");
 			Object settings = settingsType.getField("FREERIDE_PREVIEW").get(null);
 			Object terrain = modelType.getConstructor(long.class, int.class, settingsType).newInstance(SEED, 7, settings);
 			int sea = (int) settingsType.getMethod("seaLevel").invoke(settings);

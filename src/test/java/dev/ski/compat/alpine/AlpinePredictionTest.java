@@ -404,8 +404,8 @@ class AlpinePredictionTest {
 	@Test
 	@EnabledIfSystemProperty(named = "ski.alpine.prediction.validation", matches = "true")
 	void publishedAlpineModelPredictsBothPresetsAtNegativeAndPositiveCoordinates() throws Exception {
-		Class<?> modelType = Class.forName("dev.nano.alpine.core.AlpineTerrain");
-		Class<?> settingsType = Class.forName("dev.nano.alpine.core.TerrainSettings");
+		Class<?> modelType = Class.forName("dev.nano.frizzzlesdream.core.DreamTerrain");
+		Class<?> settingsType = Class.forName("dev.nano.frizzzlesdream.core.TerrainSettings");
 		var constructor = modelType.getConstructor(long.class, int.class, settingsType);
 		var sample = modelType.getMethod("surface", double.class, double.class, boolean.class);
 		var height = sample.getReturnType().getMethod("height");
@@ -453,7 +453,7 @@ class AlpinePredictionTest {
 
 		// Verify FreeridePreviewTerrain and SeaCliff3D integration.
 		Object previewSettings = settingsType.getField("FREERIDE_PREVIEW").get(null);
-		Class<?> layoutType = Class.forName("dev.nano.alpine.core.MountainLayout");
+		Class<?> layoutType = Class.forName("dev.nano.frizzzlesdream.core.MountainLayout");
 		var withLayout = settingsType.getMethod("withMountainLayout", layoutType);
 		Object previewTerrain = constructor.newInstance(8691716290065098958L, 7,
 				withLayout.invoke(previewSettings, Enum.valueOf((Class) layoutType, "RANGES_V3")));
@@ -462,7 +462,7 @@ class AlpinePredictionTest {
 		AlpinePrediction previewGuess = new AlpinePrediction(previewTerrain, new FixedBiomeSource(warm), null, previewSea, -2032, previewMax);
 		assertEquals(AlpinePrediction.FREERIDE_REACH, previewGuess.reach());
 		// Invoking SeaCliff3D directly on AlpineTerrain avoids FreerideWorld's mod-logger dependency in the pure-model test jar.
-		Class<?> cliffSampleType = Class.forName("dev.nano.alpine.core.SeaCliff3D$SurfaceSample");
+		Class<?> cliffSampleType = Class.forName("dev.nano.frizzzlesdream.core.SeaCliff3D$SurfaceSample");
 		Object cliffDiag = cliffSampleType.getConstructor().newInstance();
 		assertDoesNotThrow(() -> {
 			modelType.getMethod("seaCliff3DPoint", double.class, double.class).invoke(previewTerrain, 0.0, 0.0);

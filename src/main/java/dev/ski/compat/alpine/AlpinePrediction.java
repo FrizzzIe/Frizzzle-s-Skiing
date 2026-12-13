@@ -28,7 +28,10 @@ import net.minecraft.world.level.levelgen.RandomState;
 
 /** Optional bridge to the seed-bound model used by Alpine's predictable terrain and glaciers. */
 public final class AlpinePrediction extends Guess {
-	private static final String BIOMES = "dev.nano.alpine.world.AlpineBiomeSource";
+	private static final String BIOMES = "dev.nano.frizzzlesdream.world.DreamBiomeSource";
+	private static final String LEGACY_BIOMES = "dev.nano.alpine.world.AlpineBiomeSource";
+	static final String CORE = "dev.nano.frizzzlesdream.core";
+	static final String LEGACY_CORE = "dev.nano.alpine.core";
 	/**
 	 * Freeride terrain is simulated in 8 km windows that take seconds each to bake the first time. This is as far
 	 * as Alpine's own horizon reaches by default, so a map shares the windows that it has baked already.
@@ -77,7 +80,8 @@ public final class AlpinePrediction extends Guess {
 	}
 
 	public static boolean supports(ChunkGenerator generator) {
-		return generator.getBiomeSource().getClass().getName().equals(BIOMES);
+		String type = generator.getBiomeSource().getClass().getName();
+		return type.equals(BIOMES) || type.equals(LEGACY_BIOMES);
 	}
 
 	@Nullable
@@ -97,7 +101,12 @@ public final class AlpinePrediction extends Guess {
 	static Object boundTerrain(RandomState random) throws ReflectiveOperationException {
 		// Read the actual world's model, including its seed, algorithm and serialized terrain settings.
 		// No dependency on Alpine classes is linked when it is absent, and no second model is constructed.
-		Class<?> access = Class.forName("dev.nano.alpine.world.AlpineAccess");
+		Class<?> access;
+		try {
+			access = Class.forName("dev.nano.frizzzlesdream.world.DreamAccess");
+		} catch (ClassNotFoundException legacy) {
+			access = Class.forName("dev.nano.alpine.world.AlpineAccess");
+		}
 		return access.getMethod("alpine$terrain").invoke(random);
 	}
 
