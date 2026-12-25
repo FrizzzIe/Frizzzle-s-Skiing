@@ -30,6 +30,7 @@ import net.minecraft.world.level.levelgen.RandomState;
 public final class AlpinePrediction extends Guess {
 	private static final String BIOMES = "dev.nano.frizzzlesdream.world.DreamBiomeSource";
 	private static final String LEGACY_BIOMES = "dev.nano.alpine.world.AlpineBiomeSource";
+	private static final String QUERY_API = "dev.nano.frizzzlesdream.api.DreamTerrainQuery";
 	static final String CORE = "dev.nano.frizzzlesdream.core";
 	static final String LEGACY_CORE = "dev.nano.alpine.core";
 	/**
@@ -48,7 +49,8 @@ public final class AlpinePrediction extends Guess {
 	/** Above this a cell is to be taken for woods; and broken ground over at least this share of it is bare. */
 	private static final double WOODS = .18, BROKEN = .5;
 	private final Object terrain;
-	private final MethodHandle sample, height, cover, column, columnCover;
+	private final int version;
+	@Nullable private final MethodHandle sample, height, cover, column, columnCover;
 	@Nullable private final MethodHandle waterLevel, snowLayers, snowfall, forestFactor;
 	/** Only freeride worlds: wide-cell sampling, habitat, broken ground, narrow rivers, 3D sea cliffs, and batch map APIs. */
 	@Nullable private final MethodHandle wide, habitat, mix, mixCover, mixShare, riverAcross, cliffPoint, cliffLodHeight;
@@ -56,6 +58,11 @@ public final class AlpinePrediction extends Guess {
 	@Nullable private final Constructor<?> cliffSample;
 	@Nullable private final Field cliffRock, cliffShelfCover;
 	@Nullable private final ThreadLocal<Object> cliffDiag;
+	/** Stable public DreamTerrainQuery API handles (used for protected and modern Frizzzle's Dream releases). */
+	@Nullable private final MethodHandle querySampleSurface, queryColumnCover, querySeaCliffLod;
+	@Nullable private final ThreadLocal<Object> querySurface, queryCliff;
+	@Nullable private final Field spHeight, spCover, spWaterLevel, spBiome, spForestFactor, spSnowLayers, spSnowfall, spHasMix, spMixCover, spMixShare;
+	@Nullable private final Field cpHeight, cpShelfCover;
 	private final ThreadLocal<TileScratch> tileScratch = ThreadLocal.withInitial(TileScratch::new);
 	private final BiomeSource biomes;
 	private final Climate.Sampler climate;
@@ -99,6 +106,14 @@ public final class AlpinePrediction extends Guess {
 	}
 
 	static Object boundTerrain(RandomState random) throws ReflectiveOperationException {
+		// Prefer Frizzzle's Dream's stable public query API, which remains intact in protected releases.
+		try {
+			Class<?> queryApi = Class.forName(QUERY_API);
+			Object query = queryApi.getMethod("forWorld", Object.class).invoke(null, random);
+			if (query != null) return query;
+		} catch (ClassNotFoundException legacy) {
+			// Older Frizzzle's Dream or legacy Alpine without DreamTerrainQuery.
+		}
 		// Read the actual world's model, including its seed, algorithm and serialized terrain settings.
 		// No dependency on Alpine classes is linked when it is absent, and no second model is constructed.
 		Class<?> access;
@@ -111,87 +126,191 @@ public final class AlpinePrediction extends Guess {
 	}
 
 	AlpinePrediction(Object terrain, BiomeSource biomes, Climate.Sampler climate, int sea, int bottom, int top) throws ReflectiveOperationException {
+		this(terrain, terrain == null ? null : findQueryInterface(terrain.getClass()), biomes, climate, sea, bottom, top);
+	}
+
+	AlpinePrediction(Object terrain, @Nullable Class<?> queryApi, BiomeSource biomes, Climate.Sampler climate, int sea, int bottom, int top) throws ReflectiveOperationException {
 		if (terrain == null) throw new IllegalStateException("Alpine terrain is not bound to this world");
 		this.terrain = terrain;
-		Class<?> type = terrain.getClass();
 		MethodHandles.Lookup lookup = MethodHandles.lookup();
-		int version = (int) type.getMethod("version").invoke(terrain);
-		if (version < 4 || version > 7) throw new IllegalArgumentException("Unsupported Alpine algorithm " + version);
-		glacial = version >= 5;
-		Method sampleM = type.getMethod("surface", double.class, double.class, boolean.class);
-		Class<?> surfType = sampleM.getReturnType();
-		sample = lookup.unreflect(sampleM);
-		height = lookup.unreflect(surfType.getMethod("height"));
-		cover = lookup.unreflect(surfType.getMethod("cover"));
-		waterLevel = version >= 6 ? lookup.unreflect(surfType.getMethod("waterLevel")) : null;
-		// Older Alpine releases delegate snow to biomes and have no explicit tree mask.
-		snowLayers = version == 7 ? unreflectOptional(lookup, surfType, "snowLayers") : null;
-		snowfall = version == 7 ? unreflectOptional(lookup, surfType, "snowfall") : null;
-		forestFactor = unreflectOptional(lookup, surfType, "forestFactor");
-		Method colM = type.getMethod("column", int.class, int.class);
-		column = lookup.unreflect(colM);
-		columnCover = lookup.unreflect(colM.getReturnType().getMethod("cover"));
-		freeride = version == 7 && freeride(terrain);
-		if (freeride) {
-			// Algorithm 7 with freeride always reports snow, trees and a habitat: no biome source is consulted,
-			// which would evaluate the whole terrain a second time for every cell.
-			Method wideM = type.getMethod("surface", double.class, double.class, boolean.class, double.class);
-			if (wideM.getReturnType() != surfType || snowLayers == null || snowfall == null || forestFactor == null) {
-				throw new NoSuchMethodException("Alpine freeride surface is incomplete");
-			}
-			wide = lookup.unreflect(wideM);
-			habitat = lookup.unreflect(surfType.getMethod("biome"));
-			Method mixM = optional(surfType, "mix");
-			mix = mixM == null ? null : lookup.unreflect(mixM);
-			mixCover = mixM == null ? null : lookup.unreflect(mixM.getReturnType().getMethod("cover"));
-			mixShare = mixM == null ? null : lookup.unreflect(mixM.getReturnType().getMethod("share"));
-			riverAcross = unreflectOptional(lookup, type, "riverAcross", double.class, double.class, double.class, double.class);
-			Method hasCliff = optionalMethod(type, "seaCliff3DPoint", double.class, double.class);
-			Method lodCliff = hasCliff == null ? null : cliffLodMethod(type);
-			Constructor<?> diagCtor = null;
-			Field diagRock = null, diagCover = null;
-			if (lodCliff != null) {
-				try {
-					Class<?> diagType = lodCliff.getParameterTypes()[3];
-					diagCtor = diagType.getDeclaredConstructor();
-					diagCtor.setAccessible(true);
-					diagRock = diagType.getField("cliffRock");
-					diagCover = diagType.getField("shelfCover");
-				} catch (NoSuchMethodException | NoSuchFieldException absent) {
-					lodCliff = null;
-					diagCtor = null;
-					diagRock = diagCover = null;
+		if (queryApi != null) {
+			this.version = (int) queryApi.getMethod("algorithmVersion").invoke(terrain);
+			if (version < 4 || version > 7) throw new IllegalArgumentException("Unsupported Alpine algorithm " + version);
+			this.glacial = version >= 5;
+			this.freeride = version == 7 && (boolean) queryApi.getMethod("isFreeride").invoke(terrain);
+			Method surfM = queryMethod(queryApi, "sampleSurface", double.class, double.class, boolean.class, double.class);
+			if (surfM == null) throw new NoSuchMethodException("DreamTerrainQuery.sampleSurface is missing");
+			Class<?> spType = surfM.getParameterTypes()[4];
+			Constructor<?> spCtor = spType.getConstructor();
+			this.querySampleSurface = lookup.unreflect(surfM);
+			this.querySurface = ThreadLocal.withInitial(() -> newInstance(spCtor));
+			this.spHeight = spType.getField("height");
+			this.spCover = spType.getField("cover");
+			this.spWaterLevel = spType.getField("waterLevel");
+			this.spBiome = spType.getField("biome");
+			this.spForestFactor = spType.getField("forestFactor");
+			this.spSnowLayers = spType.getField("snowLayers");
+			this.spSnowfall = spType.getField("snowfall");
+			this.spHasMix = spType.getField("hasMix");
+			this.spMixCover = spType.getField("mixCover");
+			this.spMixShare = spType.getField("mixShare");
+			this.queryColumnCover = lookup.unreflect(queryApi.getMethod("columnCover", int.class, int.class));
+			if (freeride) {
+				this.riverAcross = unreflectOptional(lookup, queryApi, "riverAcross", double.class, double.class, double.class, double.class);
+				Method cliffM = queryMethod(queryApi, "sampleSeaCliffLod", double.class, double.class, double.class);
+				MethodHandle cliffHandle = null;
+				ThreadLocal<Object> cliffBuf = null;
+				Field cHeight = null, cShelf = null;
+				if (cliffM != null && cliffM.getReturnType() == boolean.class) {
+					Class<?> cpType = cliffM.getParameterTypes()[3];
+					Constructor<?> cpCtor = cpType.getConstructor();
+					cliffHandle = lookup.unreflect(cliffM);
+					cliffBuf = ThreadLocal.withInitial(() -> newInstance(cpCtor));
+					cHeight = cpType.getField("height");
+					cShelf = cpType.getField("shelfCover");
 				}
+				this.querySeaCliffLod = cliffHandle;
+				this.queryCliff = cliffBuf;
+				this.cpHeight = cHeight;
+				this.cpShelfCover = cShelf;
+				this.sampleMapTile = unreflectOptional(lookup, queryApi, "sampleMapTile",
+						double.class, double.class, double.class, int.class, int.class,
+						int.class, int.class, int.class,
+						float[].class, byte[].class, byte[].class, byte[].class);
+				this.missingMapWindows = unreflectOptional(lookup, queryApi, "missingMapWindows", double.class, double.class, double.class, double.class);
+				this.prepareMapWindowAsync = unreflectOptional(lookup, queryApi, "prepareMapWindowAsync", int.class, int.class);
+				MethodHandle pushM = unreflectOptional(lookup, queryApi, "pushCachedSecondaryOnly");
+				MethodHandle popM = unreflectOptional(lookup, queryApi, "popCachedSecondaryOnly", boolean.class);
+				this.pushCachedSecondaryOnly = pushM == null ? null : pushM.bindTo(terrain);
+				this.popCachedSecondaryOnly = popM == null ? null : popM.bindTo(terrain);
+			} else {
+				this.riverAcross = null;
+				this.querySeaCliffLod = null;
+				this.queryCliff = null;
+				this.cpHeight = this.cpShelfCover = null;
+				this.sampleMapTile = this.missingMapWindows = this.prepareMapWindowAsync = null;
+				this.pushCachedSecondaryOnly = this.popCachedSecondaryOnly = null;
 			}
-			cliffPoint = diagCtor != null ? lookup.unreflect(hasCliff) : null;
-			cliffLodHeight = lodCliff == null ? null : lookup.unreflect(lodCliff);
-			cliffSample = diagCtor;
-			cliffRock = diagRock;
-			cliffShelfCover = diagCover;
-			cliffDiag = diagCtor == null ? null : ThreadLocal.withInitial(() -> {
-				try { return cliffSample.newInstance(); }
-				catch (ReflectiveOperationException impossible) { throw new IllegalStateException(impossible); }
-			});
-			sampleMapTile = unreflectOptional(lookup, type, "sampleMapTile",
-					double.class, double.class, double.class, int.class, int.class,
-					int.class, int.class, int.class,
-					float[].class, byte[].class, byte[].class, byte[].class);
-			missingMapWindows = unreflectOptional(lookup, type, "missingMapWindows", double.class, double.class, double.class, double.class);
-			prepareMapWindowAsync = unreflectOptional(lookup, type, "prepareMapWindowAsync", int.class, int.class);
-			pushCachedSecondaryOnly = unreflectOptional(lookup, type, "pushCachedSecondaryOnly");
-			popCachedSecondaryOnly = unreflectOptional(lookup, type, "popCachedSecondaryOnly", boolean.class);
+			this.sample = this.height = this.cover = this.column = this.columnCover = null;
+			this.waterLevel = this.snowLayers = this.snowfall = this.forestFactor = null;
+			this.wide = this.habitat = this.mix = this.mixCover = this.mixShare = this.cliffPoint = this.cliffLodHeight = null;
+			this.cliffSample = null;
+			this.cliffRock = this.cliffShelfCover = null;
+			this.cliffDiag = null;
 		} else {
-			wide = habitat = mix = mixCover = mixShare = riverAcross = cliffPoint = cliffLodHeight = null;
-			sampleMapTile = missingMapWindows = prepareMapWindowAsync = pushCachedSecondaryOnly = popCachedSecondaryOnly = null;
-			cliffSample = null;
-			cliffRock = cliffShelfCover = null;
-			cliffDiag = null;
+			this.querySampleSurface = this.queryColumnCover = this.querySeaCliffLod = null;
+			this.querySurface = this.queryCliff = null;
+			this.spHeight = this.spCover = this.spWaterLevel = this.spBiome = this.spForestFactor = null;
+			this.spSnowLayers = this.spSnowfall = this.spHasMix = this.spMixCover = this.spMixShare = null;
+			this.cpHeight = this.cpShelfCover = null;
+			Class<?> type = terrain.getClass();
+			this.version = (int) type.getMethod("version").invoke(terrain);
+			if (version < 4 || version > 7) throw new IllegalArgumentException("Unsupported Alpine algorithm " + version);
+			this.glacial = version >= 5;
+			Method sampleM = type.getMethod("surface", double.class, double.class, boolean.class);
+			Class<?> surfType = sampleM.getReturnType();
+			this.sample = lookup.unreflect(sampleM);
+			this.height = lookup.unreflect(surfType.getMethod("height"));
+			this.cover = lookup.unreflect(surfType.getMethod("cover"));
+			this.waterLevel = version >= 6 ? lookup.unreflect(surfType.getMethod("waterLevel")) : null;
+			// Older Alpine releases delegate snow to biomes and have no explicit tree mask.
+			this.snowLayers = version == 7 ? unreflectOptional(lookup, surfType, "snowLayers") : null;
+			this.snowfall = version == 7 ? unreflectOptional(lookup, surfType, "snowfall") : null;
+			this.forestFactor = unreflectOptional(lookup, surfType, "forestFactor");
+			Method colM = type.getMethod("column", int.class, int.class);
+			this.column = lookup.unreflect(colM);
+			this.columnCover = lookup.unreflect(colM.getReturnType().getMethod("cover"));
+			this.freeride = version == 7 && freeride(terrain);
+			if (freeride) {
+				// Algorithm 7 with freeride always reports snow, trees and a habitat: no biome source is consulted,
+				// which would evaluate the whole terrain a second time for every cell.
+				Method wideM = type.getMethod("surface", double.class, double.class, boolean.class, double.class);
+				if (wideM.getReturnType() != surfType || snowLayers == null || snowfall == null || forestFactor == null) {
+					throw new NoSuchMethodException("Alpine freeride surface is incomplete");
+				}
+				this.wide = lookup.unreflect(wideM);
+				this.habitat = lookup.unreflect(surfType.getMethod("biome"));
+				Method mixM = optional(surfType, "mix");
+				this.mix = mixM == null ? null : lookup.unreflect(mixM);
+				this.mixCover = mixM == null ? null : lookup.unreflect(mixM.getReturnType().getMethod("cover"));
+				this.mixShare = mixM == null ? null : lookup.unreflect(mixM.getReturnType().getMethod("share"));
+				this.riverAcross = unreflectOptional(lookup, type, "riverAcross", double.class, double.class, double.class, double.class);
+				Method hasCliff = optionalMethod(type, "seaCliff3DPoint", double.class, double.class);
+				Method lodCliff = hasCliff == null ? null : cliffLodMethod(type);
+				Constructor<?> diagCtor = null;
+				Field diagRock = null, diagCover = null;
+				if (lodCliff != null) {
+					try {
+						Class<?> diagType = lodCliff.getParameterTypes()[3];
+						diagCtor = diagType.getDeclaredConstructor();
+						diagCtor.setAccessible(true);
+						diagRock = diagType.getField("cliffRock");
+						diagCover = diagType.getField("shelfCover");
+					} catch (NoSuchMethodException | NoSuchFieldException absent) {
+						lodCliff = null;
+						diagCtor = null;
+						diagRock = diagCover = null;
+					}
+				}
+				this.cliffPoint = diagCtor != null ? lookup.unreflect(hasCliff) : null;
+				this.cliffLodHeight = lodCliff == null ? null : lookup.unreflect(lodCliff);
+				this.cliffSample = diagCtor;
+				this.cliffRock = diagRock;
+				this.cliffShelfCover = diagCover;
+				this.cliffDiag = diagCtor == null ? null : ThreadLocal.withInitial(() -> newInstance(cliffSample));
+				this.sampleMapTile = unreflectOptional(lookup, type, "sampleMapTile",
+						double.class, double.class, double.class, int.class, int.class,
+						int.class, int.class, int.class,
+						float[].class, byte[].class, byte[].class, byte[].class);
+				this.missingMapWindows = unreflectOptional(lookup, type, "missingMapWindows", double.class, double.class, double.class, double.class);
+				this.prepareMapWindowAsync = unreflectOptional(lookup, type, "prepareMapWindowAsync", int.class, int.class);
+				this.pushCachedSecondaryOnly = unreflectOptional(lookup, type, "pushCachedSecondaryOnly");
+				this.popCachedSecondaryOnly = unreflectOptional(lookup, type, "popCachedSecondaryOnly", boolean.class);
+			} else {
+				this.wide = this.habitat = this.mix = this.mixCover = this.mixShare = this.riverAcross = this.cliffPoint = this.cliffLodHeight = null;
+				this.sampleMapTile = this.missingMapWindows = this.prepareMapWindowAsync = this.pushCachedSecondaryOnly = this.popCachedSecondaryOnly = null;
+				this.cliffSample = null;
+				this.cliffRock = this.cliffShelfCover = null;
+				this.cliffDiag = null;
+			}
 		}
 		this.biomes = biomes;
 		this.climate = climate;
 		this.sea = sea;
 		this.bottom = bottom;
 		this.top = top;
+	}
+
+	private static Object newInstance(Constructor<?> ctor) {
+		try { return ctor.newInstance(); }
+		catch (ReflectiveOperationException impossible) { throw new IllegalStateException(impossible); }
+	}
+
+	@Nullable
+	private static Class<?> findQueryInterface(Class<?> type) {
+		for (Class<?> cur = type; cur != null; cur = cur.getSuperclass()) {
+			for (Class<?> iface : cur.getInterfaces()) {
+				if (iface.getName().equals(QUERY_API)) return iface;
+				Class<?> nested = findQueryInterface(iface);
+				if (nested != null) return nested;
+			}
+		}
+		return null;
+	}
+
+	@Nullable
+	private static Method queryMethod(Class<?> type, String name, Class<?>... prefixParams) {
+		int expectedCount = prefixParams.length + 1;
+		for (Method method : type.getMethods()) {
+			if (!method.getName().equals(name) || method.getParameterCount() != expectedCount) continue;
+			Class<?>[] params = method.getParameterTypes();
+			boolean match = !params[prefixParams.length].isPrimitive();
+			for (int i = 0; match && i < prefixParams.length; i++) {
+				match = params[i] == prefixParams[i];
+			}
+			if (match) return method;
+		}
+		return null;
 	}
 
 	@Nullable
@@ -363,18 +482,36 @@ public final class AlpinePrediction extends Guess {
 				freerideCell(country, cell, x, z, false);
 				return;
 			}
-			Object point = sample.invoke(terrain, (double) x, (double) z, true);
-			// The density is solid below this height: ceil gives the top of the highest solid block.
-			double high = Math.ceil((double) height.invoke(point));
-			if (!(high > bottom && high <= top)) return;
-			int material = (int) cover.invoke(point);
-			double water = waterLevel == null ? Double.NaN : (double) waterLevel.invoke(point);
-			int layers = snowLayers == null ? -1 : (int) snowLayers.invoke(point);
-			Boolean snowy = layers < 0 || snowfall == null ? null : (boolean) snowfall.invoke(point);
-			double trees = forestFactor == null ? Double.NaN : (double) forestFactor.invoke(point);
-			// GlacialTerrain.column also promotes steep, high NATURAL ground to bare ROCK.
-			// Only this ambiguous cover needs its slope calculation; fixed ice/snow cover is already final.
-			if (glacial && layers < 0 && material == 0 && high >= sea) material = (int) columnCover.invoke(column.invoke(terrain, x, z));
+			double high, water, trees;
+			int material, layers;
+			Boolean snowy;
+			if (querySampleSurface != null) {
+				Object sp = querySurface.get();
+				querySampleSurface.invoke(terrain, (double) x, (double) z, true, 0.0, sp);
+				high = Math.ceil(spHeight.getDouble(sp));
+				if (!(high > bottom && high <= top)) return;
+				material = spCover.getInt(sp);
+				water = version >= 6 ? spWaterLevel.getDouble(sp) : Double.NaN;
+				layers = version == 7 ? spSnowLayers.getInt(sp) : -1;
+				snowy = layers < 0 ? null : spSnowfall.getBoolean(sp);
+				trees = spForestFactor.getDouble(sp);
+				if (glacial && layers < 0 && material == 0 && high >= sea) {
+					material = (int) queryColumnCover.invoke(terrain, x, z);
+				}
+			} else {
+				Object point = sample.invoke(terrain, (double) x, (double) z, true);
+				// The density is solid below this height: ceil gives the top of the highest solid block.
+				high = Math.ceil((double) height.invoke(point));
+				if (!(high > bottom && high <= top)) return;
+				material = (int) cover.invoke(point);
+				water = waterLevel == null ? Double.NaN : (double) waterLevel.invoke(point);
+				layers = snowLayers == null ? -1 : (int) snowLayers.invoke(point);
+				snowy = layers < 0 || snowfall == null ? null : (boolean) snowfall.invoke(point);
+				trees = forestFactor == null ? Double.NaN : (double) forestFactor.invoke(point);
+				// GlacialTerrain.column also promotes steep, high NATURAL ground to bare ROCK.
+				// Only this ambiguous cover needs its slope calculation; fixed ice/snow cover is already final.
+				if (glacial && layers < 0 && material == 0 && high >= sea) material = (int) columnCover.invoke(column.invoke(terrain, x, z));
+			}
 			byte kind = Route.OPEN;
 			Surface surface;
 			if (water > high || high < sea) {
@@ -409,26 +546,70 @@ public final class AlpinePrediction extends Guess {
 	 */
 	private void freerideCell(Ground country, int cell, int x, int z, boolean mapMode) throws Throwable {
 		int scale = country.scale;
-		Object point = (scale > 1 || mapMode)
-				? wide.invoke(terrain, (double) x, (double) z, !mapMode && scale <= 2, (double) scale)
-				: sample.invoke(terrain, (double) x, (double) z, true);
-		double ground = (double) height.invoke(point), high = Math.ceil(ground);
-		if (!(high > bottom && high <= top)) return;
-		int material = (int) cover.invoke(point);
-		double water = (double) waterLevel.invoke(point);
-		int layers = (int) snowLayers.invoke(point);
-		boolean snowy = (boolean) snowfall.invoke(point);
-		double trees = (double) forestFactor.invoke(point);
-		int biome = (int) habitat.invoke(point);
+		double ground, high, water, trees;
+		int material, layers, biome;
+		boolean snowy;
+		boolean hasMix = false;
+		int mixedCover = 0;
+		double mixedShare = 0.0;
 		byte cliffCover = -1;
-		if (cliffPoint != null && (boolean) cliffPoint.invoke(terrain, (double) x, (double) z)) {
-			Object diag = cliffDiag.get();
-			double cliffGround = (double) cliffLodHeight.invoke(terrain, (double) x, (double) z, ground, diag);
-			if (cliffRock.getBoolean(diag)) {
-				double cliffHigh = Math.ceil(cliffGround);
-				if (!(cliffHigh > bottom && cliffHigh <= top)) return;
-				high = cliffHigh;
-				cliffCover = cliffShelfCover.getByte(diag);
+		if (querySampleSurface != null) {
+			Object sp = querySurface.get();
+			boolean wideCell = scale > 1 || mapMode;
+			querySampleSurface.invoke(terrain, (double) x, (double) z,
+					wideCell ? (!mapMode && scale <= 2) : true,
+					wideCell ? (double) scale : 0.0, sp);
+			ground = spHeight.getDouble(sp);
+			high = Math.ceil(ground);
+			if (!(high > bottom && high <= top)) return;
+			material = spCover.getInt(sp);
+			water = spWaterLevel.getDouble(sp);
+			layers = spSnowLayers.getInt(sp);
+			snowy = spSnowfall.getBoolean(sp);
+			trees = spForestFactor.getDouble(sp);
+			biome = spBiome.getInt(sp);
+			hasMix = spHasMix.getBoolean(sp);
+			if (hasMix) {
+				mixedCover = spMixCover.getInt(sp);
+				mixedShare = spMixShare.getDouble(sp);
+			}
+			if (querySeaCliffLod != null) {
+				Object cp = queryCliff.get();
+				if ((boolean) querySeaCliffLod.invoke(terrain, (double) x, (double) z, ground, cp)) {
+					double cliffHigh = Math.ceil(cpHeight.getDouble(cp));
+					if (!(cliffHigh > bottom && cliffHigh <= top)) return;
+					high = cliffHigh;
+					cliffCover = cpShelfCover.getByte(cp);
+				}
+			}
+		} else {
+			Object point = (scale > 1 || mapMode)
+					? wide.invoke(terrain, (double) x, (double) z, !mapMode && scale <= 2, (double) scale)
+					: sample.invoke(terrain, (double) x, (double) z, true);
+			ground = (double) height.invoke(point);
+			high = Math.ceil(ground);
+			if (!(high > bottom && high <= top)) return;
+			material = (int) cover.invoke(point);
+			water = (double) waterLevel.invoke(point);
+			layers = (int) snowLayers.invoke(point);
+			snowy = (boolean) snowfall.invoke(point);
+			trees = (double) forestFactor.invoke(point);
+			biome = (int) habitat.invoke(point);
+			if (cliffPoint != null && (boolean) cliffPoint.invoke(terrain, (double) x, (double) z)) {
+				Object diag = cliffDiag.get();
+				double cliffGround = (double) cliffLodHeight.invoke(terrain, (double) x, (double) z, ground, diag);
+				if (cliffRock.getBoolean(diag)) {
+					double cliffHigh = Math.ceil(cliffGround);
+					if (!(cliffHigh > bottom && cliffHigh <= top)) return;
+					high = cliffHigh;
+					cliffCover = cliffShelfCover.getByte(diag);
+				}
+			}
+			Object broken = mix == null ? null : mix.invoke(point);
+			if (broken != null) {
+				hasMix = true;
+				mixedCover = (int) mixCover.invoke(broken);
+				mixedShare = (double) mixShare.invoke(broken);
 			}
 		}
 		boolean river = false;
@@ -452,10 +633,8 @@ public final class AlpinePrediction extends Guess {
 			surface = cliffCover == 1 || cliffCover == 2 ? Surface.GRASS : Surface.NONE;
 		} else {
 			if (trees > WOODS && wooded(biome)) kind = Route.WOODED;
-			Object broken = mix == null ? null : mix.invoke(point);
 			boolean mixedSnow = false;
-			if (broken != null && (double) mixShare.invoke(broken) >= BROKEN) {
-				int mixedCover = (int) mixCover.invoke(broken);
+			if (hasMix && mixedShare >= BROKEN) {
 				if (mixedCover == 6) mixedSnow = true;
 				else if (material == 0) material = mixedCover;
 			}

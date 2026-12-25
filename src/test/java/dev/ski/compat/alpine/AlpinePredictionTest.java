@@ -3,8 +3,15 @@ package dev.ski.compat.alpine;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.mojang.serialization.Lifecycle;
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
+import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import dev.ski.core.route.Ground;
@@ -401,10 +408,166 @@ class AlpinePredictionTest {
 		assertEquals(dev.ski.core.route.Guess.FAR, prediction(new LegacyTerrain(6), warm, 63).reach());
 	}
 
+	/** Mirrors dev.nano.frizzzlesdream.api.DreamTerrainQuery for standalone unit tests without classpath collisions. */
+	public interface MockQueryApi {
+		int algorithmVersion();
+		boolean isFreeride();
+		void sampleSurface(double x, double z, boolean detailed, double footprint, MockSurfacePoint out);
+		int columnCover(int x, int z);
+		double riverAcross(double x0, double z0, double size, double minHalfWidth);
+		boolean sampleSeaCliffLod(double x, double z, double baseHeight, MockCliffPoint out);
+		boolean sampleMapTile(double startX, double startZ, double step, int width, int height,
+				int minY, int maxY, int flags, float[] outHeight, byte[] outKind, byte[] outSurface, byte[] outPreview);
+		int[] missingMapWindows(double minX, double minZ, double maxX, double maxZ);
+		CompletableFuture<Void> prepareMapWindowAsync(int wx, int wz);
+		boolean pushCachedSecondaryOnly();
+		void popCachedSecondaryOnly(boolean previous);
+
+		final class MockSurfacePoint {
+			public double height;
+			public int cover;
+			public double waterLevel;
+			public int biome;
+			public double forestFactor;
+			public int snowLayers;
+			public boolean snowfall;
+			public boolean hasMix;
+			public int mixCover;
+			public double mixShare;
+			public MockSurfacePoint() {}
+		}
+
+		final class MockCliffPoint {
+			public double height;
+			public byte shelfCover;
+			public MockCliffPoint() {}
+		}
+	}
+
+	/** Intentionally private to mirror an obfuscated package-private implementation inside dev.nano.frizzzlesdream.p. */
+	private static final class PrivateMockQuery implements MockQueryApi {
+		final int version;
+		final boolean freeride;
+		double height = 500.25, waterLevel = Double.NaN, forestFactor = 0.0, mixShare = 0.0, river = Double.NaN, cliffHeight = 82.4;
+		int cover = 0, biome = 3, snowLayers = 0, mixCover = 0;
+		boolean snowfall = false, hasMix = false, cliffHit = false, handleBatch = true;
+		byte cliffShelf = 1;
+		final AtomicInteger batchCalls = new AtomicInteger();
+		final AtomicBoolean cachedSecondary = new AtomicBoolean();
+		final List<double[]> calls = new ArrayList<>();
+
+		PrivateMockQuery(int version, boolean freeride) {
+			this.version = version;
+			this.freeride = freeride;
+		}
+
+		@Override public int algorithmVersion() { return version; }
+		@Override public boolean isFreeride() { return freeride; }
+		@Override public void sampleSurface(double x, double z, boolean detailed, double footprint, MockSurfacePoint out) {
+			calls.add(new double[] {x, z, detailed ? 1 : 0, footprint});
+			out.height = height;
+			out.cover = cover;
+			out.waterLevel = waterLevel;
+			out.biome = biome;
+			out.forestFactor = forestFactor;
+			out.snowLayers = snowLayers;
+			out.snowfall = snowfall;
+			out.hasMix = hasMix;
+			out.mixCover = mixCover;
+			out.mixShare = mixShare;
+		}
+		@Override public int columnCover(int x, int z) { return 4; }
+		@Override public double riverAcross(double x0, double z0, double size, double minHalfWidth) { return river; }
+		@Override public boolean sampleSeaCliffLod(double x, double z, double baseHeight, MockCliffPoint out) {
+			if (!cliffHit) return false;
+			out.height = cliffHeight;
+			out.shelfCover = cliffShelf;
+			return true;
+		}
+		@Override public boolean sampleMapTile(double startX, double startZ, double step, int width, int height,
+				int minY, int maxY, int flags, float[] outHeight, byte[] outKind, byte[] outSurface, byte[] outPreview) {
+			batchCalls.incrementAndGet();
+			if (!handleBatch) return false;
+			for (int i = 0; i < width * height; i++) {
+				outHeight[i] = 321.0F;
+				outKind[i] = Route.OPEN;
+				outSurface[i] = (byte) dev.ski.core.terrain.Surface.SNOW.ordinal();
+				outPreview[i] = 0;
+			}
+			return true;
+		}
+		@Override public int[] missingMapWindows(double minX, double minZ, double maxX, double maxZ) { return new int[] {1, -2}; }
+		@Override public CompletableFuture<Void> prepareMapWindowAsync(int wx, int wz) { return CompletableFuture.completedFuture(null); }
+		@Override public boolean pushCachedSecondaryOnly() { return cachedSecondary.getAndSet(true); }
+		@Override public void popCachedSecondaryOnly(boolean previous) { cachedSecondary.set(previous); }
+	}
+
+	@Test void queryApiBridgeWorksWithPrivateImplementationInClassicAndFreerideModes() throws Exception {
+		// 1. Classic non-freeride (algorithm 5 glacial column fallback + algorithm 7 snow/water)
+		PrivateMockQuery glacial = new PrivateMockQuery(5, false);
+		glacial.height = 700.25;
+		glacial.snowLayers = -1;
+		AlpinePrediction glacialGuess = new AlpinePrediction(glacial, MockQueryApi.class, new FixedBiomeSource(cold), null, 63, -1280, 1984);
+		Ground ground = ground();
+		glacialGuess.at(ground, 0, 17, 31);
+		expect(ground, 0, 701, Route.OPEN, dev.ski.core.terrain.Surface.NONE);
+
+		// 2. Freeride mode: surface + mix + sea cliff + river + batch map tile + windows + cached-secondary fallback
+		PrivateMockQuery freeride = new PrivateMockQuery(7, true);
+		AlpinePrediction guess = new AlpinePrediction(freeride, MockQueryApi.class, null, null, 63, -2032, 2031);
+		assertEquals(AlpinePrediction.FREERIDE_REACH, guess.reach());
+		assertArrayEquals(new int[] {1, -2}, guess.missingWindows(-100, -100, 100, 100));
+		assertDoesNotThrow(() -> guess.prepareWindowAsync(1, -2).get());
+
+		freeride.biome = 22;
+		freeride.forestFactor = 0.8;
+		freeride.hasMix = true;
+		freeride.mixCover = 6;
+		freeride.mixShare = 0.6;
+		Ground wide = new Ground(0, 0, 64, 4);
+		guess.at(wide, 0, 2, 2);
+		expect(wide, 0, 501, Route.WOODED, dev.ski.core.terrain.Surface.SNOW);
+		assertArrayEquals(new double[] {2, 2, 0, 4}, freeride.calls.getFirst());
+
+		freeride.cliffHit = true;
+		freeride.cliffHeight = 82.4;
+		freeride.cliffShelf = 1;
+		guess.at(wide, 1, 6, 2);
+		expect(wide, 1, 83, Route.OPEN, dev.ski.core.terrain.Surface.GRASS);
+
+		freeride.cliffHit = false;
+		freeride.river = 505.0;
+		freeride.snowfall = false;
+		guess.at(wide, 2, 10, 2);
+		expect(wide, 2, 505, Route.WET, dev.ski.core.terrain.Surface.NONE);
+
+		Ground tile = new Ground(0, 0, 16, 4);
+		assertTrue(guess.sampleTile(tile, 0, 0, 4, 4, true, null));
+		assertEquals(1, freeride.batchCalls.get());
+		expect(tile, 0, 321, Route.OPEN, dev.ski.core.terrain.Surface.SNOW);
+
+		// Fallback path when sampleMapTile returns false must push/pop cachedSecondaryOnly cleanly.
+		freeride.handleBatch = false;
+		freeride.river = Double.NaN;
+		freeride.hasMix = false;
+		freeride.cover = 0;
+		freeride.biome = 3;
+		Ground tileFallback = new Ground(0, 0, 8, 4);
+		assertTrue(guess.sampleTile(tileFallback, 0, 0, 2, 2, false, null));
+		assertFalse(freeride.cachedSecondary.get(), "popCachedSecondaryOnly must restore thread state");
+		expect(tileFallback, 0, 501, Route.OPEN, dev.ski.core.terrain.Surface.GRASS);
+	}
+
 	@Test
 	@EnabledIfSystemProperty(named = "ski.alpine.prediction.validation", matches = "true")
 	void publishedAlpineModelPredictsBothPresetsAtNegativeAndPositiveCoordinates() throws Exception {
-		Class<?> modelType = Class.forName("dev.nano.frizzzlesdream.core.DreamTerrain");
+		final Class<?> modelType;
+		try {
+			modelType = Class.forName("dev.nano.frizzzlesdream.core.DreamTerrain");
+		} catch (ClassNotFoundException protectedJar) {
+			verifyProtectedReleaseQueryApi();
+			return;
+		}
 		Class<?> settingsType = Class.forName("dev.nano.frizzzlesdream.core.TerrainSettings");
 		var constructor = modelType.getConstructor(long.class, int.class, settingsType);
 		var sample = modelType.getMethod("surface", double.class, double.class, boolean.class);
@@ -413,13 +576,16 @@ class AlpinePredictionTest {
 		var water = sample.getReturnType().getMethod("waterLevel");
 		var snow = sample.getReturnType().getMethod("snowLayers");
 		var snowfall = sample.getReturnType().getMethod("snowfall");
+		Method queryMethod = AlpinePrediction.optionalMethod(modelType, "query");
 		boolean scree = false, soil = false, negativeLand = false, wet = false, snowy = false;
 		for (String preset : new String[] {"DEFAULT", "EXPANDED"}) {
 			Object settings = settingsType.getField(preset).get(null);
 			Object terrain = constructor.newInstance(8691716290065098958L, 7, settings);
 			int sea = (int) settingsType.getMethod("seaLevel").invoke(settings);
 			AlpinePrediction guess = prediction(terrain, warm, sea);
+			AlpinePrediction queryGuess = queryMethod == null ? null : prediction(queryMethod.invoke(terrain), warm, sea);
 			Ground ground = ground();
+			Ground queryGround = ground();
 			for (int z = -6144; z <= 6144; z += 256) for (int x = -6144; x <= 6144; x += 256) {
 				Object point = sample.invoke(terrain, (double) x, (double) z, true);
 				double high = Math.ceil((double) height.invoke(point));
@@ -429,6 +595,13 @@ class AlpinePredictionTest {
 				ground.kind[0] = Route.UNSEEN;
 				guess.at(ground, 0, x, z);
 				assertNotEquals(Route.UNSEEN, ground.kind[0], preset + " at " + x + "," + z);
+				if (queryGuess != null) {
+					queryGround.kind[0] = Route.UNSEEN;
+					queryGuess.at(queryGround, 0, x, z);
+					assertEquals(ground.height[0], queryGround.height[0], "Query height mismatch at " + x + "," + z);
+					assertEquals(ground.kind[0], queryGround.kind[0], "Query kind mismatch at " + x + "," + z);
+					assertEquals(ground.surface[0], queryGround.surface[0], "Query surface mismatch at " + x + "," + z);
+				}
 				boolean waterCell = localWater > high || high < sea;
 				assertEquals(waterCell ? Math.max(Double.isFinite(localWater) ? localWater : sea, sea) : high, ground.height[0]);
 				if (waterCell) {
@@ -461,6 +634,10 @@ class AlpinePredictionTest {
 		int previewMax = (int) settingsType.getMethod("maxHeight").invoke(previewSettings);
 		AlpinePrediction previewGuess = new AlpinePrediction(previewTerrain, new FixedBiomeSource(warm), null, previewSea, -2032, previewMax);
 		assertEquals(AlpinePrediction.FREERIDE_REACH, previewGuess.reach());
+		if (queryMethod != null) {
+			AlpinePrediction queryPreview = new AlpinePrediction(queryMethod.invoke(previewTerrain), new FixedBiomeSource(warm), null, previewSea, -2032, previewMax);
+			assertEquals(AlpinePrediction.FREERIDE_REACH, queryPreview.reach());
+		}
 		// Invoking SeaCliff3D directly on AlpineTerrain avoids FreerideWorld's mod-logger dependency in the pure-model test jar.
 		Class<?> cliffSampleType = Class.forName("dev.nano.frizzzlesdream.core.SeaCliff3D$SurfaceSample");
 		Object cliffDiag = cliffSampleType.getConstructor().newInstance();
@@ -469,5 +646,85 @@ class AlpinePredictionTest {
 			modelType.getMethod("seaCliff3DLodHeight", double.class, double.class, double.class, cliffSampleType)
 					.invoke(previewTerrain, 0.0, 0.0, 0.0, cliffDiag);
 		});
+	}
+
+	/**
+	 * Validates AlpinePrediction against a real protected/obfuscated Frizzzle's Dream release JAR
+	 * where DreamTerrain is obfuscated into dev.nano.frizzzlesdream.p.* and only DreamTerrainQuery is public.
+	 */
+	private static void verifyProtectedReleaseQueryApi() throws Exception {
+		Class<?> queryApi = Class.forName("dev.nano.frizzzlesdream.api.DreamTerrainQuery");
+		Class<?> dreamAccess = Class.forName("dev.nano.frizzzlesdream.world.DreamAccess");
+		assertEquals(queryApi, dreamAccess.getMethod("alpine$query").getReturnType());
+
+		Class<?> obfTerrain = dreamAccess.getMethod("alpine$terrain").getReturnType();
+		assertTrue(obfTerrain.getName().startsWith("dev.nano.frizzzlesdream.p."),
+				"Expected DreamTerrain to remain obfuscated, got " + obfTerrain.getName());
+
+		Constructor<?> ctor = null;
+		for (Constructor<?> c : obfTerrain.getDeclaredConstructors()) {
+			Class<?>[] p = c.getParameterTypes();
+			if (p.length == 3 && p[0] == long.class && p[1] == int.class && !p[2].isPrimitive()) {
+				ctor = c;
+				break;
+			}
+		}
+		assertNotNull(ctor, "Could not locate obfuscated DreamTerrain(long, int, TerrainSettings) constructor");
+		ctor.setAccessible(true);
+		Class<?> obfSettings = ctor.getParameterTypes()[2];
+
+		Method toQuery = null;
+		for (Method m : obfTerrain.getDeclaredMethods()) {
+			if (m.getParameterCount() == 0 && m.getReturnType() == queryApi) {
+				toQuery = m;
+				break;
+			}
+		}
+		assertNotNull(toQuery, "Could not locate obfuscated DreamTerrain.query() method");
+		toQuery.setAccessible(true);
+
+		boolean testedClassic = false, testedFreeride = false;
+		for (Field f : obfSettings.getDeclaredFields()) {
+			if (!Modifier.isStatic(f.getModifiers()) || f.getType() != obfSettings) continue;
+			f.setAccessible(true);
+			Object settings = f.get(null);
+			if (settings == null) continue;
+			Object terrain = ctor.newInstance(8691716290065098958L, 7, settings);
+			Object query = toQuery.invoke(terrain);
+			assertTrue(queryApi.isInstance(query));
+
+			// Verify DreamTerrainQuery.forWorld(DreamAccess) returns the exact query object.
+			Object host = Proxy.newProxyInstance(dreamAccess.getClassLoader(), new Class<?>[] {dreamAccess},
+					(proxy, method, args) -> switch (method.getName()) {
+						case "alpine$query" -> query;
+						case "alpine$terrain" -> terrain;
+						case "alpine$thinCrust" -> false;
+						default -> null;
+					});
+			assertSame(query, queryApi.getMethod("forWorld", Object.class).invoke(null, host));
+
+			boolean isFreeride = (boolean) queryApi.getMethod("isFreeride").invoke(query);
+			if (!isFreeride && !testedClassic) {
+				AlpinePrediction guess = new AlpinePrediction(query, new FixedBiomeSource(warm), null, 63, -1280, 1984);
+				assertEquals(dev.ski.core.route.Guess.FAR, guess.reach());
+				Ground g = ground();
+				guess.at(g, 0, 0, 0);
+				assertNotEquals(Route.UNSEEN, g.kind[0]);
+				testedClassic = true;
+			} else if (isFreeride && !testedFreeride) {
+				AlpinePrediction guess = new AlpinePrediction(query, null, null, -1900, -2032, 2000);
+				assertEquals(AlpinePrediction.FREERIDE_REACH, guess.reach());
+				// Exercise macro batch tile sampling without needing to bake a full 8 km window.
+				Ground tile = new Ground(0, 0, 256, 64);
+				boolean[] preview = new boolean[tile.kind.length];
+				assertTrue(guess.sampleTile(tile, 0, 0, tile.side, tile.side, true, preview));
+				assertNotEquals(Route.UNSEEN, tile.kind[0], "Protected freeride macro tile must populate cells");
+				// Exercise missingWindows check cleanly.
+				assertNotNull(guess.missingWindows(-512, -512, 512, 512));
+				testedFreeride = true;
+			}
+		}
+		assertTrue(testedClassic && testedFreeride,
+				"Expected both classic and freeride presets verified (classic=" + testedClassic + ", freeride=" + testedFreeride + ")");
 	}
 }

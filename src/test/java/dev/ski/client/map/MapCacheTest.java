@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.List;
@@ -373,6 +374,37 @@ class MapCacheTest {
 		cache.merge(map(0, 0, 1, 33, 90, true));
 		cache.flush();
 		assertTrue(new MapCache(folder).compose(asked).complete());
+	}
+
+	@Test
+	void diskCachePrunesOldestTilesWhenOverFileOrByteBudget() throws Exception {
+		Path dir = folder.resolve("bounded");
+		Files.createDirectories(dir);
+		long baseTime = System.currentTimeMillis() - 60_000L;
+		for (int i = 0; i < 6; i++) {
+			Path file = dir.resolve("1_" + i + "_0.ski");
+			Files.write(file, new byte[256]);
+			Files.setLastModifiedTime(file, FileTime.fromMillis(baseTime + i * 1_000L));
+		}
+		Path staleTmp = dir.resolve("1_99_0.ski.tmp");
+		Files.write(staleTmp, new byte[16]);
+		Files.setLastModifiedTime(staleTmp, FileTime.fromMillis(System.currentTimeMillis() - 7_200_000L));
+
+		List<String> removed = MapCache.pruneDirectory(dir, 3, 1024L * 1024L, java.util.Set.of("1_0_0.ski"));
+		assertFalse(Files.exists(staleTmp), "stale .tmp files must be removed");
+		assertEquals(3, removed.size());
+		assertTrue(Files.exists(dir.resolve("1_0_0.ski")), "protected active tile must be kept");
+		assertFalse(Files.exists(dir.resolve("1_1_0.ski")));
+		assertFalse(Files.exists(dir.resolve("1_2_0.ski")));
+		assertFalse(Files.exists(dir.resolve("1_3_0.ski")));
+		assertTrue(Files.exists(dir.resolve("1_4_0.ski")));
+		assertTrue(Files.exists(dir.resolve("1_5_0.ski")));
+
+		List<String> byteRemoved = MapCache.pruneDirectory(dir, 10, 512L, java.util.Set.of());
+		assertEquals(1, byteRemoved.size());
+		assertFalse(Files.exists(dir.resolve("1_0_0.ski")));
+		assertTrue(Files.exists(dir.resolve("1_4_0.ski")));
+		assertTrue(Files.exists(dir.resolve("1_5_0.ski")));
 	}
 
 	@Test

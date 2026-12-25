@@ -1,11 +1,18 @@
 """Stage the unchanged Tellus classes for Loom 1.10's development remapper."""
 from pathlib import Path
 from zipfile import ZipFile
+import os
 import re
 import sys
 
 root = Path(__file__).resolve().parents[1]
-source = Path(sys.argv[1]) if len(sys.argv) > 1 else root.parent / '<path-to-tellus-jar>'
+default_jar = os.environ.get('TELLUS_JAR')
+if len(sys.argv) > 1:
+    source = Path(sys.argv[1])
+elif default_jar:
+    source = Path(default_jar)
+else:
+    raise SystemExit('Pass the Tellus JAR path as the first argument or set TELLUS_JAR.')
 target = root / 'build/tellus-probe/Tellus-fabric-dev.jar'
 target.parent.mkdir(parents=True, exist_ok=True)
 with ZipFile(source) as original, ZipFile(target, 'w') as staged:

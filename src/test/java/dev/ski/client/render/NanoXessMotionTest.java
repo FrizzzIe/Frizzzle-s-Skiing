@@ -2,11 +2,14 @@ package dev.ski.client.render;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MethodType;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.List;
 
 import org.joml.Matrix4f;
+import org.joml.Matrix4fc;
 import org.joml.Vector3f;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -18,13 +21,27 @@ import com.mojang.math.Axis;
 
 import dev.nano.xess.EntityVelocityTracker;
 import dev.nano.xess.EntityVelocityTracker.Part;
+import dev.ski.client.config.ClientConfig;
+import net.minecraft.world.entity.Entity;
 
 class NanoXessMotionTest {
 	private record Vertex(Vector3f position, Part part) {}
+	private boolean savedXessMotion;
 
 	@BeforeEach
+	void enableAndReset() {
+		savedXessMotion = ClientConfig.xessMotion;
+		ClientConfig.xessMotion = true;
+		NanoXessMotion.resetForTest();
+		EntityVelocityTracker.reset();
+	}
+
 	@AfterEach
-	void reset() { EntityVelocityTracker.reset(); }
+	void restore() {
+		ClientConfig.xessMotion = savedXessMotion;
+		NanoXessMotion.resetForTest();
+		EntityVelocityTracker.reset();
+	}
 
 	private static VertexConsumer into(List<Vertex> vertices, boolean fail) {
 		return (VertexConsumer) Proxy.newProxyInstance(VertexConsumer.class.getClassLoader(),
@@ -129,5 +146,41 @@ class NanoXessMotionTest {
 			}
 		};
 		assertNull(NanoXessMotion.link(withoutNano));
+	}
+
+	@Test
+	void disabledExperimentalOptionSkipsMotionTracking() {
+		ClientConfig.xessMotion = false;
+		EntityVelocityTracker.tracking = true;
+		assertFalse(NanoXessMotion.beginFirstPerson(null, 0.5F));
+		assertTrue(draw(0, 0, false).stream().allMatch(v -> v.part() == null));
+		assertEquals(0, EntityVelocityTracker.entityBegins);
+		assertTrue(EntityVelocityTracker.parts.isEmpty());
+	}
+
+	private static boolean alwaysTracking() { return true; }
+	private static void failingBeginPart(Object key, Matrix4fc matrix) { throw new RuntimeException("simulated Nano XeSS incompatibility"); }
+	private static void noop() {}
+	private static void failingBeginEntity(Entity entity, double x, double y, double z, float pt, Matrix4fc base) {
+		throw new NoSuchMethodError("simulated ABI mismatch");
+	}
+
+	@Test
+	void runtimeFailureDisablesLinkWithoutCrashingRenderLoop() throws Throwable {
+		MethodHandles.Lookup lookup = MethodHandles.lookup();
+		NanoXessMotion.Link broken = new NanoXessMotion.Link(
+				lookup.findStatic(NanoXessMotionTest.class, "alwaysTracking", MethodType.methodType(boolean.class)),
+				lookup.findStatic(NanoXessMotionTest.class, "failingBeginPart", MethodType.methodType(void.class, Object.class, Matrix4fc.class)),
+				lookup.findStatic(NanoXessMotionTest.class, "noop", MethodType.methodType(void.class)),
+				lookup.findStatic(NanoXessMotionTest.class, "failingBeginEntity", MethodType.methodType(void.class, Entity.class,
+						double.class, double.class, double.class, float.class, Matrix4fc.class)),
+				lookup.findStatic(NanoXessMotionTest.class, "noop", MethodType.methodType(void.class)));
+		NanoXessMotion.overrideForTest(broken);
+		assertTrue(NanoXessMotion.available());
+		assertFalse(NanoXessMotion.begin("key", new PoseStack()));
+		assertFalse(NanoXessMotion.available(), "failing bridge must disable itself permanently for the session");
+		assertDoesNotThrow(() -> NanoXessMotion.end(true));
+		assertFalse(NanoXessMotion.beginFirstPerson(null, 0.5F));
+		assertDoesNotThrow(() -> NanoXessMotion.endFirstPerson(true));
 	}
 }

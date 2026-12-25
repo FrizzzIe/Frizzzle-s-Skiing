@@ -4,18 +4,28 @@ import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 
+import org.jetbrains.annotations.Nullable;
 import org.joml.Matrix4fc;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 
 import dev.ski.Ski;
+import dev.ski.client.config.ClientConfig;
 import net.minecraft.world.entity.Entity;
 
 /** Optional Nano XeSS tracking for gear drawn without vanilla ModelPart cuboids. */
-final class NanoXessMotion {
-	private static final Link LINK = link(NanoXessMotion.class.getClassLoader());
+public final class NanoXessMotion {
+	private static final Link DEFAULT_LINK = link(NanoXessMotion.class.getClassLoader());
+	@Nullable
+	private static volatile Link activeLink = DEFAULT_LINK;
+	private static volatile boolean failed;
 
 	private NanoXessMotion() {}
+
+	/** Whether a compatible Nano XeSS tracker is present and has not failed at runtime. */
+	public static boolean available() {
+		return activeLink != null && !failed;
+	}
 
 	static Link link(ClassLoader loader) {
 		try {
@@ -36,44 +46,72 @@ final class NanoXessMotion {
 		}
 	}
 
+	static void overrideForTest(@Nullable Link link) {
+		activeLink = link;
+		failed = false;
+	}
+
+	static void resetForTest() {
+		activeLink = DEFAULT_LINK;
+		failed = false;
+	}
+
+	private static void disableAfterFailure(String action, Throwable failure) {
+		if (failure instanceof VirtualMachineError vmError) throw vmError;
+		boolean first = !failed;
+		failed = true;
+		activeLink = null;
+		if (first) {
+			Ski.LOGGER.warn("Disabling Nano XeSS gear motion tracking after failure while {}", action, failure);
+		}
+	}
+
 	/** The key is stable per gear piece, rather than the shared deck mesh or its temporary pose. */
 	static boolean begin(Object key, PoseStack pose) {
-		if (LINK == null) return false;
+		Link link = activeLink;
+		if (link == null || failed || !ClientConfig.xessMotion) return false;
 		try {
-			if (!(boolean) LINK.tracking.invokeExact()) return false;
-			LINK.beginPart.invokeExact(key, (Matrix4fc) pose.last().pose());
+			if (!(boolean) link.tracking.invokeExact()) return false;
+			link.beginPart.invokeExact(key, (Matrix4fc) pose.last().pose());
 			return true;
 		} catch (Throwable failure) {
-			throw new IllegalStateException("Could not track ski gear motion", failure);
+			disableAfterFailure("starting part motion tracking", failure);
+			return false;
 		}
 	}
 
 	static void end(boolean began) {
 		if (!began) return;
+		Link link = activeLink;
+		if (link == null) return;
 		try {
-			LINK.endPart.invokeExact();
+			link.endPart.invokeExact();
 		} catch (Throwable failure) {
-			throw new IllegalStateException("Could not restore ski gear motion context", failure);
+			disableAfterFailure("restoring part motion tracking", failure);
 		}
 	}
 
 	/** The standalone first-person pass runs outside EntityRenderDispatcher; its pose is already scene-relative. */
 	static boolean beginFirstPerson(Entity player, float partialTick) {
-		if (LINK == null) return false;
+		Link link = activeLink;
+		if (link == null || failed || !ClientConfig.xessMotion) return false;
 		try {
-			LINK.beginEntity.invokeExact(player, Double.NaN, Double.NaN, Double.NaN, partialTick, (Matrix4fc) null);
+			link.beginEntity.invokeExact(player, Double.NaN, Double.NaN, Double.NaN, partialTick, (Matrix4fc) null);
 			return true;
 		} catch (Throwable failure) {
-			throw new IllegalStateException("Could not track first-person ski gear", failure);
+			disableAfterFailure("starting first-person motion tracking", failure);
+			return false;
 		}
 	}
 
 	static void endFirstPerson(boolean began) {
 		if (!began) return;
+		Link link = activeLink;
+		if (link == null) return;
 		try {
-			LINK.endEntity.invokeExact();
+			link.endEntity.invokeExact();
 		} catch (Throwable failure) {
-			throw new IllegalStateException("Could not restore first-person ski motion context", failure);
+			disableAfterFailure("restoring first-person motion tracking", failure);
 		}
 	}
 

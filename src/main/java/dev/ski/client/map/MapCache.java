@@ -8,18 +8,23 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
 
@@ -33,13 +38,17 @@ final class MapCache {
 	static final int TILE = 128;
 	private static final int TILE_SHIFT = 7, TILE_MASK = TILE - 1;
 	private static final int MAGIC = 0x534B4931, VERSION = 7, LIMIT = 256;
+	static final int DISK_LIMIT = 4096;
+	static final long DISK_MAX_BYTES = 128L * 1024 * 1024;
+	private static final Pattern TILE_FILE = Pattern.compile("(1|2|4|8|16|32|64|128|256|512)_-?\\d+_-?\\d+\\.ski");
 	/** One more than the pyramid's levels: quality is source (64 seen, 32 LOD, 16 exact, 0 preview) plus this less level. */
 	private static final int LEVELS = Integer.numberOfTrailingZeros(MapAskPayload.SCALE_MOST) + 1;
 	/** A display falls back to cells this many times as wide at the most; wider ones would only smear the view. */
 	private static final int FALLBACK_LEVELS = 6;
 	static final int EXACT_QUALITY = 16;
 	private final Path directory;
-	private final int limit;
+	private final int limit, diskLimit;
+	private final long diskMaxBytes;
 	private final Set<Key> saved = new HashSet<>();
 	private final LinkedHashMap<Key, Tile> tiles = new LinkedHashMap<>(32, 0.75F, true);
 	private long revision;
@@ -57,27 +66,39 @@ final class MapCache {
 	}
 
 	MapCache(Path directory) {
-		this(directory, LIMIT);
+		this(directory, LIMIT, DISK_LIMIT, DISK_MAX_BYTES);
 	}
 
 	MapCache(Path directory, int limit) {
+		this(directory, limit, DISK_LIMIT, DISK_MAX_BYTES);
+	}
+
+	MapCache(Path directory, int limit, int diskLimit, long diskMaxBytes) {
 		this.directory = directory;
 		this.limit = Math.max(1, limit);
+		this.diskLimit = Math.max(1, diskLimit);
+		this.diskMaxBytes = Math.max(1L, diskMaxBytes);
 		if (Files.isDirectory(directory)) {
 			try (var files = Files.list(directory)) {
 				files.forEach(path -> {
-					String name = path.getFileName().toString();
-					if (!name.matches("(1|2|4|8|16|32|64|128|256|512)_-?\\d+_-?\\d+\\.ski")) return;
-					String[] parts = name.substring(0, name.length() - 4).split("_");
-					try {
-						saved.add(new Key(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]), Integer.parseInt(parts[2])));
-					} catch (NumberFormatException ignored) {
-						// A foreign filename cannot identify a tile.
-					}
+					Key key = parseKey(path.getFileName().toString());
+					if (key != null) saved.add(key);
 				});
 			} catch (IOException failure) {
 				warn(failure);
 			}
+			pruneSaved(Set.of());
+		}
+	}
+
+	@Nullable
+	private static Key parseKey(String name) {
+		if (!TILE_FILE.matcher(name).matches()) return null;
+		String[] parts = name.substring(0, name.length() - 4).split("_");
+		try {
+			return new Key(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]), Integer.parseInt(parts[2]));
+		} catch (NumberFormatException ignored) {
+			return null;
 		}
 	}
 
@@ -318,6 +339,9 @@ final class MapCache {
 					}
 					tile.dirty = true;
 				}
+			} catch (NoSuchFileException evicted) {
+				saved.remove(key);
+				tile = null;
 			} catch (IOException failure) {
 				warn(failure);
 				saved.remove(key);
@@ -336,7 +360,12 @@ final class MapCache {
 	}
 
 	void flush() {
-		for (Map.Entry<Key, Tile> entry : tiles.entrySet()) save(entry.getKey(), entry.getValue());
+		Set<String> keep = new HashSet<>();
+		for (Map.Entry<Key, Tile> entry : tiles.entrySet()) {
+			save(entry.getKey(), entry.getValue());
+			keep.add(entry.getKey().filename());
+		}
+		pruneSaved(keep);
 	}
 
 	/** Snapshots dirty tiles so GZIP compression and atomic file moves can execute off the render/atlas worker. */
@@ -355,9 +384,81 @@ final class MapCache {
 	}
 
 	static void writeBatch(List<DirtyTile> batch) {
+		writeBatch(batch, DISK_LIMIT, DISK_MAX_BYTES);
+	}
+
+	static void writeBatch(List<DirtyTile> batch, int maxFiles, long maxBytes) {
+		Map<Path, Set<String>> written = new HashMap<>();
 		for (DirtyTile tile : batch) {
-			writeFile(tile.target, tile.scale, tile.x, tile.z, tile.height, tile.land, tile.quality);
+			if (writeFile(tile.target, tile.scale, tile.x, tile.z, tile.height, tile.land, tile.quality)) {
+				Path parent = tile.target.getParent();
+				if (parent != null) {
+					written.computeIfAbsent(parent, k -> new HashSet<>()).add(tile.target.getFileName().toString());
+				}
+			}
 		}
+		for (Map.Entry<Path, Set<String>> entry : written.entrySet()) {
+			pruneDirectory(entry.getKey(), maxFiles, maxBytes, entry.getValue());
+		}
+	}
+
+	private void pruneSaved(Set<String> keep) {
+		List<String> removed = pruneDirectory(directory, diskLimit, diskMaxBytes, keep);
+		for (String filename : removed) {
+			Key key = parseKey(filename);
+			if (key != null) saved.remove(key);
+		}
+	}
+
+	private record DiskEntry(Path path, String name, long size, long modified) {}
+
+	static List<String> pruneDirectory(Path directory, int maxFiles, long maxBytes, Set<String> keep) {
+		if (directory == null || !Files.isDirectory(directory)) return List.of();
+		List<DiskEntry> entries = new ArrayList<>();
+		long totalBytes = 0;
+		long staleBefore = System.currentTimeMillis() - 3_600_000L;
+		try (var stream = Files.list(directory)) {
+			for (Path path : (Iterable<Path>) stream::iterator) {
+				String name = path.getFileName().toString();
+				try {
+					BasicFileAttributes attrs = Files.readAttributes(path, BasicFileAttributes.class);
+					if (!attrs.isRegularFile()) continue;
+					if (name.endsWith(".ski.tmp")) {
+						if (attrs.lastModifiedTime().toMillis() < staleBefore) {
+							Files.deleteIfExists(path);
+						}
+						continue;
+					}
+					if (!TILE_FILE.matcher(name).matches()) continue;
+					long size = attrs.size();
+					totalBytes += size;
+					entries.add(new DiskEntry(path, name, size, attrs.lastModifiedTime().toMillis()));
+				} catch (IOException ignored) {
+					// Skip files that vanished concurrently.
+				}
+			}
+		} catch (IOException failure) {
+			Ski.LOGGER.warn("Could not inspect Ski map cache directory {}", directory, failure);
+			return List.of();
+		}
+		if (entries.size() <= maxFiles && totalBytes <= maxBytes) return List.of();
+		entries.sort(Comparator.comparingLong(DiskEntry::modified).thenComparing(DiskEntry::name));
+		List<String> removed = new ArrayList<>();
+		int remaining = entries.size();
+		for (DiskEntry entry : entries) {
+			if (remaining <= maxFiles && totalBytes <= maxBytes) break;
+			if (keep.contains(entry.name)) continue;
+			try {
+				if (Files.deleteIfExists(entry.path)) {
+					removed.add(entry.name);
+					remaining--;
+					totalBytes -= entry.size;
+				}
+			} catch (IOException ignored) {
+				// Leave locked files for the next prune pass.
+			}
+		}
+		return removed;
 	}
 
 	private void save(Key key, Tile tile) {
