@@ -96,10 +96,12 @@ public final class WorkshopScreen extends AbstractContainerScreen<WorkshopMenu> 
 			I_CHECK = 36;
 	private static final int TOP = 22, OPTIONS = 20, STATUS = 12;
 
-	private Editor editor;
-	private ItemStack source = ItemStack.EMPTY, preview = ItemStack.EMPTY;
+	Editor editor;
+	ItemStack source = ItemStack.EMPTY;
+	private ItemStack preview = ItemStack.EMPTY;
 	private boolean board, pending;
-	private int revision, ticks, pendingAt, draftAt, draftVersion = -1;
+	int revision;
+	private int ticks, pendingAt, draftAt, draftVersion = -1;
 	private int renderedVersion = -1, renderedSurface = -1;
 	private int[] pixels = new int[BoardDesign.WIDTH * BoardDesign.HEIGHT];
 	private DynamicTexture canvasTexture, ghostTexture, stencilTexture;
@@ -109,7 +111,8 @@ public final class WorkshopScreen extends AbstractContainerScreen<WorkshopMenu> 
 	// View.
 	private int turns;
 	private double zoom = 1, panX, panY, spin = 25;
-	private boolean threeDMain, showPip = true, hideBindings;
+	boolean threeDMain, showPip = true;
+	private boolean hideBindings;
 
 	// Layout, recomputed every frame.
 	private int leftW, rightW, canvasL, canvasT, canvasR, canvasB;
@@ -125,7 +128,8 @@ public final class WorkshopScreen extends AbstractContainerScreen<WorkshopMenu> 
 	private Hot dragHot;
 	private double pressX, pressY, grabX, grabY, grabCenterX, grabCenterY, grabDist, grabAngle;
 	private boolean pressMoved, spaceDown;
-	private int tab, listScroll, boardScroll, renaming = -1;
+	int tab;
+	private int listScroll, boardScroll, renaming = -1;
 	private long lastClickAt;
 	private Hot lastClick;
 
@@ -133,7 +137,8 @@ public final class WorkshopScreen extends AbstractContainerScreen<WorkshopMenu> 
 	private List<Hot> hots = new ArrayList<>(), building = new ArrayList<>();
 	private boolean overlayPass;
 	private Overlay overlay;
-	private EditBox title, textBox, rename, hex;
+	EditBox title, textBox;
+	private EditBox rename, hex;
 	private final List<Toast> toasts = new ArrayList<>();
 	private String hoverKey = "";
 	private long hoverSince;
@@ -260,7 +265,7 @@ public final class WorkshopScreen extends AbstractContainerScreen<WorkshopMenu> 
 	}
 
 	/** Uploads the design: 0 save, 1 save and make a blueprint, 3 save and take the board. */
-	private void send(int operation) {
+	void send(int operation) {
 		if (editor == null || pending) return;
 		endDrag();
 		if (!affordable()) {
@@ -433,7 +438,7 @@ public final class WorkshopScreen extends AbstractContainerScreen<WorkshopMenu> 
 		canvasB = height - STATUS;
 	}
 
-	private BoardCanvasView view() {
+	BoardCanvasView view() {
 		double r = canvasR, b = canvasB;
 		// A fitted board that would sit under the 3D inset is fitted beside or above it instead.
 		if (showPip && !threeDMain) {
@@ -454,7 +459,7 @@ public final class WorkshopScreen extends AbstractContainerScreen<WorkshopMenu> 
 		return x >= canvasL && x < canvasR && y >= canvasT && y < canvasB;
 	}
 
-	private void rotateCanvas(int by) {
+	void rotateCanvas(int by) {
 		endDrag();
 		turns = Math.floorMod(turns + by, 4);
 		fitView();
@@ -466,9 +471,13 @@ public final class WorkshopScreen extends AbstractContainerScreen<WorkshopMenu> 
 		fitView();
 	}
 
-	private void fitView() {
+	void fitView() {
 		zoom = 1;
 		panX = panY = 0;
+	}
+
+	void clearHotZones() {
+		hots = new ArrayList<>();
 	}
 
 	private int[] pipRect() {
@@ -2026,115 +2035,6 @@ public final class WorkshopScreen extends AbstractContainerScreen<WorkshopMenu> 
 		@Override
 		protected void applyValue() {
 			callback.accept(number());
-		}
-	}
-
-	// ---------------------------------------------------------------- development probe
-
-	void probe(int phase) {
-		if (editor == null) return;
-		if (phase == 0) tab = 0;
-		if (phase == 1) threeDMain = true;
-		if (phase == 2) {
-			threeDMain = false;
-			// The corner preview would sit over the strokes below; paint through real mouse input.
-			showPip = false;
-			hots = new ArrayList<>();
-			rotateCanvas(1);
-			title.setValue("工坊验证 · 雪");
-			textBox.setValue("滑雪");
-			editor.text("滑雪");
-			editor.mode(Mode.TEXT);
-			editor.size(16);
-			editor.primary = 0xfff3dc91;
-			BoardCanvasView.Point at = view().toScreen(64.5, 110.5);
-			mouseClicked(at.x(), at.y(), 0);
-			mouseReleased(at.x(), at.y(), 0);
-			editor.mode(Mode.BRUSH);
-			editor.size(5);
-			editor.primary = 0xffeff8ed;
-			at = view().toScreen(35.5, 210.5);
-			mouseClicked(at.x(), at.y(), 0);
-			for (int i = 1; i <= 8; i++) {
-				BoardCanvasView.Point next = view().toScreen(35.5 + i * 3, 210.5 + i * 4);
-				mouseDragged(next.x(), next.y(), 0, next.x() - at.x(), next.y() - at.y());
-				at = next;
-			}
-			mouseReleased(at.x(), at.y(), 0);
-			probeRotation();
-			showPip = true;
-		}
-		if (phase == 3) send(1);
-		if (phase == 4) {
-			try {
-				BoardDesign draft = editor.design.copy();
-				draft.title = "草稿恢复验证";
-				boolean written = WorkshopClient.saveDraft(source, revision, draft);
-				BoardDesign restored = WorkshopClient.loadDraft(source, revision);
-				boolean recovered = restored != null && Arrays.equals(draft.encode(), restored.encode());
-				WorkshopClient.deleteDraft(source, revision);
-				boolean removed = WorkshopClient.loadDraft(source, revision) == null;
-				var report = new com.google.gson.JsonObject();
-				report.addProperty("draft_written", written);
-				report.addProperty("draft_restored", recovered);
-				report.addProperty("draft_deleted_after_save", removed);
-				var folder = minecraft.gameDirectory.toPath().resolve("workshop-evidence");
-				java.nio.file.Files.createDirectories(folder);
-				java.nio.file.Files.writeString(folder.resolve("client.json"), report.toString());
-				if (!written || !recovered || !removed) throw new IOException("Draft validation failed");
-			} catch (IOException ex) {
-				Ski.LOGGER.error("Workshop client validation failed", ex);
-			}
-		}
-	}
-
-	private void probeRotation() {
-		try {
-			byte[] original = editor.design.encode();
-			int steps = editor.undo.size();
-			for (int i = 0; i < 4; i++) rotateCanvas(1);
-			boolean viewOnly = Arrays.equals(original, editor.design.encode()) && editor.undo.size() == steps;
-			Mark stroke = editor.layer().marks.getLast();
-			int[] expected = new int[18];
-			for (int i = 0; i <= 8; i++) {
-				expected[i * 2] = 35 + i * 3;
-				expected[i * 2 + 1] = 210 + i * 4;
-			}
-			boolean painted = Arrays.equals(expected, stroke.points());
-			BoardCanvasView.Point start = view().toScreen(35.5, 210.5);
-			BoardCanvasView.Point end = view().toScreen(39.5, 204.5);
-			editor.mode(Mode.SELECT);
-			mouseClicked(start.x(), start.y(), 0);
-			mouseDragged(end.x(), end.y(), 0, end.x() - start.x(), end.y() - start.y());
-			mouseReleased(end.x(), end.y(), 0);
-			boolean moved = Arrays.equals(stroke.moved(4, -6, 1, 0).points(), editor.layer().marks.getLast().points());
-			editor.undo();
-			editor.mode(Mode.BRUSH);
-			boolean restored = Arrays.equals(original, editor.design.encode());
-			BoardCanvasView.Point cursor = view().toScreen(58.5, 240.5);
-			mouseScrolled(cursor.x(), cursor.y(), 0, 2);
-			BoardCanvasView.Point zoomed = view().toDocument(cursor.x(), cursor.y());
-			boolean anchored = Math.abs(zoomed.x() - 58.5) < 1.0E-8 && Math.abs(zoomed.y() - 240.5) < 1.0E-8;
-			mouseClicked(cursor.x(), cursor.y(), 1);
-			mouseDragged(cursor.x() + 12, cursor.y() - 7, 1, 12, -7);
-			mouseReleased(cursor.x() + 12, cursor.y() - 7, 1);
-			BoardCanvasView.Point panned = view().toDocument(cursor.x() + 12, cursor.y() - 7);
-			boolean pan = Math.abs(panned.x() - 58.5) < 1.0E-8 && Math.abs(panned.y() - 240.5) < 1.0E-8;
-			fitView();
-			var report = new com.google.gson.JsonObject();
-			report.addProperty("rotated_view_without_design_or_history_changes", viewOnly);
-			report.addProperty("horizontal_stroke_coordinates", painted);
-			report.addProperty("rotated_mark_drag", moved);
-			report.addProperty("undo_preserves_design", restored);
-			report.addProperty("zoom_keeps_cursor_anchor", anchored);
-			report.addProperty("pan_follows_mouse", pan);
-			var folder = minecraft.gameDirectory.toPath().resolve("workshop-evidence");
-			java.nio.file.Files.createDirectories(folder);
-			java.nio.file.Files.writeString(folder.resolve("rotation.json"), report.toString());
-			if (!viewOnly || !painted || !moved || !restored || !anchored || !pan)
-				throw new IOException("Canvas rotation validation failed");
-		} catch (IOException ex) {
-			Ski.LOGGER.error("Workshop rotation validation failed", ex);
 		}
 	}
 }

@@ -54,13 +54,15 @@ public final class ClientConfig {
 	public static int fallLook = 30;
 	/** Whether the view from a skier's own eyes stays level when they turn over in the air, where it would go over with them. */
 	public static boolean level;
-	/** Whether ground too steep for skis to stand on as a slope is ridden as a wall, up to straight up and over: a test, as yet. See {@code Wall}. */
-	public static boolean walls = true;
+	/** Whether ground too steep for skis to stand on as a slope is ridden as a wall, up to straight up and over: experimental, off by default. See {@code Wall}. */
+	public static boolean walls = false;
+	/** Whether custom ski and snowboard meshes emit per-part motion vectors to Nano XeSS when installed: experimental, off by default. */
+	public static boolean xessMotion = false;
 	/** Maximum body-axis turn rate including a tuck, in degrees per second. */
 	public static final int AIR_RATE_LEAST = 60, AIR_RATE_MOST = 1440;
 	public static int airRate = Math.round(Tricks.AIR_RATE);
-	/** Whether a radio is listened to, of the kind that model aircraft are flown with, or any other thing with sticks: see {@link Radio}. */
-	public static boolean radio = true;
+	/** Whether a radio is listened to, of the kind that model aircraft are flown with, or any other thing with sticks: see {@link Radio}. Opt-in so ordinary gamepads do not take over controls. */
+	public static boolean radio = false;
 	/** What the one that is listened to calls itself, or nothing for whichever is found first. */
 	public static String radioName = "";
 	/**
@@ -124,6 +126,7 @@ public final class ClientConfig {
 			body = Mth.clamp(Integer.parseInt(kept.getProperty("body_motion", String.valueOf(body)).trim()), 0, BODY_MOST);
 			level = Boolean.parseBoolean(kept.getProperty("view_level", String.valueOf(level)).trim());
 			walls = Boolean.parseBoolean(kept.getProperty("wall_ride", String.valueOf(walls)).trim());
+			xessMotion = Boolean.parseBoolean(kept.getProperty("xess_motion", String.valueOf(xessMotion)).trim());
 			fallLook = Mth.clamp(Integer.parseInt(kept.getProperty("view_fall", String.valueOf(fallLook)).trim()), 0, FALL_LOOK_MOST);
 			airRate = Mth.clamp(Integer.parseInt(kept.getProperty("air_rate", String.valueOf(airRate)).trim()), AIR_RATE_LEAST, AIR_RATE_MOST);
 			radio = Boolean.parseBoolean(kept.getProperty("radio", String.valueOf(radio)).trim());
@@ -198,6 +201,7 @@ public final class ClientConfig {
 		kept.setProperty("body_motion", String.valueOf(body));
 		kept.setProperty("view_level", String.valueOf(level));
 		kept.setProperty("wall_ride", String.valueOf(walls));
+		kept.setProperty("xess_motion", String.valueOf(xessMotion));
 		kept.setProperty("view_fall", String.valueOf(fallLook));
 		kept.setProperty("air_rate", String.valueOf(airRate));
 		kept.setProperty("radio", String.valueOf(radio));
@@ -225,11 +229,11 @@ public final class ClientConfig {
 		kept.setProperty("radio_low", low.toString());
 		kept.setProperty("radio_high", high.toString());
 		try (Writer writer = Files.newBufferedWriter(file)) {
-			kept.store(writer, "Ski: route_reach is how far a way down may go, in blocks, from " + REACH_LEAST + " to " + REACH_MOST
+			kept.store(writer, "Frizzzle's Skiing: route_reach is how far a way down may go, in blocks, from " + REACH_LEAST + " to " + REACH_MOST
 					+ "; route_gentle is how much a way may drop for each block along before a gentler one is liked better, from " + GENTLE_LEAST + " to " + GENTLE_MOST
 					+ "; minimap is whether there is a map in the corner of the screen; snow is how much of it skis throw up, in hundredths, from 0 to " + SNOW_MOST
 					+ "; body_motion is how much the body gives, bends and folds of its own weight, in hundredths, from 0 to " + BODY_MOST
-					+ "; view_level is whether the view stays level when the skier turns over in the air; wall_ride is whether ground too steep to stand on is ridden as a wall; radio is whether a radio or a joystick is listened to, and the rest"
+					+ "; view_level is whether the view stays level when the skier turns over in the air; wall_ride is whether steep walls can be ridden (experimental, off by default); xess_motion is whether custom gear motion vectors are sent to Nano XeSS (experimental, off by default); radio is whether a radio or a joystick is listened to (off by default), and the rest"
 					+ " of what begins so is best set in the game, where it can be seen what the sticks do");
 		} catch (IOException e) {
 			Ski.LOGGER.warn("{} could not be written", file, e);

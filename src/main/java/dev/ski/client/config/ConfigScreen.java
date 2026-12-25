@@ -74,8 +74,10 @@ public class ConfigScreen extends Screen {
 		addRenderableWidget(new AirRate(width / 2 - WIDTH / 2, y + 48));
 		addRenderableWidget(new Body(width / 2 - WIDTH / 2, y + 72));
 		addRenderableWidget(new FallLook(width / 2 - WIDTH / 2, y + 96));
-		addRenderableWidget(CycleButton.onOffBuilder(ClientConfig.walls).withTooltip(on -> Tooltip.create(Component.translatable("option.ski.walls.note")))
-				.create(width / 2 - WIDTH / 2, y + 120, HALF, 20, Component.translatable("option.ski.walls"), (button, on) -> ClientConfig.walls = on));
+		addRenderableWidget(Button.builder(Component.translatable("option.ski.experimental.open"), button -> {
+			ClientConfig.save();
+			minecraft.setScreen(new ExperimentalScreen(this));
+		}).tooltip(Tooltip.create(Component.translatable("option.ski.experimental.note"))).bounds(width / 2 - WIDTH / 2, y + 120, WIDTH, 20).build());
 		addRenderableWidget(Button.builder(CommonComponents.GUI_DONE, button -> onClose()).bounds(width / 2 - 100, height - 30, 200, 20).build());
 	}
 

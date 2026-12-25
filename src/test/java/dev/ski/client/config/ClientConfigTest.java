@@ -18,7 +18,7 @@ class ClientConfigTest {
 	private final float turn = ClientConfig.radioTurn;
 	private final int airRate = ClientConfig.airRate, jumpButton = ClientConfig.radioJumpButton, jumpChannel = ClientConfig.radioJumpChannel, body = ClientConfig.body, fallLook = ClientConfig.fallLook;
 	private final float jumpRest = ClientConfig.radioJumpRest, jumpActive = ClientConfig.radioJumpActive;
-	private final boolean grace = ClientConfig.radioGrace;
+	private final boolean grace = ClientConfig.radioGrace, radio = ClientConfig.radio, walls = ClientConfig.walls, xessMotion = ClientConfig.xessMotion;
 	private final Route.Mode routeMode = ClientConfig.routeMode;
 	private final int recommendReach = ClientConfig.recommendReach;
 
@@ -27,6 +27,9 @@ class ClientConfigTest {
 		ClientConfig.routeMode = routeMode;
 		ClientConfig.recommendReach = recommendReach;
 		ClientConfig.radioGrace = grace;
+		ClientConfig.radio = radio;
+		ClientConfig.walls = walls;
+		ClientConfig.xessMotion = xessMotion;
 		System.arraycopy(channels, 0, ClientConfig.radioChannel, 0, channels.length);
 		System.arraycopy(backwards, 0, ClientConfig.radioBackwards, 0, backwards.length);
 		ClientConfig.radioTurn = turn;
@@ -221,6 +224,26 @@ class ClientConfigTest {
 		Files.writeString(folder.resolve("ski.properties"), "recommend_reach=10\n");
 		ClientConfig.load(folder);
 		assertEquals(512, ClientConfig.recommendReach);
+	}
+
+	@Test
+	void experimentalAndRadioOptionsDefaultOffAndPersistWhenEnabled() throws Exception {
+		assertFalse(ClientConfig.walls, "wall riding is experimental and defaults off");
+		assertFalse(ClientConfig.xessMotion, "Nano XeSS gear motion is experimental and defaults off");
+		assertFalse(ClientConfig.radio, "radio/joystick input is opt-in so standard gamepads stay inert");
+		Files.writeString(folder.resolve("ski.properties"), "wall_ride=true\nxess_motion=true\nradio=true\n");
+		ClientConfig.load(folder);
+		assertTrue(ClientConfig.walls);
+		assertTrue(ClientConfig.xessMotion);
+		assertTrue(ClientConfig.radio);
+		ClientConfig.save();
+		ClientConfig.walls = false;
+		ClientConfig.xessMotion = false;
+		ClientConfig.radio = false;
+		ClientConfig.load(folder);
+		assertTrue(ClientConfig.walls);
+		assertTrue(ClientConfig.xessMotion);
+		assertTrue(ClientConfig.radio);
 	}
 
 	@Test
