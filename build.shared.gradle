@@ -38,3 +38,9 @@ processResources {
 		expand "version": inputs.properties.version
 	}
 }
+
+tasks.named('jar') {
+	from(rootProject.file('LICENSE')) {
+		into ''
+	}
+}

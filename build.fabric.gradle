@@ -76,7 +76,10 @@ if (project.hasProperty('skiAlpinePrediction')) {
 		// Keep the published pure Java model, excluding loader metadata and production mixins.
 		def model = rootProject.file(project.property('skiAlpinePrediction'))
 		from(model.isDirectory() ? model : zipTree(model))
-		include 'dev/nano/frizzzlesdream/core/**', 'dev/nano/frizzzlesdream/diag/**', 'data/alpine/terrain/**'
+		include 'dev/nano/frizzzlesdream/api/**', 'dev/nano/frizzzlesdream/core/**',
+				'dev/nano/frizzzlesdream/diag/**', 'dev/nano/frizzzlesdream/p/**',
+				'dev/nano/frizzzlesdream/world/DreamAccess.class',
+				'data/alpine/terrain/**', 'natives/**'
 		archiveFileName = 'alpine-prediction-model.jar'
 		destinationDirectory = layout.buildDirectory.dir('alpine-prediction')
 	}
@@ -90,10 +93,13 @@ dependencies {
 	// Not needed to run: it is where a player gets to the settings from, if they have it.
 	modCompileOnly "com.terraformersmc:modmenu:${modmenu_version}"
 
-	// Not needed to run either, and only there with -PskiOctant, or -PskiOctant=<its jar>: the mod that cuts ground
-	// into eight parts to a block, as it is built next door, for the probe to try skis on.
+	// Optional local JAR path via -PskiOctant=<path-to-octant-jar> when testing Octant terrain.
 	if (project.hasProperty("skiOctant")) {
-		modLocalRuntime files(project.property("skiOctant") ?: "${rootDir}/<path-to-octant-jar>")
+		def octantPath = project.property("skiOctant")?.toString()?.trim()
+		if (!octantPath) {
+			throw new GradleException('Pass -PskiOctant=<path-to-octant-jar>')
+		}
+		modLocalRuntime files(octantPath)
 	}
 
 	testImplementation "net.fabricmc:fabric-loader-junit:${loader_version}"
@@ -114,7 +120,7 @@ test {
 	}
 	if (project.hasProperty('skiLodApiValidation')) {
 		systemProperty 'ski.lod.api.validation', 'true'
-		systemProperty 'ski.lod.api.directory', rootProject.file('libs/lod-api').absolutePath
+		systemProperty 'ski.lod.api.directory', rootProject.file(project.findProperty('skiLodApiDirectory') ?: 'libs/lod-api').absolutePath
 	}
 	if (project.hasProperty('skiMapBenchmark')) {
 		systemProperty 'ski.map.benchmark', 'true'

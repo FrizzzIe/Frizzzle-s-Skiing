@@ -1,6 +1,6 @@
 # 雪板工坊 0.2.0 验证记录
 
-验证日期：2026-10-10。Minecraft 1.21.1，Java 21，Windows 11；Fabric Loader 0.16.14 / Fabric API 0.116.7，NeoForge 21.1.255。
+验证日期：2026-10-10。Minecraft 1.21.1，Java 21；Fabric Loader 0.16.14 / Fabric API 0.116.7，NeoForge 21.1.255。
 
 ## 构建与回归
 

@@ -68,3 +68,9 @@ neoForge {
 tasks.named('createMinecraftArtifacts') {
 	dependsOn 'stonecutterGenerate'
 }
+
+tasks.named('processResources') {
+	from(rootProject.file('src/main/resources/assets/ski/icon.png')) {
+		rename { 'ski_icon.png' }
+	}
+}

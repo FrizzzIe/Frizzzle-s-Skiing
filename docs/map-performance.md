@@ -44,7 +44,7 @@
 
 ## 验证与测量
 
-环境与路线基准相同：Windows、x86-64 CPU、Java 21。513×513 精细地图，预热 5 次、测量 11 次，分别取中位数：
+环境与路线基准相同：桌面级 x86-64 环境、Java 21。513×513 精细地图，预热 5 次、测量 11 次，分别取中位数：
 
 | 操作 | 耗时 |
 |---|---:|
@@ -125,9 +125,9 @@
   - `MapHud` 在活跃流式期间将全图重绘节流至 120 ms，取消开图/拖动等待本地重绘完成才发包的延迟，记录 `settledArea` 避免重复请求已完成或越界稳定视图。
   - `MapRaster` 为高程模式增加 1024 项颜色 LUT，并在 `side >= 513` 时启用 `IntStream.range(0, side).parallel()` 多核着色。
 
-### 基准对比（`AlpineMapBenchmarkTest` / `MapCacheTest`，纯 Java Frizzzle's Dream 模型、Windows / Java 21、同配置重测）
+### 基准对比（`AlpineMapBenchmarkTest` / `MapCacheTest`，纯 Java 地形模型、Java 21 同配置重测）
 
-| 场景 | 指标 | 优化前（0.21.0 旧版） | 优化后（新 Frizzzle's Dream + 新 Ski） | 提升 |
+| 场景 | 指标 | 优化前 | 优化后 | 提升 |
 |---|---|---:|---:|---:|
 | `[HOT] scale=1`（513×513） | `patches` | 1089 | 81 | 13.4× |
 | `[HOT] scale=1`（513×513） | `firstPatch` / `stream` | 778.3 ms / 4214.8 ms | 142.7 ms / 661.7 ms | 5.5× / 6.4× |

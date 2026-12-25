@@ -1,6 +1,6 @@
 # Frizzzle's Dream 地图预测（Ski 0.2.11 / Frizzzle's Dream 0.20.29、0.20.34）
 
-Ski 会自动识别当前维度的 Frizzzle's Dream 生物群系源，并从服务端 `RandomState` 的 `DreamAccess.alpine$terrain()` 读取该世界实际绑定的模型。支持 Frizzzle's Dream 的确定性地形算法 4、冰川地形算法 5、自然山系算法 6 和拟合阿尔卑斯高程算法 7；本次对接 Frizzzle's Dream 0.20.29，包括原尺度和高差扩展预设。算法 6 / 7 都读取共享水位，旧算法支持继续保留。Frizzzle's Dream 为可选模组，不增加硬依赖。
+Ski 会自动识别当前维度的 Frizzzle's Dream 生物群系源，并从服务端 `RandomState` 读取该世界实际绑定的地形模型。支持 Frizzzle's Dream 的确定性地形算法 4、冰川地形算法 5、自然山系算法 6 和拟合阿尔卑斯高程算法 7；本次对接 Frizzzle's Dream 0.20.29，包括原尺度和高差扩展预设。算法 6 / 7 都读取共享水位，旧算法支持继续保留。Frizzzle's Dream 为可选模组，不增加硬依赖。
 
 大地图、小地图和路线规划共用这项适配。预测读取模型的 `surface(x, z, true)`，包含种子、地形算法、世界保存的高度上限和细节设置，无需生成或加载远方区块，也不重新构造一份采用默认参数的山体。地图按照当前请求的 1～512 格精度逐格采样，不套用原版预测的 4 格预览插值。
 
@@ -40,7 +40,7 @@ $env:JAVA_HOME = '<path-to-jdk-21>'
 ./gradlew.bat :1.21.1-fabric:test :1.21.1-fabric:build :1.21.1-neoforge:build '-PskiAlpinePrediction=<path-to-frizzzles-dream-jar>' --offline --console=plain
 ```
 
-## 地形适配更新（2026-11-25，Frizzzle's Dream 0.21.0-preview）
+## 地形适配更新（2026-11-25）
 
 - **新增覆盖与薄雪混合**：支持铁路道碴（`13`，其他地表）与林地腐殖层/苔藓（`14`/`15`，草地颜色，叠加薄雪或半数以上新雪混合时画成雪）；广域格 `mix().cover() == 6`（高山雪）占比达到 0.5 时也标记为雪。
 - **扩展生态与低地群系**：`wooded()` 补充樱花树林、原始云杉针叶林、黑森林、云林、落叶松高地与低地森林/桦木/繁花/针叶/雪针叶/丛林；`bare()` 补充恶地与低地沙滩/沙漠/石岸；散树草甸和先锋地苔保留草地底色。
@@ -51,13 +51,13 @@ $env:JAVA_HOME = '<path-to-jdk-21>'
 
 为解决 Freeride 世界中近距全图与远距冷窗口生成过慢问题，在 Frizzzle's Dream 核心包与 Ski 预测桥接层之间协同增加零分配批量地图通道（仍保持零编译依赖，可兼容旧版 Frizzzle's Dream JAR）：
 
-- **Frizzzle's Dream 核心批量接口**：
-  - `DreamTerrain.sampleMapTile(...)`：按瓦片直接写入 `outHeight`、`outKind`、`outSurface`、`outPreview`，免去每格分配 `Surface`/`Column` 与跨模块反射装箱；地图预览路径关闭 1 米 `detailed` 与 16-tap 雪面微结构计算，并开启 `pushCachedSecondaryOnly()`（复用已缓存道路、铁路与水系而不触发冷烘焙）。
-  - **海洋 early-out（`FreerideWorld.sampleMapColumn`）**：先只读高程页 `map 0`，若确认处于开阔海洋（`< SEA - 16`），直接跳过 `maps 1..8` 解压及水系、气候、林地计算。
-  - **64 m 摘要旁路（`FreerideMapSummary`）**：每个 8 km 窗口按 64 m 格网生成 128×128（3 B/cell）LZ4 压缩旁路缓存（`<cache>/map-summaries/`），`scale >= 64` 视图直接查表，避免解压高分辨率页；窗口文件 `freeride-*.bin` 原格式不变。
-  - **未烘焙窗口非阻塞诊断与异步准备**：新增 `isMapAreaReady`、`missingMapWindows`、`prepareMapWindowAsync`，支持未落盘/越界区域先返回 `FreerideMacro` 瞬时预览，同时仅在 `FREERIDE_REACH = 16384` 内并发异步烘焙冷窗口。
+- **Frizzzle's Dream 批量查询接口**：
+  - 按瓦片批量写入高程与地表数组，免去每格对象分配与跨模块反射装箱；地图预览路径关闭 1 米精细微结构计算，仅复用已缓存的次级地形特征，不触发冷烘焙。
+  - **海洋快速跳过**：优先检查粗高程页，若确认处于开阔海洋，直接跳过后续图层解压及水系、气候、林地计算。
+  - **64 m 摘要旁路**：每个 8 km 窗口维护低分辨率压缩摘要缓存，宽视角（`scale >= 64`）直接查表，避免解压高分辨率页。
+  - **未烘焙窗口非阻塞诊断与异步准备**：支持未落盘/越界区域先返回宏观瞬时预览，同时仅在 `FREERIDE_REACH = 16384` 内并发异步烘焙冷窗口。
 - **Ski 侧桥接与二阶段流式升级**：
-  - `AlpinePrediction` 热方法改用 `MethodHandle` 并优先绑定 `sampleMapTile`（旧版 Frizzzle's Dream 自动回退到 `detailed=false` + 可选 `pushCachedSecondaryOnly`）。
+  - `AlpinePrediction` 热方法改用 `MethodHandle` 并优先绑定批量瓦片接口（旧版 Frizzzle's Dream 自动回退到低细节逐点查询）。
   - `MapPayload` 使用 `land` 高位 band 2（`2 * Surface.LAND`）编码宏观预览，`MapCache` 升级至版本 7（预览质量 `1..10`、精确预测 `17..26`、LOD `33..42`、实际观测 `65..74`），允许预览立即显示并由服务端后台精化。
   - `MapStream.stream(...)` 采用有界工作线程池与自适应分片（16/32/64），Stage 1 先秒级发出全图（已烘焙精确块 + 64 m 摘要 + 冷区宏观预览），Stage 2 以有界并发异步烘焙 `FREERIDE_REACH` 内缺失窗口并仅重推重叠分片。
-- **兼容性**：已在 Frizzzle's Dream 0.20.34 上跑通 `MapStreamTest` 与 `AlpinePredictionTest` 的 `DEFAULT`/`EXPANDED` 回归验证（`0.20.34` 测试仅因测试代码自身第 455 行检查 0.21 新增的 `FREERIDE_PREVIEW` 字段而跳过该段）。
+- **兼容性**：已在 Frizzzle's Dream 0.20.34 上跑通 `MapStreamTest` 与 `AlpinePredictionTest` 的 `DEFAULT`/`EXPANDED` 回归验证（旧版缺少新版预览字段时自动跳过对应测试段）。

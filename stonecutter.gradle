@@ -14,3 +14,124 @@ stonecutter.active '1.21.1-fabric'
 stonecutter.parameters {
 	constants.match current.project.substring(current.project.lastIndexOf('-') + 1), 'fabric', 'neoforge'
 }
+
+import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
+import java.util.zip.ZipFile
+
+def releaseJarFor = { String projectPath, String taskName ->
+	def sub = project(projectPath)
+	sub.tasks.named(taskName).get().archiveFile.get().asFile
+}
+
+tasks.register('verifyReleaseJars') {
+	group = 'verification'
+	description = 'Audits Fabric and NeoForge release JARs for required metadata, assets, and absence of dev probes.'
+	dependsOn ':1.21.1-fabric:remapJar', ':1.21.1-neoforge:jar'
+	doLast {
+		def targets = [
+			[loader: 'fabric', file: releaseJarFor(':1.21.1-fabric', 'remapJar')],
+			[loader: 'neoforge', file: releaseJarFor(':1.21.1-neoforge', 'jar')]
+		]
+		def commonRequired = [
+			'LICENSE',
+			'ski.mixins.json',
+			'assets/ski/icon.png',
+			'assets/ski/lang/en_us.json',
+			'assets/ski/lang/zh_cn.json',
+			'data/minecraft/tags/block/mineable/axe.json'
+		]
+		def forbiddenPrefixes = [
+			'dev/ski/probe/WorkshopProbe',
+			'dev/ski/probe/DevProbes',
+			'dev/ski/probe/RideProbe',
+			'dev/ski/probe/TellusProbe',
+			'dev/ski/probe/MapBenchmark',
+			'dev/ski/probe/ObservationBenchmark',
+			'dev/ski/client/DevClientProbes',
+			'dev/ski/client/workshop/WorkshopPreview',
+			'META-INF/services/dev.ski.probe.Probes',
+			'META-INF/services/dev.ski.client.ClientProbes'
+		]
+		targets.each { t ->
+			File jarFile = t.file
+			if (!jarFile.isFile()) {
+				throw new GradleException("Missing release JAR: ${jarFile}")
+			}
+			Set<String> entries = new HashSet<>()
+			String fabricMeta = null
+			byte[] workshopScreenBytes = null
+			new ZipFile(jarFile).withCloseable { zip ->
+				zip.entries().each { entry ->
+					entries.add(entry.name)
+					if (entry.name == 'fabric.mod.json') {
+						fabricMeta = zip.getInputStream(entry).getText('UTF-8')
+					} else if (entry.name == 'dev/ski/client/workshop/WorkshopScreen.class') {
+						workshopScreenBytes = zip.getInputStream(entry).readAllBytes()
+					}
+				}
+			}
+			def required = new ArrayList<>(commonRequired)
+			if (t.loader == 'fabric') {
+				required.add('fabric.mod.json')
+			} else {
+				required.add('META-INF/neoforge.mods.toml')
+				required.add('ski_icon.png')
+			}
+			def missing = required.findAll { !entries.contains(it) }
+			if (!missing.isEmpty()) {
+				throw new GradleException("${jarFile.name} missing required entries: ${missing}")
+			}
+			def wrongLoader = t.loader == 'fabric' ? 'META-INF/neoforge.mods.toml' : 'fabric.mod.json'
+			if (entries.contains(wrongLoader)) {
+				throw new GradleException("${jarFile.name} contains wrong-loader metadata: ${wrongLoader}")
+			}
+			def leaked = entries.findAll { name -> forbiddenPrefixes.any { name.startsWith(it) } }
+			if (!leaked.isEmpty()) {
+				throw new GradleException("${jarFile.name} leaked dev probe entries: ${leaked}")
+			}
+			if (workshopScreenBytes == null) {
+				throw new GradleException("${jarFile.name} missing WorkshopScreen.class")
+			}
+			String screenAscii = new String(workshopScreenBytes, StandardCharsets.ISO_8859_1)
+			if (screenAscii.contains('workshop-evidence')) {
+				throw new GradleException("${jarFile.name} WorkshopScreen.class still contains development probe code")
+			}
+			if (t.loader == 'fabric') {
+				if (!fabricMeta.contains('"minecraft": "1.21.1"')) {
+					throw new GradleException("${jarFile.name} fabric.mod.json must pin minecraft to 1.21.1")
+				}
+				if (!fabricMeta.contains('"icon": "assets/ski/icon.png"')) {
+					throw new GradleException("${jarFile.name} fabric.mod.json missing icon path")
+				}
+			}
+			logger.lifecycle("[verifyReleaseJars] PASSED ${jarFile.name} (${entries.size()} entries)")
+		}
+	}
+}
+
+tasks.register('stageRelease') {
+	group = 'distribution'
+	description = 'Builds, verifies, and stages Fabric + NeoForge release JARs with SHA256SUMS.txt into build/release.'
+	dependsOn ':core:test', ':1.21.1-fabric:test', ':1.21.1-fabric:build', ':1.21.1-neoforge:build', 'verifyReleaseJars'
+	doLast {
+		File outDir = layout.buildDirectory.dir('release').get().asFile
+		outDir.mkdirs()
+		outDir.listFiles()?.each { it.delete() }
+		def jars = [
+			releaseJarFor(':1.21.1-fabric', 'remapJar'),
+			releaseJarFor(':1.21.1-neoforge', 'jar')
+		]
+		List<String> checksums = []
+		jars.each { File src ->
+			File dst = new File(outDir, src.name)
+			dst.bytes = src.bytes
+			MessageDigest md = MessageDigest.getInstance('SHA-256')
+			String hex = md.digest(dst.bytes).encodeHex().toString()
+			checksums.add("${hex}  ${dst.name}")
+		}
+		File sums = new File(outDir, 'SHA256SUMS.txt')
+		sums.text = checksums.join('\n') + '\n'
+		logger.lifecycle("[stageRelease] Staged ${jars.size()} JARs and ${sums.name} in ${outDir}")
+	}
+}

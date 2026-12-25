@@ -32,6 +32,6 @@ python tools/prepare_tellus_probe.py
 ./gradlew.bat :1.21.1-fabric:runServer -PskiTellus
 ```
 
-运行探针前，在 `versions/1.21.1-fabric/build/run-tellus/` 准备 `eula.txt` 和测试服务器设置。探针成功时输出 `[tellus-probe] PASS` 并停止服务器；断言失败会报告错误。默认 Tellus JAR 来自项目旁的 `<tellus-dir>/`；准备脚本可接受另一份 JAR 路径，也会将嵌套运行库原样提取到测试 classpath。
+运行探针前，在 `versions/1.21.1-fabric/build/run-tellus/` 准备 `eula.txt` 和测试服务器设置。探针成功时输出 `[tellus-probe] PASS` 并停止服务器；断言失败会报告错误。准备脚本需传入本地 Tellus JAR 路径（或通过环境变量 `TELLUS_JAR` 指定），也会将嵌套运行库原样提取到测试 classpath。
 
 Tellus 使用较新的 Loom，ski 的 Loom 1.10 会在开发重映射前拒绝其构建版本元数据。准备脚本仅在 `build/tellus-probe/` 的副本中去掉该版本字段，类文件及其他资源逐项原样保留，原始 Tellus JAR 不变。这个副本只用于开发验证；正常游戏安装官方 Tellus 和构建后的 ski JAR 即可。

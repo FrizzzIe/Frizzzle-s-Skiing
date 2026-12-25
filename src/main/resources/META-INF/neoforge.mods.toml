@@ -5,7 +5,9 @@ license = "AGPL-3.0-only"
 [[mods]]
 modId = "ski"
 version = "${version}"
-displayName = "Ski"
+displayName = "Frizzzle's Skiing"
+logoFile = "ski_icon.png"
+authors = "Frizzzle"
 description = "Skis and snowboards with downhill physics, jumps, and an in-game painting workshop with spray cans, editable layers, lettering, and reusable blueprints."
 
 [[mixins]]

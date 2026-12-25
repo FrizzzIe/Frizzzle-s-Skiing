@@ -7,3 +7,5 @@ out/
 .vscode/
 bin/
 logs/
+dist/
+versions/*/alpine-cache/

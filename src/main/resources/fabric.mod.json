@@ -2,9 +2,13 @@
 	"schemaVersion": 1,
 	"id": "ski",
 	"version": "${version}",
-	"name": "Ski",
+	"name": "Frizzzle's Skiing",
+	"authors": [
+		"Frizzzle"
+	],
 	"description": "Skis and snowboards with downhill physics, jumps, and an in-game painting workshop with spray cans, editable layers, lettering, and reusable blueprints.",
 	"license": "AGPL-3.0-only",
+	"icon": "assets/ski/icon.png",
 	"environment": "*",
 	"entrypoints": {
 		"main": [
@@ -22,8 +26,12 @@
 	],
 	"depends": {
 		"fabricloader": ">=0.16.0",
-		"minecraft": "~1.21.1",
+		"minecraft": "1.21.1",
 		"java": ">=21",
 		"fabric-api": "*"
+	},
+	"suggests": {
+		"modmenu": "*",
+		"frizzzles_dream": "*"
 	}
 }
