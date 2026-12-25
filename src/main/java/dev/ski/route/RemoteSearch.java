@@ -8,6 +8,7 @@ import dev.ski.core.route.Ground;
 import dev.ski.core.route.Route;
 import dev.ski.core.route.Route.Wish;
 import dev.ski.core.route.RouteFinder;
+import dev.ski.core.route.RouteGuidance;
 import dev.ski.core.terrain.TerrainSource;
 import dev.ski.network.MapAskPayload;
 import dev.ski.network.MapPayload;
@@ -22,6 +23,8 @@ public final class RemoteSearch {
 	private final Ground country;
 	private final double x, y, z, speed;
 	private final Wish wish;
+	@Nullable
+	private final RouteGuidance guidance;
 	private final TerrainSource source;
 	private final AtomicBoolean cancelled = new AtomicBoolean();
 	private CompletableFuture<?> sampled;
@@ -32,8 +35,12 @@ public final class RemoteSearch {
 	private boolean closed;
 
 	public RemoteSearch(double x, double y, double z, double speed, int reach, Wish wish, TerrainSource source) {
+		this(x, y, z, speed, reach, wish, source, null);
+	}
+
+	public RemoteSearch(double x, double y, double z, double speed, int reach, Wish wish, TerrainSource source, @Nullable RouteGuidance guidance) {
 		this.country = wish.there() ? Ground.between(x, z, wish.x(), wish.z()) : Ground.far(x, z, reach);
-		this.x = x; this.y = y; this.z = z; this.speed = speed; this.wish = wish; this.source = source;
+		this.x = x; this.y = y; this.z = z; this.speed = speed; this.wish = wish; this.source = source; this.guidance = guidance;
 	}
 
 	public MapAskPayload area() {
@@ -60,7 +67,7 @@ public final class RemoteSearch {
 				if (cancelled.get()) return null;
 				if (failure != null) Ski.LOGGER.warn("Saved route terrain could not be read", failure);
 				if (extra != null) fill(country, extra, saved);
-				return RouteFinder.find(country, x, y, z, speed, null, wish);
+				return RouteFinder.find(country, x, y, z, speed, null, wish, guidance);
 			}, Util.backgroundExecutor());
 		}
 		return found != null && found.isDone();

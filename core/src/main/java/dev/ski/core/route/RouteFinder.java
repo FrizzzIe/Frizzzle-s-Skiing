@@ -160,6 +160,15 @@ public final class RouteFinder {
 	 */
 	@Nullable
 	public static Route find(Ground country, double x, double y, double z, double speed, @Nullable Route plan, Wish wish) {
+		return find(country, x, y, z, speed, plan, wish, null);
+	}
+
+	/**
+	 * Finds a route with optional continuity {@code guidance} (corridor stickiness, local rejoin, and initial heading).
+	 * Passing {@code guidance == null} preserves the exact baseline planner output.
+	 */
+	@Nullable
+	public static Route find(Ground country, double x, double y, double z, double speed, @Nullable Route plan, Wish wish, @Nullable RouteGuidance guidance) {
 		int side = country.side, scale = country.scale, start = country.at(x, z);
 		float[] height = country.height;
 		byte[] kind = country.kind;
@@ -172,14 +181,19 @@ public final class RouteFinder {
 		}
 		kind[start] = OPEN;
 		country.look();
-		if (wish.mode() != Mode.BALANCED) return RouteProfiles.find(country, x, z, speed, plan, wish);
+		if (wish.mode() != Mode.BALANCED) return RouteProfiles.find(country, x, z, speed, plan, wish, guidance);
 		float[] gradX = country.gradX, gradZ = country.gradZ;
 		double gentle = wish.gentle();
 		int there = wish.there() && country.inside(wish.x(), wish.z(), 0) ? country.at(wish.x(), wish.z()) : -1;
 		int startX = start % side, startZ = start / side;
+		boolean rejoin = guidance != null && guidance.rejoin() && guidance.reference() != null;
+		Route joinRoute = rejoin ? guidance.reference() : plan;
+		float[] corridorDist = guidance != null && guidance.hasCorridor()
+				? RouteGuidance.distanceField(country, guidance.reference(), guidance.fromIndex()) : null;
 		// Terrain penalties do not depend on how a cell was reached. Keep them in double precision and
 		// retain the original expression order so equal-cost routes still break ties the same way.
 		double[] terrain = new double[side * side];
+		double[] baseTerrain = rejoin ? new double[side * side] : null;
 		boolean[] stoodOn = new boolean[side * side];
 		float lowest = height[start];
 		for (int cell = 0; cell < terrain.length; cell++) {
@@ -190,8 +204,12 @@ public final class RouteFinder {
 			// In a coarse plan, trust the ground under the skier for a few cells around them. The local
 			// search will check that part block by block when the plan is joined.
 			boolean stood = stoodOn[cell] = scale > 1 && Math.abs(cell % side - startX) <= STOOD && Math.abs(cell / side - startZ) <= STOOD;
-			terrain[cell] = LENGTH + (stood ? 0 : ROUGH * Math.max(0, country.rough[cell] - EVEN) + STEEP * Math.max(0, country.steep[cell] - STEEPEST)
+			double base = LENGTH + (stood ? 0 : ROUGH * Math.max(0, country.rough[cell] - EVEN) + STEEP * Math.max(0, country.steep[cell] - STEEPEST)
 					+ SLOPED * Math.max(0, country.steep[cell] - gentle)) + NEAR[country.near[cell]] + (kind[cell] == WOODED ? AMONG : 0);
+			if (baseTerrain != null) {
+				baseTerrain[cell] = base;
+			}
+			terrain[cell] = corridorDist == null ? base : base + RouteGuidance.corridorPenalty(corridorDist[cell], guidance.stickiness(), 0.12);
 		}
 		double[] prefixCost = new double[PREFIX_COUNT], prefixEnergy = new double[PREFIX_COUNT];
 		int[] prefixVisit = new int[PREFIX_COUNT];
@@ -222,7 +240,7 @@ public final class RouteFinder {
 			// With no destination or plan to join, even the lowest ground cannot improve the answer once
 			// its height benefit is spent. All remaining costs are at least this large. Match worth's float
 			// arithmetic here, including its rounding, before comparing with best.
-			if (!wish.there() && plan == null && height[start] - lowest - cost[come] <= best) {
+			if (!wish.there() && joinRoute == null && height[start] - lowest - cost[come] <= best) {
 				break;
 			}
 			if (cell == there) {
@@ -304,6 +322,9 @@ public final class RouteFinder {
 				if (!stood) {
 					costs += MOVE_LENGTH[move] * scale * DOWN * Math.max(0, down / STEPS[move].length - gentle);
 				}
+				if (guidance != null && guidance.hasHeading() && cell == start) {
+					costs += RouteGuidance.headingPenalty(guidance.headingX(), guidance.headingZ(), MOVE_X[move], MOVE_Z[move], speed, false);
+				}
 				// Which hand the slope is to now. Out of ground that is not steep the way may set off across with it
 				// to either; and what goes straight down has it to the hand that it had it to.
 				int first = come & 1, last = first;
@@ -345,7 +366,59 @@ public final class RouteFinder {
 		int join = -1;
 		boolean lost = false;
 		if (!arrived) {
-			if (plan != null) {
+			if (rejoin && joinRoute != null) {
+				int nearest = joinRoute.track(x, z, guidance.fromIndex(), RouteTracker.TRACK_BACK, RouteTracker.TRACK_AHEAD, RouteTracker.TRACK_WIDE_OFF);
+				double offDist = Math.hypot(joinRoute.x[nearest] - x, joinRoute.z[nearest] - z);
+				if (offDist > RouteGuidance.MAX_REJOIN_OFF) {
+					lost = true;
+				} else {
+					int out = nearest;
+					while (out + 1 < joinRoute.size && country.inside(joinRoute.x[out + 1], joinRoute.z[out + 1], EDGE)) {
+						out++;
+					}
+					int minLead = Math.max(ON, (int) Math.round(offDist * 0.75));
+					int minJoin = Math.min(out, nearest + minLead);
+					if (out > nearest) {
+						double[] cumCost = new double[out - nearest + 1];
+						for (int p = nearest + 1; p <= out; p++) {
+							double segLen = Math.hypot(joinRoute.x[p] - joinRoute.x[p - 1], joinRoute.z[p] - joinRoute.z[p - 1]);
+							int c = country.at(joinRoute.x[p], joinRoute.z[p]);
+							cumCost[p - nearest] = cumCost[p - nearest - 1] + segLen * (Ground.open(kind[c]) ? baseTerrain[c] : LENGTH);
+						}
+						double bestScore = Double.POSITIVE_INFINITY;
+						int joined = -1;
+						for (int point = minJoin; point <= out; point = point < out && point + 2 > out ? out : point + 2) {
+							int middle = country.at(joinRoute.x[point], joinRoute.z[point]);
+							float cheapest = Float.POSITIVE_INFINITY;
+							int bestCell = -1;
+							for (int toZ = Math.max(0, middle / side - BESIDE); toZ <= Math.min(side - 1, middle / side + BESIDE); toZ++) {
+								for (int toX = Math.max(0, middle % side - BESIDE); toX <= Math.min(side - 1, middle % side + BESIDE); toX++) {
+									float candidate = least[toX + toZ * side];
+									if (candidate < cheapest) {
+										cheapest = candidate;
+										bestCell = toX + toZ * side;
+									}
+								}
+							}
+							if (bestCell >= 0) {
+								double score = cheapest - cumCost[point - nearest] + 0.02 * (point - minJoin);
+								if (score < bestScore) {
+									bestScore = score;
+									joined = bestCell;
+									join = point;
+								}
+							}
+						}
+						if (join >= 0) {
+							end = 2 * joined + (cost[2 * joined] <= cost[2 * joined + 1] ? 0 : 1);
+						} else {
+							lost = true;
+						}
+					} else {
+						lost = true;
+					}
+				}
+			} else if (plan != null) {
 				int nearest = plan.nearest(x, z, 0, plan.size - 1);
 				if (Maths.lengthSquared(plan.x[nearest] - x, plan.z[nearest] - z) > OFF_PLAN * OFF_PLAN) {
 					lost = true;
@@ -369,7 +442,8 @@ public final class RouteFinder {
 					}
 					if (out + 1 < plan.size) {
 						lost = join < 0;
-					} else if (!wish.there() && join >= 0 && best > 0 && height[end >> 1] <= height[joined]) {
+					} else if (!wish.there() && join >= 0 && best > 0 && height[end >> 1] <= height[joined]
+							&& (guidance == null || guidance.stickiness() <= 0)) {
 						join = -1;
 					}
 					if (join >= 0) {
@@ -469,8 +543,8 @@ public final class RouteFinder {
 			}
 		}
 
-		// And the rest of the plan after it, from where that was joined.
-		int planned = join < 0 ? 0 : plan.size - 1 - join;
+		// And the rest of the plan (or rejoined reference route) after it, from where that was joined.
+		int planned = join < 0 || joinRoute == null ? 0 : joinRoute.size - 1 - join;
 		double[] wayX = new double[points + planned], wayZ = new double[points + planned];
 		float[] ground = new float[points + planned];
 		byte[] surface = new byte[points + planned];
@@ -480,17 +554,21 @@ public final class RouteFinder {
 			ground[i] = country.level(wayX[i], wayZ[i]);
 			surface[i] = country.surface[country.at(wayX[i], wayZ[i])];
 		}
+		int keptSeen = 0;
 		if (planned > 0) {
-			System.arraycopy(plan.x, join + 1, wayX, points, planned);
-			System.arraycopy(plan.z, join + 1, wayZ, points, planned);
-			System.arraycopy(plan.surface, join + 1, surface, points, planned);
-			// It was planned over ground that was for the most part guessed at.
-			float higher = ground[points - 1] - plan.ground[join];
+			System.arraycopy(joinRoute.x, join + 1, wayX, points, planned);
+			System.arraycopy(joinRoute.z, join + 1, wayZ, points, planned);
+			System.arraycopy(joinRoute.surface, join + 1, surface, points, planned);
+			// Already-observed points on a rejoined route keep their exact surveyed height; coarse points settle smoothly.
+			keptSeen = rejoin && join + 1 < joinRoute.seen ? joinRoute.seen - 1 - join : 0;
+			float higher = ground[points - 1] - joinRoute.ground[join];
 			for (int i = 0; i < planned; i++) {
-				ground[points + i] = plan.ground[join + 1 + i] + higher * Math.max(0, 1 - (i + 1F) / SETTLES);
+				ground[points + i] = i < keptSeen
+						? joinRoute.ground[join + 1 + i]
+						: joinRoute.ground[join + 1 + i] + higher * Math.max(0, 1 - (i + 1F) / SETTLES);
 			}
 		}
-		Route route = new Route(scale == 1 ? country : null, wayX, wayZ, ground, surface, scale == 1 ? points : 0, lost, speed);
+		Route route = new Route(scale == 1 ? country : null, wayX, wayZ, ground, surface, scale == 1 ? points + keptSeen : 0, lost, speed);
 		return route.size < 2 || !wish.there() && (route.drop < LEAST_DROP || route.length < LEAST_LENGTH) ? null : route;
 	}
 

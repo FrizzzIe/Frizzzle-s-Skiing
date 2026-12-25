@@ -205,6 +205,116 @@ public final class Route {
 		return nearest;
 	}
 
+	/**
+	 * Tracks progress along the route near {@code current}, allowing a small step back and a generous forward
+	 * window. If the local match is further than {@code wideTrigger} blocks (e.g. cutting a large switchback or
+	 * landing a long jump), scans the rest of the forward route so tracking cannot get stuck behind a bend.
+	 */
+	public int track(double x, double z, int current, int back, int ahead, double wideTrigger) {
+		int clamped = Maths.clamp(current, 0, size - 1);
+		int from = Math.max(0, clamped - Math.max(0, back));
+		int to = Math.min(size - 1, clamped + Math.max(0, ahead));
+		int best = nearest(x, z, from, to);
+		if (wideTrigger > 0 && to < size - 1
+				&& Maths.lengthSquared(this.x[best] - x, this.z[best] - z) > wideTrigger * wideTrigger) {
+			int wider = nearest(x, z, from, size - 1);
+			if (Maths.lengthSquared(this.x[wider] - x, this.z[wider] - z) < Maths.lengthSquared(this.x[best] - x, this.z[best] - z)) {
+				best = wider;
+			}
+		}
+		return best;
+	}
+
+	/** Unit horizontal direction of the route at {@code index}, or {@code {0, 0}} if degenerate. */
+	public double[] tangent(int index) {
+		int clamped = Maths.clamp(index, 0, size - 1);
+		int from = Math.max(0, clamped - 3), to = Math.min(size - 1, clamped + 3);
+		double dx = x[to] - x[from], dz = z[to] - z[from], len = Math.hypot(dx, dz);
+		return len > 1.0E-4 ? new double[] {dx / len, dz / len} : new double[] {0, 0};
+	}
+
+	/**
+	 * Prepends a locked observed prefix {@code existing[from .. toExclusive - 1]} before {@code continuation},
+	 * preserving the locked segment's geometry, elevation, and speed estimates across the seam.
+	 */
+	public static Route prepend(Route existing, int from, int toExclusive, Route continuation, double initialSpeed) {
+		int start = Maths.clamp(from, 0, existing.size - 1);
+		int end = Maths.clamp(toExclusive, start, existing.size);
+		if (end <= start) {
+			return continuation;
+		}
+		int contStart = 0;
+		if (continuation.size > 1
+				&& Maths.lengthSquared(existing.x[end - 1] - continuation.x[0], existing.z[end - 1] - continuation.z[0]) < 0.25) {
+			contStart = 1;
+		}
+		int prefixLen = end - start;
+		int contLen = continuation.size - contStart;
+		int total = prefixLen + contLen;
+		double[] wx = new double[total], wz = new double[total];
+		float[] wg = new float[total];
+		byte[] ws = new byte[total];
+		System.arraycopy(existing.x, start, wx, 0, prefixLen);
+		System.arraycopy(existing.z, start, wz, 0, prefixLen);
+		System.arraycopy(existing.ground, start, wg, 0, prefixLen);
+		System.arraycopy(existing.surface, start, ws, 0, prefixLen);
+		System.arraycopy(continuation.x, contStart, wx, prefixLen, contLen);
+		System.arraycopy(continuation.z, contStart, wz, prefixLen, contLen);
+		System.arraycopy(continuation.ground, contStart, wg, prefixLen, contLen);
+		System.arraycopy(continuation.surface, contStart, ws, prefixLen, contLen);
+		int seen = end <= existing.seen ? prefixLen + Math.max(0, continuation.seen - contStart) : Math.min(total, Math.max(0, existing.seen - start));
+		Route combined = new Route(continuation.country, wx, wz, wg, ws, Math.min(total, seen), continuation.lost, initialSpeed);
+		System.arraycopy(existing.speed, start, combined.speed, 0, prefixLen);
+		System.arraycopy(continuation.speed, contStart, combined.speed, prefixLen, contLen);
+		System.arraycopy(existing.slope, start, combined.slope, 0, prefixLen);
+		System.arraycopy(continuation.slope, contStart, combined.slope, prefixLen, contLen);
+		int seamFrom = Math.max(0, prefixLen - 6), seamTo = Math.min(total - 1, prefixLen + 6);
+		for (int i = seamFrom; i <= seamTo; i++) {
+			int a = Math.max(0, i - 6), b = Math.min(total - 1, i + 6);
+			combined.slope[i] = b > a ? (wg[a] - wg[b]) / (b - a) : 0;
+		}
+		return combined;
+	}
+
+	/**
+	 * Appends a coarse or refined continuation {@code tail} onto the end of {@code base} without altering
+	 * {@code base}'s existing path or observed prefix.
+	 */
+	public static Route append(Route base, Route tail) {
+		if (tail == null || tail.size < 2) {
+			return base;
+		}
+		int tailStart = Maths.lengthSquared(base.x[base.size - 1] - tail.x[0], base.z[base.size - 1] - tail.z[0]) < 1.0 ? 1 : 0;
+		int tailLen = tail.size - tailStart;
+		if (tailLen <= 0) {
+			return base;
+		}
+		int total = base.size + tailLen;
+		double[] wx = new double[total], wz = new double[total];
+		float[] wg = new float[total];
+		byte[] ws = new byte[total];
+		System.arraycopy(base.x, 0, wx, 0, base.size);
+		System.arraycopy(base.z, 0, wz, 0, base.size);
+		System.arraycopy(base.ground, 0, wg, 0, base.size);
+		System.arraycopy(base.surface, 0, ws, 0, base.size);
+		System.arraycopy(tail.x, tailStart, wx, base.size, tailLen);
+		System.arraycopy(tail.z, tailStart, wz, base.size, tailLen);
+		System.arraycopy(tail.surface, tailStart, ws, base.size, tailLen);
+		float higher = base.ground[base.size - 1] - tail.ground[0];
+		for (int i = 0; i < tailLen; i++) {
+			wg[base.size + i] = tail.ground[tailStart + i] + higher * Math.max(0F, 1F - (i + 1F) / 64F);
+		}
+		Route combined = new Route(base.country, wx, wz, wg, ws, base.seen, base.lost, base.speed.length > 0 ? base.speed[0] : 0);
+		System.arraycopy(base.speed, 0, combined.speed, 0, base.size);
+		System.arraycopy(base.slope, 0, combined.slope, 0, base.size);
+		int seamFrom = Math.max(0, base.size - 6), seamTo = Math.min(total - 1, base.size + 6);
+		for (int i = seamFrom; i <= seamTo; i++) {
+			int a = Math.max(0, i - 6), b = Math.min(total - 1, i + 6);
+			combined.slope[i] = b > a ? (wg[a] - wg[b]) / (b - a) : 0;
+		}
+		return combined;
+	}
+
 	/** The bends that there are in the way, in the order that they are come to. */
 	public Bend[] bends() {
 		if (bends != null) {

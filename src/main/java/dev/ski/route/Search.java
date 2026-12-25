@@ -6,6 +6,7 @@ import dev.ski.core.route.Ground;
 import dev.ski.core.route.Route;
 import dev.ski.core.route.Route.Wish;
 import dev.ski.core.route.RouteFinder;
+import dev.ski.core.route.RouteGuidance;
 import dev.ski.terrain.WorldGround;
 import org.jetbrains.annotations.Nullable;
 
@@ -26,6 +27,8 @@ public final class Search {
 	private final Route plan;
 	private final Wish wish;
 	@Nullable
+	private final RouteGuidance guidance;
+	@Nullable
 	private CompletableFuture<Route> found;
 
 	/**
@@ -33,6 +36,13 @@ public final class Search {
 	 * @param plan  the way that was planned from hereabouts, to be joined where it leaves what is looked at, or null
 	 */
 	public Search(double x, double y, double z, double speed, int reach, @Nullable Route plan, Wish wish) {
+		this(x, y, z, speed, reach, plan, wish, null);
+	}
+
+	/**
+	 * @param guidance optional corridor stickiness, rejoin target, and heading continuity hints
+	 */
+	public Search(double x, double y, double z, double speed, int reach, @Nullable Route plan, Wish wish, @Nullable RouteGuidance guidance) {
 		this.country = new Ground(Mth.floor(x), Mth.floor(z), Math.min(reach, Route.REACH), 1);
 		this.x = x;
 		this.y = y;
@@ -40,6 +50,7 @@ public final class Search {
 		this.speed = speed;
 		this.plan = plan;
 		this.wish = wish;
+		this.guidance = guidance;
 	}
 
 	/**
@@ -51,7 +62,7 @@ public final class Search {
 			if (!WorldGround.survey(country, level, System.nanoTime() + Planner.slice(Math.min(nanos, 1_000_000_000L)))) {
 				return false;
 			}
-			found = CompletableFuture.supplyAsync(() -> RouteFinder.find(country, x, y, z, speed, plan, wish), Util.backgroundExecutor());
+			found = CompletableFuture.supplyAsync(() -> RouteFinder.find(country, x, y, z, speed, plan, wish, guidance), Util.backgroundExecutor());
 		}
 		return found.isDone();
 	}

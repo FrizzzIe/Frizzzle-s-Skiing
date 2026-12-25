@@ -3,6 +3,8 @@ package dev.ski.client.guide;
 import dev.ski.client.ClientNetwork;
 
 import dev.ski.core.route.Route;
+import dev.ski.core.route.RouteGuidance;
+import dev.ski.core.route.RouteTracker;
 import dev.ski.route.RemoteSearch;
 import dev.ski.route.Search;
 import dev.ski.terrain.WorldGround;
@@ -50,12 +52,8 @@ public final class RouteGuide {
 	 * one that is only kept up; which is longer behind an open {@linkplain dev.ski.route.Planner#hurried map}.
 	 */
 	private static final long ASKED = 8_000_000, KEPT = 2_000_000;
-	/** How many ticks there are at the least from looking for a way to looking for another. */
-	private static final int AGAIN = 20;
-	/** How far off the way, in blocks, the player may be before another is looked for from where they are. */
-	private static final double STRAYED = 8;
-	/** How many points ahead the player is looked for along the way, how many from its end another is looked for, and how many from it is the end. */
-	private static final int AHEAD = 40, RUNNING_OUT = 48, END = 8;
+	/** How many points from the end of a route is considered finished. */
+	private static final int END = 8;
 
 	/**
 	 * How many ticks the first way waits for the server to have planned it, how many it is before a plan that
@@ -116,6 +114,10 @@ public final class RouteGuide {
 	/** The marks of one that the skier is too fast for flash: how far on that is at each tick, in radians. */
 	private static final float FLASH = 0.6F;
 
+	private enum SearchKind {
+		INITIAL, EXTEND, REJOIN
+	}
+
 	private static Route.Mode routeMode = Route.Mode.BALANCED;
 	private static int profileRequest;
 
@@ -129,9 +131,10 @@ public final class RouteGuide {
 	private static Route plan;
 	/**
 	 * Whether no plan has been had yet, whether there is one that no way has been looked for by, whether the
-	 * way being looked for goes by one, and whether the last could not be gone by.
+	 * way being looked for goes by one, whether the last could not be gone by, whether the current plan was
+	 * explicitly chosen by the player, and whether the player just abandoned the previous route.
 	 */
-	private static boolean first = true, fresh, guided, mislaid;
+	private static boolean first = true, fresh, guided, mislaid, lockedPlan, abandoned;
 	/** For how many ticks the server has been waited for, or less than nothing if it is not, and how many ticks ago it was last asked. */
 	private static int awaited = -1, sinceAsked = ASK_AGAIN;
 	/** Where the player was then. */
@@ -143,14 +146,23 @@ public final class RouteGuide {
 	private static Route route;
 	@Nullable
 	private static Search search;
+	private static SearchKind searchKind = SearchKind.INITIAL;
+	private static int searchGen, activeSearchGen;
+	@Nullable
+	private static Route anchorRoute;
+	private static int anchorFrom, anchorLockEnd;
 	private static RemoteSearch remote;
+	private static boolean extendingPlan;
+	@Nullable
+	private static Route extendingBase;
 	private static Route serverPlan;
 	private static boolean terrainWaiting;
 	private static int terrainRequest;
-	/** The point of the way that the player is nearest to, and how many ticks ago a way was last looked for. */
-	private static int at, since;
-	/** How far the player is from that point, and how fast they are on their skis. */
-	private static double off, pace;
+	/** Progress along the route, drift hysteresis counters, and ticks since the last local search. */
+	private static final RouteTracker tracker = new RouteTracker();
+	private static int since;
+	/** How fast the player is on their skis. */
+	private static double pace;
 	private static final double[] cornerX = new double[ARROW.length], cornerZ = new double[ARROW.length];
 
 	private RouteGuide() {
@@ -183,8 +195,8 @@ public final class RouteGuide {
 		thereZ = chosen.z[chosen.size - 1];
 		plan = chosen;
 		route = chosen;
-		at = 0;
-		off = 0;
+		lockedPlan = true;
+		tracker.align(chosen, player.getX(), player.getZ(), 0);
 		first = false;
 		fresh = true;
 		sinceAsked = 0;
@@ -222,7 +234,7 @@ public final class RouteGuide {
 	}
 
 	public static int at() {
-		return at;
+		return tracker.at;
 	}
 
 	/** The colour that a point of a way is marked in, each part of it from none to 1. */
@@ -232,10 +244,13 @@ public final class RouteGuide {
 	}
 
 	private static void stop() {
+		searchGen++;
 		profileRequest++;
 		terrainRequest++;
 		if (remote != null) remote.cancel();
 		remote = null;
+		extendingPlan = false;
+		extendingBase = null;
 		serverPlan = null;
 		terrainWaiting = false;
 		on = false;
@@ -245,12 +260,18 @@ public final class RouteGuide {
 		level = null;
 		route = null;
 		search = null;
+		anchorRoute = null;
 		plan = null;
 		first = true;
 		fresh = false;
+		guided = false;
 		mislaid = false;
+		lockedPlan = false;
+		abandoned = false;
 		awaited = -1;
 		sinceAsked = ASK_AGAIN;
+		since = 0;
+		tracker.reset();
 	}
 
 	/** Called each tick for the player of this client. */
@@ -275,20 +296,26 @@ public final class RouteGuide {
 		}
 		if (routeMode != ClientConfig.routeMode) {
 			routeMode = ClientConfig.routeMode;
+			searchGen++;
 			if (remote != null) remote.cancel();
 			remote = null;
-			serverPlan = plan = route = null;
+			extendingPlan = false;
+			extendingBase = null;
+			serverPlan = plan = route = anchorRoute = null;
 			search = null;
 			terrainWaiting = false;
 			profileRequest++;
 			terrainRequest++;
 			first = asked = told = true;
-			fresh = guided = mislaid = false;
+			fresh = guided = mislaid = lockedPlan = abandoned = false;
 			awaited = -1;
 			sinceAsked = ASK_AGAIN;
+			since = 0;
+			tracker.reset();
 		}
 		RiderState state = RiderState.of(player);
 		boolean grounded = state.skiing ? !state.airborne : player.onGround();
+		boolean crashing = state.isCrashing();
 		pace = state.skiing ? state.speed : 0;
 		double away = Math.hypot(thereX - player.getX(), thereZ - player.getZ());
 		if (there && away < COME) {
@@ -300,39 +327,88 @@ public final class RouteGuide {
 		int reach = there ? Mth.ceil(away) : ClientConfig.reach;
 		boolean beyond = there ? Math.max(Math.abs(thereX - player.getX()), Math.abs(thereZ - player.getZ())) > Route.REACH - EDGE : reach > Route.REACH;
 		Route.Wish wish = (there ? Route.Wish.to(ClientConfig.gentle, thereX, thereZ) : Route.Wish.down(ClientConfig.gentle)).withMode(routeMode);
-		if (route != null) {
-			at = route.nearest(player.getX(), player.getZ(), at, Math.min(route.size - 1, at + AHEAD));
-			off = Math.hypot(route.x[at] - player.getX(), route.z[at] - player.getZ());
+		RouteTracker.Action driftAction = tracker.tick(route, player.getX(), player.getZ(), pace, grounded, crashing, lockedPlan);
+		if (driftAction == RouteTracker.Action.ABANDON) {
+			plan = null;
+			lockedPlan = false;
+			mislaid = true;
+			abandoned = true;
+			tracker.clearDrift();
+			if (search != null && searchKind != SearchKind.INITIAL) {
+				search = null;
+				anchorRoute = null;
+			}
+			if (remote != null && extendingPlan) {
+				remote.cancel();
+				remote = null;
+				extendingPlan = false;
+				extendingBase = null;
+				awaited = -1;
+			}
 		}
 		since++;
 		sinceAsked++;
 		if (awaited >= 0 && ++awaited > GIVEN_UP) {
 			awaited = -1;
-			if (remote != null) { remote.cancel(); remote = null; if (serverPlan != null) acceptPlan(serverPlan); }
+			if (remote != null) {
+				remote.cancel();
+				remote = null;
+				if (extendingPlan) {
+					extendingPlan = false;
+					extendingBase = null;
+				} else if (serverPlan != null) {
+					acceptPlan(serverPlan);
+				}
+			}
 		}
-		// A way that is to go further than can be seen from here is planned by the server: at first, again where the plan
-		// could not be gone by, and again some way on, where there is none or what there is of it is running out.
+		// A way that is to go further than can be seen from here is planned from LOD/server terrain: at first, again
+		// after the player genuinely abandons a plan, or by seamlessly extending the tail of a free-descent plan.
 		double moved = Math.hypot(player.getX() - askedX, player.getZ() - askedZ);
-		if (beyond && grounded && awaited < 0 && remote == null && sinceAsked >= ASK_AGAIN
-				&& (first || mislaid && moved >= MISLAID || moved >= Math.max(MISLAID, reach / 4) && (plan == null || route != null && route.size - at < reach / 2))) {
-			WayAskPayload request = new WayAskPayload(reach, (float) (state.skiing ? state.speed : 0), ClientConfig.gentle, there, thereX, thereZ);
+		boolean needFreshPlan = first || plan == null || mislaid && moved >= MISLAID;
+		boolean needExtendPlan = !needFreshPlan && !there && plan != null && !mislaid && route != null
+				&& moved >= Math.max(MISLAID, reach / 4) && route.size - tracker.at < reach / 2;
+		if (beyond && grounded && !crashing && awaited < 0 && remote == null && sinceAsked >= ASK_AGAIN && (needFreshPlan || needExtendPlan)) {
 			var source = LodTerrain.open(player.level());
-			boolean sent;
-			if (source != null) {
-				remote = new RemoteSearch(player.getX(), player.getY(), player.getZ(), request.speed(), reach,
-						request.wish(player.getX(), player.getZ()).withMode(routeMode), source);
-				serverPlan = null;
-				terrainWaiting = ClientNetwork.send(new PlanTerrainAskPayload(++terrainRequest, remote.area()));
-				// Older servers can still supply their original route if terrain packets are unavailable.
-				if (!terrainWaiting) askRoute(request);
-				sent = true;
-			} else sent = askRoute(request);
+			boolean sent = false;
+			if (needExtendPlan) {
+				if (source != null) {
+					int last = plan.size - 1;
+					double[] tan = plan.tangent(last);
+					remote = new RemoteSearch(plan.x[last], plan.ground[last], plan.z[last], plan.speed[last], reach,
+							Route.Wish.down(ClientConfig.gentle).withMode(routeMode), source, RouteGuidance.heading(tan[0], tan[1]));
+					extendingPlan = true;
+					extendingBase = plan;
+					serverPlan = null;
+					terrainWaiting = ClientNetwork.send(new PlanTerrainAskPayload(++terrainRequest, remote.area()));
+					sent = true;
+				} else if (route.size - tracker.at < Route.REACH + 64) {
+					// Without local LOD, wait until near the end of the active plan before asking the server for a replacement.
+					sent = askRoute(new WayAskPayload(reach, (float) pace, ClientConfig.gentle, false, 0, 0));
+				}
+			} else {
+				WayAskPayload request = new WayAskPayload(reach, (float) pace, ClientConfig.gentle, there, thereX, thereZ);
+				if (source != null) {
+					remote = new RemoteSearch(player.getX(), player.getY(), player.getZ(), request.speed(), reach,
+							request.wish(player.getX(), player.getZ()).withMode(routeMode), source);
+					extendingPlan = false;
+					extendingBase = null;
+					serverPlan = null;
+					terrainWaiting = ClientNetwork.send(new PlanTerrainAskPayload(++terrainRequest, remote.area()));
+					// Older servers can still supply their original route if terrain packets are unavailable.
+					if (!terrainWaiting) askRoute(request);
+					sent = true;
+				} else {
+					sent = askRoute(request);
+				}
+			}
 			if (sent) {
 				awaited = 0;
 				sinceAsked = 0;
 				askedX = player.getX();
 				askedZ = player.getZ();
-				mislaid = false;
+				if (needFreshPlan) {
+					mislaid = false;
+				}
 			}
 		}
 		if (remote != null && remote.look(player.level(), 1_500_000L, terrainWaiting && awaited < HELD)) {
@@ -340,7 +416,18 @@ public final class RouteGuide {
 			remote.cancel();
 			remote = null;
 			terrainWaiting = false;
-			if (found != null && (!there || !found.lost)) {
+			if (extendingPlan) {
+				Route base = extendingBase;
+				extendingPlan = false;
+				extendingBase = null;
+				awaited = -1;
+				if (found != null && !found.lost && base != null && plan == base) {
+					plan = Route.append(base, found);
+					if (route != null && Math.hypot(route.x[route.size - 1] - base.x[base.size - 1], route.z[route.size - 1] - base.z[base.size - 1]) < 16) {
+						route = Route.append(route, found);
+					}
+				}
+			} else if (found != null && (!there || !found.lost)) {
 				awaited = -1;
 				acceptPlan(found);
 			} else if (serverPlan != null) {
@@ -348,42 +435,143 @@ public final class RouteGuide {
 				acceptPlan(serverPlan);
 			} else {
 				// A cache with gaps must not make a destination unreachable when server prediction can bridge them.
-				boolean sent = askRoute(new WayAskPayload(reach, (float) (state.skiing ? state.speed : 0), ClientConfig.gentle, there, thereX, thereZ));
+				boolean sent = askRoute(new WayAskPayload(reach, (float) pace, ClientConfig.gentle, there, thereX, thereZ));
 				awaited = sent ? 0 : -1;
 				if (!sent) acceptPlan(found);
 			}
 		}
-		// A way starts from the ground. Another is wanted where the player has left this one, or is coming to the end of what
-		// was looked at for it, or there is a new plan to go by; and the first waits a little while for a plan.
-		// One that has been seen all the way to the place that it is to is not to be bettered by looking again as its end comes near.
+		// Local refinement keeps the skier's active corridor steady: mild carving drift within tolerance never replans,
+		// moderate drift smoothly rejoins ahead, and forward extension locks the immediate observed stretch in front.
 		boolean comes = there && route != null && route.seen >= route.size && Math.hypot(route.x[route.size - 1] - thereX, route.z[route.size - 1] - thereZ) < COME;
-		if (search == null && grounded && !(asked && (remote != null || awaited >= 0 && awaited < HELD))
-				&& (route == null || fresh || since >= AGAIN && (off > STRAYED || !comes && at >= (route.seen < route.size ? route.seen : route.size) - RUNNING_OUT))) {
-			search = new Search(player.getX(), player.getY(), player.getZ(), state.skiing ? state.speed : 0, there ? Route.REACH : reach, plan, wish);
-			guided = plan != null;
-			fresh = false;
-			since = 0;
+		boolean runningOut = route != null && !comes && tracker.at >= (route.seen < route.size ? route.seen : route.size) - RouteTracker.RUNNING_OUT;
+		if (search == null && grounded && !crashing && !(asked && (remote != null || awaited >= 0 && awaited < HELD))) {
+			double dirX = 0, dirZ = 0;
+			if (state.skiing && pace > 0.2) {
+				float yaw = state.heading * Mth.DEG_TO_RAD;
+				dirX = -Mth.sin(yaw);
+				dirZ = Mth.cos(yaw);
+			}
+			if (route == null || fresh || abandoned) {
+				Route ref = abandoned ? null : (plan != null ? plan : route);
+				RouteGuidance g = ref != null ? RouteGuidance.sticky(ref, 0, dirX, dirZ)
+						: (dirX != 0 || dirZ != 0 ? RouteGuidance.heading(dirX, dirZ) : null);
+				search = new Search(player.getX(), player.getY(), player.getZ(), pace, there ? Route.REACH : reach, plan, wish, g);
+				searchKind = SearchKind.INITIAL;
+				activeSearchGen = searchGen;
+				guided = plan != null;
+				fresh = false;
+				abandoned = false;
+				since = 0;
+			} else if (since >= RouteTracker.AGAIN && driftAction == RouteTracker.Action.REJOIN) {
+				if (route.size - tracker.at >= 20 || plan != null) {
+					Route rejoinTarget = route.size - tracker.at >= 20 ? route : plan;
+					int rejoinFrom = rejoinTarget == route ? tracker.at : 0;
+					int rejoinReach = !runningOut && route.seen - tracker.at > RouteTracker.RUNNING_OUT + 16
+							? Math.min(Route.REACH, Math.max(72, Mth.ceil(tracker.off) + 72))
+							: (there ? Route.REACH : Math.min(reach, Route.REACH));
+					search = new Search(player.getX(), player.getY(), player.getZ(), pace, rejoinReach, plan, wish,
+							RouteGuidance.rejoin(rejoinTarget, rejoinFrom, dirX, dirZ));
+					searchKind = SearchKind.REJOIN;
+					activeSearchGen = searchGen;
+					guided = true;
+					since = 0;
+				} else {
+					RouteGuidance g = dirX != 0 || dirZ != 0 ? RouteGuidance.heading(dirX, dirZ) : null;
+					search = new Search(player.getX(), player.getY(), player.getZ(), pace, there ? Route.REACH : reach, plan, wish, g);
+					searchKind = SearchKind.INITIAL;
+					activeSearchGen = searchGen;
+					guided = plan != null;
+					since = 0;
+				}
+			} else if (since >= RouteTracker.AGAIN && runningOut) {
+				int lockEnd = tracker.anchorForExtend(route);
+				if (lockEnd > 0) {
+					double[] tan = route.tangent(lockEnd);
+					double anchorSpeed = Math.max(route.speed[lockEnd], pace);
+					anchorRoute = route;
+					anchorFrom = Math.max(0, tracker.at - 6);
+					anchorLockEnd = lockEnd;
+					search = new Search(route.x[lockEnd], route.ground[lockEnd], route.z[lockEnd], anchorSpeed,
+							there ? Route.REACH : reach, plan, wish, RouteGuidance.sticky(route, lockEnd, tan[0], tan[1]));
+					searchKind = SearchKind.EXTEND;
+				} else {
+					search = new Search(player.getX(), player.getY(), player.getZ(), pace,
+							there ? Route.REACH : reach, plan, wish, RouteGuidance.sticky(route, tracker.at, dirX, dirZ));
+					searchKind = SearchKind.INITIAL;
+				}
+				activeSearchGen = searchGen;
+				guided = plan != null;
+				since = 0;
+			}
 		}
 		if (search != null && search.look(player.level(), asked ? ASKED : KEPT)) {
 			Route found = search.route();
+			SearchKind completedKind = searchKind;
+			int completedGen = activeSearchGen;
+			Route base = anchorRoute;
+			int from = anchorFrom, lock = anchorLockEnd;
 			search = null;
-			if (guided && (found == null || found.lost) && !fresh) {
-				// The plan is somewhere else by now, or goes where there turns out to be no going.
-				plan = null;
-				mislaid = true;
-			}
-			if (found != null) {
-				if (told) {
-					player.displayClientMessage(!there ? Component.translatable("message.ski.route", Math.round(found.drop), Math.round(found.length))
-							: Component.translatable(found.drop < 0 ? "message.ski.route.up" : "message.ski.route.to", Math.round(found.length), Math.abs(Math.round(found.drop))), true);
-					told = false;
+			anchorRoute = null;
+			if (completedGen == searchGen) {
+				if (completedKind == SearchKind.REJOIN) {
+					if (route != null && tracker.backInCorridor(pace)) {
+						// Skier already carved back onto the trail while the search ran; leave the trail untouched.
+						tracker.clearDrift();
+					} else if (found != null && !found.lost) {
+						route = found;
+						tracker.align(route, player.getX(), player.getZ(), 0);
+						tracker.clearDrift();
+					} else {
+						tracker.noteFailure();
+					}
+				} else if (completedKind == SearchKind.EXTEND) {
+					if (found != null && (!guided || !found.lost) && base != null) {
+						int prevAt = tracker.at;
+						route = Route.prepend(base, from, lock, found, pace);
+						tracker.align(route, player.getX(), player.getZ(), Math.max(0, prevAt - from));
+						tracker.lostStreak = 0;
+					} else {
+						tracker.noteFailure();
+						if (tracker.lostStreak >= RouteTracker.LOST_LIMIT && route != null
+								&& tracker.at >= (route.seen < route.size ? route.seen : route.size) - END) {
+							plan = null;
+							lockedPlan = false;
+							mislaid = true;
+							tracker.clearDrift();
+							if (found != null) {
+								route = found;
+								tracker.align(route, player.getX(), player.getZ(), 0);
+							}
+						}
+					}
+				} else {
+					if (guided && (found == null || found.lost) && !fresh) {
+						tracker.noteFailure();
+						if (route == null || tracker.lostStreak >= RouteTracker.LOST_LIMIT) {
+							// The plan is genuinely unreachable or left behind.
+							plan = null;
+							lockedPlan = false;
+							mislaid = true;
+							tracker.clearDrift();
+							if (found != null) {
+								route = found;
+								tracker.align(route, player.getX(), player.getZ(), 0);
+							}
+						}
+					} else if (found != null) {
+						if (told) {
+							player.displayClientMessage(!there ? Component.translatable("message.ski.route", Math.round(found.drop), Math.round(found.length))
+									: Component.translatable(found.drop < 0 ? "message.ski.route.up" : "message.ski.route.to", Math.round(found.length), Math.abs(Math.round(found.drop))), true);
+							told = false;
+						}
+						route = found;
+						tracker.align(route, player.getX(), player.getZ(), 0);
+						tracker.clearDrift();
+					} else if (asked || route == null || tracker.at >= route.size - END) {
+						player.displayClientMessage(Component.translatable(!asked ? "message.ski.route.end" : there ? "message.ski.route.nowhere" : "message.ski.route.none"), true);
+						stop();
+					}
 				}
-				route = found;
-				at = 0;
-				off = 0;
-			} else if (asked || route == null || at >= route.size - END) {
-				player.displayClientMessage(Component.translatable(!asked ? "message.ski.route.end" : there ? "message.ski.route.nowhere" : "message.ski.route.none"), true);
-				stop();
 			}
 			asked = false;
 		}
@@ -406,7 +594,7 @@ public final class RouteGuide {
 	}
 
 	private static void plannedRoute(WayPayload way) {
-		if (!on || awaited < 0) {
+		if (!on || awaited < 0 || extendingPlan) {
 			return;
 		}
 		if (remote != null) { serverPlan = way.route(); return; }
@@ -450,6 +638,7 @@ public final class RouteGuide {
 		MultiBufferSource.BufferSource buffers = minecraft.renderBuffers().bufferSource();
 		VertexConsumer consumer = buffers.getBuffer(RenderType.debugQuads());
 		int last = route.size - 1;
+		int at = Math.min(tracker.at, last);
 		for (int i = Math.min(last, (at + EVERY - 1) / EVERY * EVERY); i <= last; i = i < last && i + EVERY > last ? last : i + EVERY) {
 			// The further off, the bigger and the fewer.
 			double away = Math.hypot(route.x[i] - eye.x, route.z[i] - eye.z);
