@@ -133,6 +133,13 @@ public final class Tracks {
 	private Tracks() {
 	}
 
+	/** Clears per-player trail state on disconnect. */
+	public static void reset() {
+		TRAILS.clear();
+		lightTick = Long.MIN_VALUE;
+		lightPartial = Float.NaN;
+	}
+
 	/** Where a skier's track has got to. */
 	private static final class Trail {
 		/** The tick of theirs that they were last seen to slide on snow in. */

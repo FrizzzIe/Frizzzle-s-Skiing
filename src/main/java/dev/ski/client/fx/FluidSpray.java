@@ -84,17 +84,46 @@ public final class FluidSpray {
 	/** How much faster smoke sets off upward than mist does, in blocks per tick. */
 	private static final double SMOKE_RISES = 0.03;
 
-	/** Set by {@link #ready} for what is thrown after it: the share of the drops and of the foam that there is to be, and what to make them with. */
-	private static double drops, foam;
-	@Nullable
-	private static ClientLevel level;
-	@Nullable
-	private static TextureAtlas sheet;
-	/** How light what is thrown is, and how light the air over it: which of lava are not the same. */
-	private static int light, air;
-	private static boolean hot;
-	private static float red, green, blue;
-	private static RandomSource random = RandomSource.create();
+	/** Per-call rendering context passed explicitly so no ClientLevel or TextureAtlas is ever pinned statically. */
+	private record Context(ClientLevel level, TextureAtlas sheet, RandomSource random, double drops, double foam,
+			int light, int air, boolean hot, float red, float green, float blue) {
+		int count(double many) {
+			return Mth.floor(many + random.nextDouble());
+		}
+
+		double jitter() {
+			return (random.nextDouble() - 0.5) * 0.04;
+		}
+
+		TextureAtlasSprite sprite(ResourceLocation[] names, ResourceLocation otherwise) {
+			TextureAtlasSprite sprite = sheet.getSprite(names[random.nextInt(names.length)]);
+			return sprite.contents().name().equals(MissingTextureAtlasSprite.getLocation()) ? sheet.getSprite(otherwise) : sprite;
+		}
+
+		void drop(double x, double y, double z, double xd, double yd, double zd, double floor) {
+			// Some of the water is white with air, and some of it is not.
+			float white = hot ? 1 : random.nextFloat();
+			Minecraft.getInstance().particleEngine.add(new Drop(level, x, y, z, xd, yd, zd, sprite(DROPS, DROP_ELSE), light, floor, hot, false,
+					Mth.lerp(white, red, 1), Mth.lerp(white, green, 1), Mth.lerp(white, blue, 1)));
+		}
+
+		void spark(double x, double y, double z, double xd, double yd, double zd, double floor) {
+			Minecraft.getInstance().particleEngine.add(new Drop(level, x, y, z, xd, yd, zd, sprite(DROPS, DROP_ELSE), light, floor, true, true, 1, 1, 1));
+		}
+
+		void foam(ResourceLocation[] names, double x, double y, double z, double xd, double zd, float size, float grows, float thick, int life) {
+			Minecraft.getInstance().particleEngine.add(new Foam(level, x, y + OVER + random.nextDouble() * OVER_MORE, z, xd, zd, sprite(names, MIST_ELSE), light, size, grows, thick,
+					hot ? SCAR_LIFE + random.nextInt(SCAR_LONGER) : life, hot, Mth.lerp(0.5F, red, 1), Mth.lerp(0.5F, green, 1), Mth.lerp(0.5F, blue, 1)));
+		}
+
+		/** A puff of mist, or over lava one of smoke, which is dark and thick, and goes up. */
+		void mist(double x, double y, double z, double xd, double yd, double zd, float size, float thick, int life) {
+			float shade = hot ? 0.12F + random.nextFloat() * 0.1F : 1;
+			Minecraft.getInstance().particleEngine.add(new Mist(level, x, y, z, xd, hot ? yd + SMOKE_RISES : yd, zd, sprite(MIST, MIST_ELSE), air, size,
+					hot ? thick * 1.6F : thick, hot ? life + MIST_LONGER : life,
+					hot ? shade : Mth.lerp(0.5F, red, 1), hot ? shade : Mth.lerp(0.5F, green, 1), hot ? shade : Mth.lerp(0.5F, blue, 1)));
+		}
+	}
 
 	private FluidSpray() {
 	}
@@ -112,25 +141,25 @@ public final class FluidSpray {
 	 * what it is that they throw: how light it is where they are, and what colour the water has there. Lava is
 	 * its own light and has its own colours.
 	 */
-	private static boolean ready(Player player, Surface surface, double x, double y, double z) {
+	@Nullable
+	private static Context ready(Player player, Surface surface, double x, double y, double z) {
 		Minecraft minecraft = Minecraft.getInstance();
 		if (ClientConfig.snow <= 0 || !(player.level() instanceof ClientLevel around)
 				|| !(minecraft.getTextureManager().getTexture(TextureAtlas.LOCATION_PARTICLES) instanceof TextureAtlas atlas)) {
-			return false;
+			return null;
 		}
 		double share = SnowSpray.share();
 		double far = Math.sqrt(minecraft.gameRenderer.getMainCamera().getPosition().distanceToSqr(x, y, z));
-		drops = share * Mth.clamp((DROPS_SEEN - far) / (DROPS_SEEN - NEAR), 0, 1);
-		foam = share * Mth.clamp((FOAM_SEEN - far) / (FOAM_SEEN - NEAR), 0, 1);
+		double drops = share * Mth.clamp((DROPS_SEEN - far) / (DROPS_SEEN - NEAR), 0, 1);
+		double foam = share * Mth.clamp((FOAM_SEEN - far) / (FOAM_SEEN - NEAR), 0, 1);
 		if (foam <= 0) {
-			return false;
+			return null;
 		}
-		level = around;
-		sheet = atlas;
-		random = player.getRandom();
-		hot = surface == Surface.LAVA;
+		boolean hot = surface == Surface.LAVA;
 		// Where the skier's middle is, and not their feet.
-		air = LevelRenderer.getLightColor(around, player.blockPosition().above());
+		int air = LevelRenderer.getLightColor(around, player.blockPosition().above());
+		int light;
+		float red, green, blue;
 		if (hot) {
 			light = LightTexture.FULL_BRIGHT;
 			red = green = blue = 1;
@@ -141,45 +170,7 @@ public final class FluidSpray {
 			green = Mth.lerp(TINTED, 1, (water >> 8 & 255) / 255F);
 			blue = Mth.lerp(TINTED, 1, (water & 255) / 255F);
 		}
-		return true;
-	}
-
-	/** So many, of which what is less than one is one for that much of the time. */
-	private static int count(double many) {
-		return Mth.floor(many + random.nextDouble());
-	}
-
-	private static double jitter() {
-		return (random.nextDouble() - 0.5) * 0.04;
-	}
-
-	private static TextureAtlasSprite sprite(ResourceLocation[] names, ResourceLocation otherwise) {
-		TextureAtlasSprite sprite = sheet.getSprite(names[random.nextInt(names.length)]);
-		return sprite.contents().name().equals(MissingTextureAtlasSprite.getLocation()) ? sheet.getSprite(otherwise) : sprite;
-	}
-
-	private static void drop(double x, double y, double z, double xd, double yd, double zd, double floor) {
-		// Some of the water is white with air, and some of it is not.
-		float white = hot ? 1 : random.nextFloat();
-		Minecraft.getInstance().particleEngine.add(new Drop(level, x, y, z, xd, yd, zd, sprite(DROPS, DROP_ELSE), light, floor, hot, false,
-				Mth.lerp(white, red, 1), Mth.lerp(white, green, 1), Mth.lerp(white, blue, 1)));
-	}
-
-	private static void spark(double x, double y, double z, double xd, double yd, double zd, double floor) {
-		Minecraft.getInstance().particleEngine.add(new Drop(level, x, y, z, xd, yd, zd, sprite(DROPS, DROP_ELSE), light, floor, true, true, 1, 1, 1));
-	}
-
-	private static void foam(ResourceLocation[] names, double x, double y, double z, double xd, double zd, float size, float grows, float thick, int life) {
-		Minecraft.getInstance().particleEngine.add(new Foam(level, x, y + OVER + random.nextDouble() * OVER_MORE, z, xd, zd, sprite(names, MIST_ELSE), light, size, grows, thick,
-				hot ? SCAR_LIFE + random.nextInt(SCAR_LONGER) : life, hot, Mth.lerp(0.5F, red, 1), Mth.lerp(0.5F, green, 1), Mth.lerp(0.5F, blue, 1)));
-	}
-
-	/** A puff of mist, or over lava one of smoke, which is dark and thick, and goes up. */
-	private static void mist(double x, double y, double z, double xd, double yd, double zd, float size, float thick, int life) {
-		float shade = hot ? 0.12F + random.nextFloat() * 0.1F : 1;
-		Minecraft.getInstance().particleEngine.add(new Mist(level, x, y, z, xd, hot ? yd + SMOKE_RISES : yd, zd, sprite(MIST, MIST_ELSE), air, size,
-				hot ? thick * 1.6F : thick, hot ? life + MIST_LONGER : life,
-				hot ? shade : Mth.lerp(0.5F, red, 1), hot ? shade : Mth.lerp(0.5F, green, 1), hot ? shade : Mth.lerp(0.5F, blue, 1)));
+		return new Context(around, atlas, player.getRandom(), drops, foam, light, air, hot, red, green, blue);
 	}
 
 	/**
@@ -189,9 +180,11 @@ public final class FluidSpray {
 	 * there is only how they are seen to move, and what they throw is made out from that as well as it can be.
 	 */
 	public static void thrown(Player player, RiderState state, Surface surface, double x, double y, double z) {
-		if (!ready(player, surface, x, y, z)) {
+		Context ctx = ready(player, surface, x, y, z);
+		if (ctx == null) {
 			return;
 		}
+		RandomSource random = ctx.random();
 		float yaw = state.heading * Mth.DEG_TO_RAD;
 		double headX = -Mth.sin(yaw), headZ = Mth.cos(yaw), rightX = -headZ, rightZ = headX;
 		double speed = Math.min(FAST, state.speed), fast = Math.max(0, speed - SLOW);
@@ -204,50 +197,50 @@ public final class FluidSpray {
 		double pushed = state.braking ? 1.5 : 1;
 
 		// Off the tips, which part it: up and out to either side, and on with the skier, who leaves it behind all the same.
-		for (int i = count(Math.min(BOW_MOST, fast * 9 * pushed) * drops); i > 0; i--) {
+		for (int i = ctx.count(Math.min(BOW_MOST, fast * 9 * pushed) * ctx.drops()); i > 0; i--) {
 			double side = random.nextBoolean() ? 1 : -1;
 			double along = random.nextDouble() * 1.1 - 0.3, off = side * (0.18 + random.nextDouble() * 0.12);
 			double far = side * (0.04 + speed * (0.08 + random.nextDouble() * 0.16)), on = speed * (0.35 + random.nextDouble() * 0.35) * pushed;
-			drop(x + headX * along + rightX * off, y + 0.03 + random.nextDouble() * 0.06, z + headZ * along + rightZ * off,
-					rightX * far + headX * on + jitter(), 0.05 + speed * (0.06 + random.nextDouble() * 0.14), rightZ * far + headZ * on + jitter(), y);
+			ctx.drop(x + headX * along + rightX * off, y + 0.03 + random.nextDouble() * 0.06, z + headZ * along + rightZ * off,
+					rightX * far + headX * on + ctx.jitter(), 0.05 + speed * (0.06 + random.nextDouble() * 0.14), rightZ * far + headZ * on + ctx.jitter(), y);
 		}
 		// Behind the tails, where it closes again and stands up: the faster the higher.
-		for (int i = count(Math.min(TAIL_MOST, fast * 8) * drops); i > 0; i--) {
+		for (int i = ctx.count(Math.min(TAIL_MOST, fast * 8) * ctx.drops()); i > 0; i--) {
 			double along = -0.6 - random.nextDouble() * 0.4, off = (random.nextDouble() - 0.5) * 0.36;
 			double far = (random.nextDouble() - 0.5) * 0.06, on = speed * (0.1 + random.nextDouble() * 0.3);
-			drop(x + headX * along + rightX * off, y + 0.03 + random.nextDouble() * 0.06, z + headZ * along + rightZ * off,
-					rightX * far + headX * on + jitter(), 0.1 + speed * (0.14 + random.nextDouble() * 0.22), rightZ * far + headZ * on + jitter(), y);
+			ctx.drop(x + headX * along + rightX * off, y + 0.03 + random.nextDouble() * 0.06, z + headZ * along + rightZ * off,
+					rightX * far + headX * on + ctx.jitter(), 0.1 + speed * (0.14 + random.nextDouble() * 0.22), rightZ * far + headZ * on + ctx.jitter(), y);
 		}
 		// Off the edge of skis that are turned or slid on, all along them: as fast as they slip, and the faster the higher.
 		double push = Mth.clamp(slip, 0.05 + Math.abs(state.turn) / 14 * speed * 0.1, THROWN_MOST);
-		for (int i = count(Math.min(SIDE_MOST, carve * 3) * drops); i > 0; i--) {
+		for (int i = ctx.count(Math.min(SIDE_MOST, carve * 3) * ctx.drops()); i > 0; i--) {
 			double along = random.nextDouble() * 1.5 - 0.5, off = out * 0.2 + (random.nextDouble() - 0.5) * 0.25;
 			double far = out * (0.05 + push * (0.5 + random.nextDouble() * 0.8)), on = speed * random.nextDouble() * 0.3;
-			drop(x + headX * along + rightX * off, y + 0.03 + random.nextDouble() * 0.06, z + headZ * along + rightZ * off,
-					rightX * far + headX * on + jitter(), 0.08 + push * (0.35 + random.nextDouble() * 0.6), rightZ * far + headZ * on + jitter(), y);
+			ctx.drop(x + headX * along + rightX * off, y + 0.03 + random.nextDouble() * 0.06, z + headZ * along + rightZ * off,
+					rightX * far + headX * on + ctx.jitter(), 0.08 + push * (0.35 + random.nextDouble() * 0.6), rightZ * far + headZ * on + ctx.jitter(), y);
 		}
-		if (hot) {
+		if (ctx.hot()) {
 			// Sparks, which are too light to fall: they go up from where the skis were, and go out.
-			for (int i = count(Math.min(SPARKS_MOST, speed * 3) * drops); i > 0; i--) {
+			for (int i = ctx.count(Math.min(SPARKS_MOST, speed * 3) * ctx.drops()); i > 0; i--) {
 				double along = random.nextDouble() * 1.6 - 1, off = (random.nextDouble() - 0.5) * 0.7, on = speed * random.nextDouble() * 0.4;
-				spark(x + headX * along + rightX * off, y + 0.05 + random.nextDouble() * 0.3, z + headZ * along + rightZ * off,
-						headX * on + jitter() * 3, 0.04 + random.nextDouble() * 0.08, headZ * on + jitter() * 3, y);
+				ctx.spark(x + headX * along + rightX * off, y + 0.05 + random.nextDouble() * 0.3, z + headZ * along + rightZ * off,
+						headX * on + ctx.jitter() * 3, 0.04 + random.nextDouble() * 0.08, headZ * on + ctx.jitter() * 3, y);
 			}
 		}
 
 		// The foam of it, which is left where the tails were, and goes out to either side from there: a wake, as a boat has.
-		for (int i = count(Math.min(FOAM_MOST, 0.6 + speed) * foam); i > 0; i--) {
+		for (int i = ctx.count(Math.min(FOAM_MOST, 0.6 + speed) * ctx.foam()); i > 0; i--) {
 			double side = random.nextBoolean() ? 1 : -1;
 			double along = -0.3 - random.nextDouble() * 0.5, off = side * (0.2 + random.nextDouble() * 0.15);
 			double far = side * (0.025 + speed * 0.035) + out * Math.min(0.05, carve * 0.01), on = speed * 0.12;
-			foam(FOAM, x + headX * along + rightX * off, y, z + headZ * along + rightZ * off, rightX * far + headX * on, rightZ * far + headZ * on,
+			ctx.foam(FOAM, x + headX * along + rightX * off, y, z + headZ * along + rightZ * off, rightX * far + headX * on, rightZ * far + headZ * on,
 					(float) (0.45 + speed * 0.3 + random.nextDouble() * 0.2), FOAM_GROWS, 0.55F + random.nextFloat() * 0.25F, FOAM_LIFE + random.nextInt(FOAM_LONGER));
 		}
 		// And the finest of it, which hangs where the plume was.
-		for (int i = count(Math.min(MIST_MOST, fast * 0.5 + carve * 0.05) * foam); i > 0; i--) {
+		for (int i = ctx.count(Math.min(MIST_MOST, fast * 0.5 + carve * 0.05) * ctx.foam()); i > 0; i--) {
 			double along = -0.5 - random.nextDouble() * 0.6, off = (random.nextDouble() - 0.5) * 0.5, on = speed * (0.15 + random.nextDouble() * 0.15);
-			mist(x + headX * along + rightX * off, y + 0.25 + random.nextDouble() * 0.35, z + headZ * along + rightZ * off,
-					headX * on + jitter(), 0.015 + random.nextDouble() * 0.02, headZ * on + jitter(),
+			ctx.mist(x + headX * along + rightX * off, y + 0.25 + random.nextDouble() * 0.35, z + headZ * along + rightZ * off,
+					headX * on + ctx.jitter(), 0.015 + random.nextDouble() * 0.02, headZ * on + ctx.jitter(),
 					(float) (0.35 + speed * 0.3 + random.nextDouble() * 0.12), 0.22F + random.nextFloat() * 0.1F, MIST_LIFE + random.nextInt(MIST_LONGER));
 		}
 	}
@@ -259,32 +252,34 @@ public final class FluidSpray {
 	 * @param hard how hard they came down, from 0 to 1
 	 */
 	public static void landed(Player player, RiderState state, Surface surface, double x, double y, double z, float hard) {
-		if (!ready(player, surface, x, y, z)) {
+		Context ctx = ready(player, surface, x, y, z);
+		if (ctx == null) {
 			return;
 		}
+		RandomSource random = ctx.random();
 		float yaw = state.heading * Mth.DEG_TO_RAD;
 		double onX = -Mth.sin(yaw) * Math.min(FAST, state.speed) * 0.5, onZ = Mth.cos(yaw) * Math.min(FAST, state.speed) * 0.5;
-		for (int i = count((10 + hard * 30) * drops); i > 0; i--) {
+		for (int i = ctx.count((10 + hard * 30) * ctx.drops()); i > 0; i--) {
 			double angle = random.nextDouble() * Math.PI * 2, out = 0.06 + random.nextDouble() * 0.2 * (0.5 + hard);
-			drop(x + Math.cos(angle) * 0.4, y + 0.05, z + Math.sin(angle) * 0.4,
+			ctx.drop(x + Math.cos(angle) * 0.4, y + 0.05, z + Math.sin(angle) * 0.4,
 					Math.cos(angle) * out + onX, 0.12 + random.nextDouble() * (0.12 + 0.3 * hard), Math.sin(angle) * out + onZ, y);
 		}
-		for (int i = count((4 + hard * 6) * foam); i > 0; i--) {
+		for (int i = ctx.count((4 + hard * 6) * ctx.foam()); i > 0; i--) {
 			double angle = random.nextDouble() * Math.PI * 2, out = 0.04 + random.nextDouble() * 0.05 * (0.5 + hard);
-			foam(FOAM, x + Math.cos(angle) * 0.5, y, z + Math.sin(angle) * 0.5, Math.cos(angle) * out + onX * 0.3, Math.sin(angle) * out + onZ * 0.3,
+			ctx.foam(FOAM, x + Math.cos(angle) * 0.5, y, z + Math.sin(angle) * 0.5, Math.cos(angle) * out + onX * 0.3, Math.sin(angle) * out + onZ * 0.3,
 					0.5F + hard * 0.4F + random.nextFloat() * 0.2F, FOAM_GROWS, 0.6F + random.nextFloat() * 0.2F, FOAM_LIFE + random.nextInt(FOAM_LONGER));
 		}
-		foam(RIPPLE, x, y, z, onX * 0.3, onZ * 0.3, 1 + hard, RING_GROWS, 0.8F, FOAM_LIFE + FOAM_LONGER);
-		for (int i = count((2 + hard * 4) * foam); i > 0; i--) {
+		ctx.foam(RIPPLE, x, y, z, onX * 0.3, onZ * 0.3, 1 + hard, RING_GROWS, 0.8F, FOAM_LIFE + FOAM_LONGER);
+		for (int i = ctx.count((2 + hard * 4) * ctx.foam()); i > 0; i--) {
 			double angle = random.nextDouble() * Math.PI * 2, out = 0.05 + random.nextDouble() * 0.1 * (0.5 + hard);
-			mist(x + Math.cos(angle) * 0.4, y + 0.25 + random.nextDouble() * 0.3, z + Math.sin(angle) * 0.4,
+			ctx.mist(x + Math.cos(angle) * 0.4, y + 0.25 + random.nextDouble() * 0.3, z + Math.sin(angle) * 0.4,
 					Math.cos(angle) * out + onX * 0.6, 0.02 + random.nextDouble() * 0.04, Math.sin(angle) * out + onZ * 0.6,
 					0.4F + hard * 0.35F + random.nextFloat() * 0.1F, 0.25F + random.nextFloat() * 0.1F, MIST_LIFE + random.nextInt(MIST_LONGER));
 		}
-		if (hot) {
+		if (ctx.hot()) {
 			// The lava spits, as it does of itself: which is the game's own to show, and as much of it as the player wants.
-			for (int i = count((1 + hard * 3) * drops); i > 0; i--) {
-				level.addParticle(ParticleTypes.LAVA, x + (random.nextDouble() - 0.5) * 0.8, y + 0.1, z + (random.nextDouble() - 0.5) * 0.8, 0, 0, 0);
+			for (int i = ctx.count((1 + hard * 3) * ctx.drops()); i > 0; i--) {
+				ctx.level().addParticle(ParticleTypes.LAVA, x + (random.nextDouble() - 0.5) * 0.8, y + 0.1, z + (random.nextDouble() - 0.5) * 0.8, 0, 0, 0);
 			}
 		}
 	}

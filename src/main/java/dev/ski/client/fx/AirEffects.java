@@ -81,6 +81,13 @@ public final class AirEffects {
 	private AirEffects() {
 	}
 
+	/** Clears per-session state when disconnecting from a world. */
+	public static void reset() {
+		near[0] = near[1] = false;
+		quiet[0] = quiet[1] = 0;
+		snowy = false;
+	}
+
 	/** Called at the end of each tick of the player of this client, who is skiing. */
 	public static void tick(Player player, RiderState state) {
 		if (!(player.level() instanceof ClientLevel level)) {

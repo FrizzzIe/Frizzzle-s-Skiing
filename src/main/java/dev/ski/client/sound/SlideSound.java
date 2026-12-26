@@ -61,6 +61,11 @@ public class SlideSound extends AbstractTickableSoundInstance {
 		this.z = player.getZ();
 	}
 
+	/** Clears tracked player sound instances on disconnect so old levels can be collected. */
+	public static void reset() {
+		GOING.clear();
+	}
+
 	/** Sees to it that a skier is heard on the ground that they are on, if it has a sound. */
 	public static void on(Player player, Surface surface) {
 		int ground = ModSounds.ground(surface);

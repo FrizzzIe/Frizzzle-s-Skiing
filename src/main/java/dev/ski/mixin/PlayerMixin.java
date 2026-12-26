@@ -22,7 +22,7 @@ import net.minecraft.world.phys.Vec3;
 @Mixin(Player.class)
 public abstract class PlayerMixin extends LivingEntity implements RiderHolder {
 	@Unique
-	private final RiderState ski$state = new RiderState();
+	private RiderState ski$state;
 
 	private PlayerMixin(EntityType<? extends LivingEntity> type, Level level) {
 		super(type, level);
@@ -30,12 +30,15 @@ public abstract class PlayerMixin extends LivingEntity implements RiderHolder {
 
 	@Override
 	public RiderState ski$state() {
+		if (ski$state == null) {
+			ski$state = new RiderState(this.level().isClientSide);
+		}
 		return ski$state;
 	}
 
 	@Inject(method = "tick", at = @At("TAIL"))
 	private void ski$tick(CallbackInfo ci) {
-		ski$state.tick((Player) (Object) this);
+		ski$state().tick((Player) (Object) this);
 	}
 
 	@Inject(method = "travel", at = @At("HEAD"), cancellable = true)
@@ -55,12 +58,12 @@ public abstract class PlayerMixin extends LivingEntity implements RiderHolder {
 
 	@ModifyVariable(method = "causeFallDamage", at = @At("HEAD"), argsOnly = true, ordinal = 0)
 	private float ski$landOnSlope(float distance) {
-		return ski$state.fallDistance((Player) (Object) this, distance);
+		return ski$state().fallDistance((Player) (Object) this, distance);
 	}
 
 	@Inject(method = "playStepSound", at = @At("HEAD"), cancellable = true)
 	private void ski$noSteps(CallbackInfo ci) {
-		if (ski$state.skiing) {
+		if (ski$state().skiing) {
 			ci.cancel();
 		}
 	}
@@ -68,6 +71,6 @@ public abstract class PlayerMixin extends LivingEntity implements RiderHolder {
 	/** Crouching on skis is a tuck, not a way to keep off an edge. */
 	@ModifyReturnValue(method = "isStayingOnGroundSurface", at = @At("RETURN"))
 	private boolean ski$goOverEdges(boolean staying) {
-		return staying && !ski$state.skiing;
+		return staying && !ski$state().skiing;
 	}
 }

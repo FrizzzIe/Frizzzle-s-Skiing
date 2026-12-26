@@ -279,6 +279,66 @@ public final class Physics {
 	private Physics() {
 	}
 
+	/**
+	 * Updates the run's mechanical head ceiling and banks downhill energy into {@link RiderState#store},
+	 * shared between heightfield skiing ({@link #move}) and wall riding ({@link Wall#ride}).
+	 */
+	static void bankMomentum(RiderState state, double height, double came, double worth,
+			Surface surface, boolean back, double fall, double speed, double free, double slowed) {
+		double cameHead = height + worth * came * came / (2 * SLIDE);
+		if (came <= SPENT || cameHead > state.peak) {
+			state.peak = cameHead;
+		}
+		if (surface.skiable() && !surface.fluid() && !back && fall > 0 && speed > 0) {
+			double held = worth * (free * free - slowed * slowed) / 2;
+			double hill = worth * fall * speed;
+			double before = state.store;
+			state.store = Math.min(STORE_MOST, state.store + Forces.storeGain(hill, held));
+			state.storeGained = state.store - before;
+		}
+	}
+
+	/**
+	 * Pays back banked energy from {@link RiderState#store} for drag and climbing (capped by the run's
+	 * mechanical head) and decays remaining stored energy on slowing or standstill.
+	 *
+	 * @return the updated speed after momentum repayment
+	 */
+	static double spendMomentumBank(RiderState state, Surface surface, boolean back, double came, double fall,
+			double worth, double currentSpeed, double dragOwed, double climbOwed, double nextHeight, double climbKinetic) {
+		double owed = 0;
+		if (surface.skiable() && !surface.fluid() && !back && came > SPENT) {
+			double cappedClimb = climbOwed;
+			if (cappedClimb > 0) {
+				double allowed = Forces.climbAllowance(state.peak, nextHeight, climbKinetic);
+				cappedClimb = Math.min(cappedClimb, 2 * allowed / worth);
+			}
+			owed = Math.min(dragOwed + cappedClimb, Math.max(0, came * came - currentSpeed * currentSpeed));
+		}
+		double nextSpeed = currentSpeed;
+		if (owed > 0 && state.store > 0) {
+			double paid = Math.min(state.store, worth * owed / 2);
+			state.store -= paid;
+			state.storePaid = paid;
+			nextSpeed = Math.sqrt(currentSpeed * currentSpeed + 2 * paid / worth);
+		}
+		if (nextSpeed < came) {
+			state.store *= Forces.storeDecay(came, nextSpeed, surface.skiable() && !surface.fluid());
+		}
+		if (came <= SPENT && fall <= 0) {
+			state.store *= LET_GO;
+		}
+		return nextSpeed;
+	}
+
+	/** Combined downhill banking and drag/climb repayment for a single heightfield tick. */
+	static double stepMomentumBank(RiderState state, double height, double came, double worth,
+			Surface surface, boolean back, double fall, double speed, double free, double slowed,
+			double dragOwed, double climbOwed, double nextHeight, double climbKinetic) {
+		bankMomentum(state, height, came, worth, surface, back, fall, speed, free, slowed);
+		return spendMomentumBank(state, surface, back, came, fall, worth, slowed, dragOwed, climbOwed, nextHeight, climbKinetic);
+	}
+
 	static Penalties.SurfaceProfile surfaceProfile(Player player, RiderState state, Surface surface, double into) {
 		Level level = player.level();
 		double x = player.getX(), y = player.getY(), z = player.getZ();
@@ -588,43 +648,11 @@ public final class Physics {
 				double fall = (pullX * vx + pullZ * vz) / speed;
 				double slowed = Math.max(0, free - Math.min(Math.max(0, fall), (1 - REAL) * drag * free * free * free));
 				double tilt = (state.gradX * vx + state.gradZ * vz) / speed, worth = 1 + tilt * tilt;
-				double cameHead = state.height + worth * came * came / (2 * SLIDE);
-				if (came <= SPENT || cameHead > state.peak) {
-					state.peak = cameHead;
-				}
-				if (surface.skiable() && !surface.fluid() && !back && fall > 0) {
-					double held = worth * (free * free - slowed * slowed) / 2;
-					double hill = worth * fall * speed;
-					double before = state.store;
-					state.store = Math.min(STORE_MOST, state.store + Forces.storeGain(hill, held));
-					state.storeGained = state.store - before;
-				}
-				// What is had back of what was kept, for what the hill and the snow have taken in this tick, though
-				// never so much as to leave the skier faster than they came into it, nor higher than where they came from.
-				double owed = 0;
-				if (surface.skiable() && !surface.fluid() && !back && came > SPENT) {
-					double dragOwed = carved + Math.max(0, speed * speed - free * free);
-					double climbOwed = Math.max(0, came * came - pulled * pulled);
-					if (climbOwed > 0) {
-						double nextHeight = state.height + Math.max(0, tilt * speed);
-						double allowed = Forces.climbAllowance(state.peak, nextHeight, worth * pulled * pulled / 2);
-						climbOwed = Math.min(climbOwed, 2 * allowed / worth);
-					}
-					owed = Math.min(dragOwed + climbOwed, Math.max(0, came * came - slowed * slowed));
-				}
-				if (owed > 0 && state.store > 0) {
-					double paid = Math.min(state.store, worth * owed / 2);
-					state.store -= paid;
-					state.storePaid = paid;
-					slowed = Math.sqrt(slowed * slowed + 2 * paid / worth);
-				}
-				// Whatever else has slowed them takes of what is kept: gently on snow, and in full on water or rough ground.
-				if (slowed < came) {
-					state.store *= Forces.storeDecay(came, slowed, surface.skiable() && !surface.fluid());
-				}
-				if (came <= SPENT && fall <= 0) {
-					state.store *= LET_GO;
-				}
+				double dragOwed = carved + Math.max(0, speed * speed - free * free);
+				double climbOwed = Math.max(0, came * came - pulled * pulled);
+				double nextHeight = state.height + Math.max(0, tilt * speed);
+				slowed = stepMomentumBank(state, state.height, came, worth, surface, back, fall, speed, free, slowed,
+						dragOwed, climbOwed, nextHeight, worth * pulled * pulled / 2);
 				vx *= slowed / speed;
 				vz *= slowed / speed;
 			}

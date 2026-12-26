@@ -268,8 +268,9 @@ public final class RiderState {
 	private float lookedBy;
 	private int lookedIn;
 
-	/** What is drawn of the skier: by the client, which sees them. */
-	public final Shown shown = new Shown();
+	/** What is drawn of the skier: allocated only on the client so dedicated server players carry no animation rig. */
+	@Nullable
+	public Shown shown;
 	/** How the skier is turned, as of this tick and the one before, for what is drawn to turn between. */
 	final Quaternionf shownAttitude = new Quaternionf(), shownAttitudeO = new Quaternionf();
 	private float shownHeading, shownHeadingO;
@@ -291,6 +292,23 @@ public final class RiderState {
 	private CrashPhase toldCrashPhase = CrashPhase.NONE;
 	private float toldCrashDir = 1;
 	private int fallHandledUntil = -1, lastLandingImpactTick = -10, lastWallImpactTick = -10;
+
+	public RiderState() {
+		this(true);
+	}
+
+	public RiderState(boolean client) {
+		this.shown = client ? new Shown() : null;
+	}
+
+	/** Lazily ensures the client animation rig exists when accessed on the client side. */
+	public Shown shown() {
+		Shown s = shown;
+		if (s == null) {
+			shown = s = new Shown();
+		}
+		return s;
+	}
 
 	/** Whether the skier rides a wall, as the client that moves them has it. */
 	public boolean onWall() {
@@ -454,8 +472,9 @@ public final class RiderState {
 
 		if (player.level().isClientSide) {
 			hit = impact;
-			shown.tick(this, player, y, moved, gradX * dx + gradZ * dz);
-			if (clientHook != null && (skiing || shown.amount > 0)) {
+			Shown s = shown();
+			s.tick(this, player, y, moved, gradX * dx + gradZ * dz);
+			if (clientHook != null && (skiing || s.amount > 0)) {
 				clientHook.accept(player, this);
 			}
 		}
@@ -551,7 +570,9 @@ public final class RiderState {
 		shownAttitudeO.rotateY(Mth.PI);
 		held = -held;
 		slide = -slide;
-		shown.turnAbout();
+		if (shown != null) {
+			shown.turnAbout();
+		}
 	}
 
 	/** @param switched whether they ride a board with their chest to the left of where it goes: see {@link #chest} */

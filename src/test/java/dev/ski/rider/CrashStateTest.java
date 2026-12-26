@@ -124,4 +124,16 @@ class CrashStateTest {
 		assertTrue(state.crashed);
 		assertEquals(Penalties.CrashCause.EDGE_CATCH, edgeCrash.cause());
 	}
+
+	@Test
+	void serverRiderStateSkipsClientAnimationRigUntilRequested() {
+		RiderState server = new RiderState(false);
+		assertNull(server.shown, "Dedicated server RiderState must not allocate client Shown rig");
+		assertDoesNotThrow(() -> server.turnAbout());
+		assertNotNull(server.shown(), "Lazy accessor constructs Shown on demand");
+		assertNotNull(server.shown);
+
+		RiderState client = new RiderState(true);
+		assertNotNull(client.shown);
+	}
 }

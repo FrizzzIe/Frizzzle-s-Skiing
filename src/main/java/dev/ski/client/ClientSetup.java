@@ -51,6 +51,8 @@ public final class ClientSetup {
 	}
 
 	public static void disconnected() {
+		RouteGuide.forget();
+		RiderClient.reset();
 		BoardTextures.clear();
 		MapHud.disconnect();
 	}

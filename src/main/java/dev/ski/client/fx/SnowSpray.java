@@ -79,14 +79,29 @@ public final class SnowSpray {
 	/** Where a grain is, to look at what is there: one of these does for all of them, which are moved one after another. */
 	private static final BlockPos.MutableBlockPos AT = new BlockPos.MutableBlockPos();
 
-	/** Set by {@link #ready} for what is thrown after it: the share of the grains and of the dust that there is to be, and what to make them with. */
-	private static double grains, dust;
-	@Nullable
-	private static ClientLevel level;
-	@Nullable
-	private static TextureAtlas sheet;
-	private static int light;
-	private static RandomSource random = RandomSource.create();
+	/** Per-call rendering context passed explicitly so no ClientLevel or TextureAtlas is ever pinned statically. */
+	private record Context(ClientLevel level, TextureAtlas sheet, RandomSource random, double grains, double dust, int light) {
+		int count(double many) {
+			return Mth.floor(many + random.nextDouble());
+		}
+
+		double jitter() {
+			return (random.nextDouble() - 0.5) * 0.03;
+		}
+
+		TextureAtlasSprite sprite(ResourceLocation[] names, ResourceLocation otherwise) {
+			TextureAtlasSprite sprite = sheet.getSprite(names[random.nextInt(names.length)]);
+			return sprite.contents().name().equals(MissingTextureAtlasSprite.getLocation()) ? sheet.getSprite(otherwise) : sprite;
+		}
+
+		void grain(double x, double y, double z, double xd, double yd, double zd, float size) {
+			Minecraft.getInstance().particleEngine.add(new Grain(level, x, y, z, xd, yd, zd, sprite(GRAINS, GRAIN_ELSE), light, size));
+		}
+
+		void dust(double x, double y, double z, double xd, double yd, double zd, float size, float thick, int life) {
+			Minecraft.getInstance().particleEngine.add(new Dust(level, x, y, z, xd, yd, zd, sprite(DUST, DUST_ELSE), light, size, thick, life));
+		}
+	}
 
 	private SnowSpray() {
 	}
@@ -112,47 +127,23 @@ public final class SnowSpray {
 	 * Looks at how much snow a skier is to be seen to throw, which is none if they are too far off, and at how
 	 * light it is where they are: snow that is thrown does not get far enough for that to be looked at again.
 	 */
-	private static boolean ready(Player player, double x, double y, double z) {
+	@Nullable
+	private static Context ready(Player player, double x, double y, double z) {
 		Minecraft minecraft = Minecraft.getInstance();
 		if (ClientConfig.snow <= 0 || !(player.level() instanceof ClientLevel around)
 				|| !(minecraft.getTextureManager().getTexture(TextureAtlas.LOCATION_PARTICLES) instanceof TextureAtlas atlas)) {
-			return false;
+			return null;
 		}
 		double share = share();
 		double far = Math.sqrt(minecraft.gameRenderer.getMainCamera().getPosition().distanceToSqr(x, y, z));
-		grains = share * Mth.clamp((GRAINS_SEEN - far) / (GRAINS_SEEN - NEAR), 0, 1);
-		dust = share * Mth.clamp((DUST_SEEN - far) / (DUST_SEEN - NEAR), 0, 1);
+		double grains = share * Mth.clamp((GRAINS_SEEN - far) / (GRAINS_SEEN - NEAR), 0, 1);
+		double dust = share * Mth.clamp((DUST_SEEN - far) / (DUST_SEEN - NEAR), 0, 1);
 		if (dust <= 0) {
-			return false;
+			return null;
 		}
-		level = around;
-		sheet = atlas;
-		random = player.getRandom();
 		// Where the skier's middle is, and not their feet, which may be in the snow.
-		light = LevelRenderer.getLightColor(around, player.blockPosition().above());
-		return true;
-	}
-
-	/** So many, of which what is less than one is one for that much of the time. */
-	private static int count(double many) {
-		return Mth.floor(many + random.nextDouble());
-	}
-
-	private static double jitter() {
-		return (random.nextDouble() - 0.5) * 0.03;
-	}
-
-	private static TextureAtlasSprite sprite(ResourceLocation[] names, ResourceLocation otherwise) {
-		TextureAtlasSprite sprite = sheet.getSprite(names[random.nextInt(names.length)]);
-		return sprite.contents().name().equals(MissingTextureAtlasSprite.getLocation()) ? sheet.getSprite(otherwise) : sprite;
-	}
-
-	private static void grain(double x, double y, double z, double xd, double yd, double zd, float size) {
-		Minecraft.getInstance().particleEngine.add(new Grain(level, x, y, z, xd, yd, zd, sprite(GRAINS, GRAIN_ELSE), light, size));
-	}
-
-	private static void dust(double x, double y, double z, double xd, double yd, double zd, float size, float thick, int life) {
-		Minecraft.getInstance().particleEngine.add(new Dust(level, x, y, z, xd, yd, zd, sprite(DUST, DUST_ELSE), light, size, thick, life));
+		int light = LevelRenderer.getLightColor(around, player.blockPosition().above());
+		return new Context(around, atlas, player.getRandom(), grains, dust, light);
 	}
 
 	/**
@@ -162,9 +153,11 @@ public final class SnowSpray {
 	 * there is only how they are seen to move, and what they throw is made out from that as well as it can be.
 	 */
 	public static void thrown(Player player, RiderState state, Surface surface, double x, double y, double z) {
-		if (!ready(player, x, y, z)) {
+		Context ctx = ready(player, x, y, z);
+		if (ctx == null) {
 			return;
 		}
+		RandomSource random = ctx.random();
 		boolean powder = surface == Surface.POWDER, ice = surface == Surface.ICE, board = state.gear == Gear.BOARD;
 		float yaw = state.heading * Mth.DEG_TO_RAD;
 		double headX = -Mth.sin(yaw), headZ = Mth.cos(yaw), rightX = -headZ, rightZ = headX;
@@ -184,30 +177,30 @@ public final class SnowSpray {
 		// slid on faster than snow is thrown has what is before it to take along, which is shovelled, and goes on
 		// ahead of it for as long as the air lets it: it is not left behind where it lay.
 		double push = Mth.clamp(slip, 0.05 + Math.abs(state.turn) / 14 * speed * 0.1, THROWN_MOST), shoved = Math.max(0, slip - push);
-		for (int i = count(Math.min(SIDE_MOST, carve * 2.5 * loose) * grains); i > 0; i--) {
+		for (int i = ctx.count(Math.min(SIDE_MOST, carve * 2.5 * loose) * ctx.grains()); i > 0; i--) {
 			// Skis reach further ahead of a skier than behind them, and a board as far either way.
 			double along = board ? (random.nextDouble() - 0.5) * 1.6 : random.nextDouble() * 1.5 - 0.5, off = out * 0.15 + (random.nextDouble() - 0.5) * 0.25;
 			double far = out * (push * (0.4 + random.nextDouble() * 0.7) + shoved * (0.6 + random.nextDouble() * 0.7)), on = speed * random.nextDouble() * 0.15;
-			grain(x + headX * along + rightX * off, y + 0.03 + random.nextDouble() * 0.08, z + headZ * along + rightZ * off,
-					rightX * far + headX * on + jitter(), 0.05 + push * (0.25 + random.nextDouble() * 0.5) + shoved * random.nextDouble() * 0.15,
-					rightZ * far + headZ * on + jitter(), size);
+			ctx.grain(x + headX * along + rightX * off, y + 0.03 + random.nextDouble() * 0.08, z + headZ * along + rightZ * off,
+					rightX * far + headX * on + ctx.jitter(), 0.05 + push * (0.25 + random.nextDouble() * 0.5) + shoved * random.nextDouble() * 0.15,
+					rightZ * far + headZ * on + ctx.jitter(), size);
 		}
 		// Off the two skis of a snowplough, which have their tips together and their tails apart: ahead, and out to either side.
-		for (int i = count(Math.min(AHEAD_MOST, plough * 2 * loose) * grains); i > 0; i--) {
+		for (int i = ctx.count(Math.min(AHEAD_MOST, plough * 2 * loose) * ctx.grains()); i > 0; i--) {
 			double side = random.nextBoolean() ? 1 : -1, back = random.nextDouble();
 			double along = 0.9 - 1.3 * back, off = side * (0.12 + 0.22 * back);
 			double far = side * speed * (0.15 + random.nextDouble() * 0.35), on = speed * (0.25 + random.nextDouble() * 0.3);
-			grain(x + headX * along + rightX * off, y + 0.03 + random.nextDouble() * 0.08, z + headZ * along + rightZ * off,
-					rightX * far + headX * on + jitter(), 0.05 + speed * (0.08 + random.nextDouble() * 0.25), rightZ * far + headZ * on + jitter(), size);
+			ctx.grain(x + headX * along + rightX * off, y + 0.03 + random.nextDouble() * 0.08, z + headZ * along + rightZ * off,
+					rightX * far + headX * on + ctx.jitter(), 0.05 + speed * (0.08 + random.nextDouble() * 0.25), rightZ * far + headZ * on + ctx.jitter(), size);
 		}
 		// And what skis only run through: in deep snow a wave of it to either side, on a piste next to nothing.
 		double spread = powder ? 0.15 : 0.05, carried = powder ? 0.4 : 0.15, high = powder ? 0.22 : 0.08;
-		for (int i = count(Math.min(RUN_MOST, powder ? speed * 5 : ice ? 0 : speed * 0.5) * grains); i > 0; i--) {
+		for (int i = ctx.count(Math.min(RUN_MOST, powder ? speed * 5 : ice ? 0 : speed * 0.5) * ctx.grains()); i > 0; i--) {
 			double side = random.nextBoolean() ? 1 : -1;
 			double along = random.nextDouble() * (powder ? 1.4 : 0.5) - 0.5, off = side * (0.1 + random.nextDouble() * 0.15);
 			double far = side * (0.02 + speed * random.nextDouble() * spread), on = speed * random.nextDouble() * carried;
-			grain(x + headX * along + rightX * off, y + 0.03 + random.nextDouble() * 0.08, z + headZ * along + rightZ * off,
-					rightX * far + headX * on + jitter(), 0.04 + speed * random.nextDouble() * high, rightZ * far + headZ * on + jitter(), size);
+			ctx.grain(x + headX * along + rightX * off, y + 0.03 + random.nextDouble() * 0.08, z + headZ * along + rightZ * off,
+					rightX * far + headX * on + ctx.jitter(), 0.04 + speed * random.nextDouble() * high, rightZ * far + headZ * on + ctx.jitter(), size);
 		}
 		if (ice) {
 			return;
@@ -216,26 +209,26 @@ public final class SnowSpray {
 		// The dust of it, which goes the same ways and not as far: of what is thrown, of what is pushed, and of what is run through.
 		double thrown = Math.min(0.5, carve * 0.25 * loose), pushed = Math.min(0.5, plough * 0.15 * loose);
 		double run = powder ? Math.min(0.5, speed * 0.6) : Math.max(0, speed - 0.3) * 0.2;
-		double less = dust * Math.min(1, DUST_MOST / (thrown + pushed + run + 1.0E-9));
-		for (int i = count(thrown * less); i > 0; i--) {
+		double less = ctx.dust() * Math.min(1, DUST_MOST / (thrown + pushed + run + 1.0E-9));
+		for (int i = ctx.count(thrown * less); i > 0; i--) {
 			double along = board ? (random.nextDouble() - 0.5) * 1.4 : random.nextDouble() * 1.2 - 0.4, off = out * (0.2 + random.nextDouble() * 0.2);
 			// What is shovelled rolls up before the edge, about as fast as that comes on.
 			double far = out * (push * (0.3 + random.nextDouble() * 0.3) + shoved * (0.9 + random.nextDouble() * 0.4));
-			dust(x + headX * along + rightX * off, y + 0.2 + random.nextDouble() * 0.2, z + headZ * along + rightZ * off,
-					rightX * far + jitter(), 0.02 + push * random.nextDouble() * 0.15 + shoved * random.nextDouble() * 0.08, rightZ * far + jitter(),
+			ctx.dust(x + headX * along + rightX * off, y + 0.2 + random.nextDouble() * 0.2, z + headZ * along + rightZ * off,
+					rightX * far + ctx.jitter(), 0.02 + push * random.nextDouble() * 0.15 + shoved * random.nextDouble() * 0.08, rightZ * far + ctx.jitter(),
 					(float) (0.28 + push * 0.6 + random.nextDouble() * 0.12), 0.4F + random.nextFloat() * 0.15F, DUST_LIFE + random.nextInt(DUST_LONGER));
 		}
-		for (int i = count(pushed * less); i > 0; i--) {
+		for (int i = ctx.count(pushed * less); i > 0; i--) {
 			double along = 0.2 + random.nextDouble() * 0.6, off = (random.nextDouble() - 0.5) * 0.6;
 			double far = Math.signum(off) * speed * random.nextDouble() * 0.2, on = speed * (0.25 + random.nextDouble() * 0.2);
-			dust(x + headX * along + rightX * off, y + 0.2 + random.nextDouble() * 0.2, z + headZ * along + rightZ * off,
-					rightX * far + headX * on + jitter(), 0.02 + speed * random.nextDouble() * 0.06, rightZ * far + headZ * on + jitter(),
+			ctx.dust(x + headX * along + rightX * off, y + 0.2 + random.nextDouble() * 0.2, z + headZ * along + rightZ * off,
+					rightX * far + headX * on + ctx.jitter(), 0.02 + speed * random.nextDouble() * 0.06, rightZ * far + headZ * on + ctx.jitter(),
 					(float) (0.28 + speed * 0.25 + random.nextDouble() * 0.12), 0.4F + random.nextFloat() * 0.15F, DUST_LIFE + random.nextInt(DUST_LONGER));
 		}
-		for (int i = count(run * less); i > 0; i--) {
+		for (int i = ctx.count(run * less); i > 0; i--) {
 			double along = -0.2 - random.nextDouble() * 0.5, off = (random.nextDouble() - 0.5) * (powder ? 0.7 : 0.4), on = speed * random.nextDouble() * (powder ? 0.3 : 0.15);
-			dust(x + headX * along + rightX * off, y + 0.15 + random.nextDouble() * (powder ? 0.35 : 0.15), z + headZ * along + rightZ * off,
-					headX * on + jitter(), 0.01 + random.nextDouble() * (powder ? 0.04 : 0.02), headZ * on + jitter(),
+			ctx.dust(x + headX * along + rightX * off, y + 0.15 + random.nextDouble() * (powder ? 0.35 : 0.15), z + headZ * along + rightZ * off,
+					headX * on + ctx.jitter(), 0.01 + random.nextDouble() * (powder ? 0.04 : 0.02), headZ * on + ctx.jitter(),
 					(float) ((powder ? 0.4 : 0.22) + speed * 0.12 + random.nextDouble() * 0.1), powder ? 0.4F + random.nextFloat() * 0.15F : 0.3F + random.nextFloat() * 0.1F,
 					powder ? DUST_LIFE_DEEP + random.nextInt(DUST_LONGER_DEEP) : DUST_LIFE + random.nextInt(DUST_LONGER));
 		}
@@ -247,20 +240,22 @@ public final class SnowSpray {
 	 * @param hard how hard they came down, from 0 to 1
 	 */
 	public static void landed(Player player, RiderState state, boolean powder, double x, double y, double z, float hard) {
-		if (!ready(player, x, y, z)) {
+		Context ctx = ready(player, x, y, z);
+		if (ctx == null) {
 			return;
 		}
+		RandomSource random = ctx.random();
 		float yaw = state.heading * Mth.DEG_TO_RAD;
 		double onX = -Mth.sin(yaw) * Math.min(FAST, state.speed) * 0.5, onZ = Mth.cos(yaw) * Math.min(FAST, state.speed) * 0.5;
 		double loose = powder ? 1.4 : 1;
-		for (int i = count((6 + hard * 22) * loose * grains); i > 0; i--) {
+		for (int i = ctx.count((6 + hard * 22) * loose * ctx.grains()); i > 0; i--) {
 			double angle = random.nextDouble() * Math.PI * 2, out = 0.05 + random.nextDouble() * 0.15 * (0.5 + hard);
-			grain(x + Math.cos(angle) * 0.4, y + 0.08, z + Math.sin(angle) * 0.4,
+			ctx.grain(x + Math.cos(angle) * 0.4, y + 0.08, z + Math.sin(angle) * 0.4,
 					Math.cos(angle) * out + onX, 0.05 + random.nextDouble() * (0.08 + 0.12 * hard), Math.sin(angle) * out + onZ, 1);
 		}
-		for (int i = count((2 + hard * 4) * loose * dust); i > 0; i--) {
+		for (int i = ctx.count((2 + hard * 4) * loose * ctx.dust()); i > 0; i--) {
 			double angle = random.nextDouble() * Math.PI * 2, out = 0.05 + random.nextDouble() * 0.1 * (0.5 + hard);
-			dust(x + Math.cos(angle) * 0.4, y + 0.2 + random.nextDouble() * 0.2, z + Math.sin(angle) * 0.4,
+			ctx.dust(x + Math.cos(angle) * 0.4, y + 0.2 + random.nextDouble() * 0.2, z + Math.sin(angle) * 0.4,
 					Math.cos(angle) * out + onX * 0.6, 0.02 + random.nextDouble() * 0.03, Math.sin(angle) * out + onZ * 0.6,
 					0.35F + hard * 0.3F + random.nextFloat() * 0.1F, 0.4F + random.nextFloat() * 0.15F, DUST_LIFE + random.nextInt(DUST_LONGER));
 		}

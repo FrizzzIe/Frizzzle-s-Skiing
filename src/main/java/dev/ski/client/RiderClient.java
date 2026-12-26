@@ -84,6 +84,20 @@ public final class RiderClient {
 		RiderState.clientHook = RiderClient::tick;
 	}
 
+	/** Releases per-session references (player state and sounds) on disconnect. */
+	public static void reset() {
+		told.identity();
+		toldBy = null;
+		toldChest = 0;
+		toldCrash = 0;
+		toldGrab = null;
+		wind = null;
+		SlideSound.reset();
+		WindSound.reset();
+		Tracks.reset();
+		AirEffects.reset();
+	}
+
 	/** Called each tick for the player of this client, before they are moved. */
 	public static void keys(Player player) {
 		while (STOW.consumeClick()) {

@@ -54,6 +54,11 @@ public class WindSound extends AbstractTickableSoundInstance {
 		gust = Math.max(gust, Mth.clamp(hard, 0, 1));
 	}
 
+	/** Resets transient wind gust state on disconnect. */
+	public static void reset() {
+		gust = 0;
+	}
+
 	@Override
 	public boolean canStartSilent() {
 		return true;
