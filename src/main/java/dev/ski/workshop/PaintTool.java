@@ -125,7 +125,7 @@ public final class PaintTool extends Item {
 
 	@Override
 	public void releaseUsing(ItemStack stack, Level level, LivingEntity entity, int remaining) {
-		TRAILS.remove(entity);
+		if (!level.isClientSide) TRAILS.remove(entity);
 	}
 
 	@Override

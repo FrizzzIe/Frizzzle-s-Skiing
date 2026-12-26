@@ -62,7 +62,6 @@ final class Editor {
 	static final int UNDO_LIMIT = 60, RECENT = 8;
 
 	BoardDesign design, baseline;
-	private byte[] saved;
 	final boolean board;
 	int surface, layer;
 	Mode mode = Mode.BRUSH, previous = Mode.BRUSH;
@@ -73,7 +72,7 @@ final class Editor {
 	boolean mirrorX, mirrorY;
 	String stencil = "star", text = "SKI";
 	int selLayer = -1, selMark = -1;
-	final ArrayDeque<byte[]> undo = new ArrayDeque<>(), redo = new ArrayDeque<>();
+	final ArrayDeque<BoardDesign> undo = new ArrayDeque<>(), redo = new ArrayDeque<>();
 	private String coalesce;
 	boolean dirty;
 	/** Bumped on every document change, so the screen knows when to repaint. */
@@ -82,7 +81,7 @@ final class Editor {
 	Consumer<String> notice = s -> {};
 	IntFunction<String> layerName = Integer::toString;
 
-	private byte[] liveBefore;
+	private BoardDesign liveBefore;
 	private int liveLayer = -1, liveMark = -1;
 	private Mark liveOrigin;
 	private int anchorX, anchorY;
@@ -91,21 +90,12 @@ final class Editor {
 		this.design = design;
 		this.baseline = baseline;
 		this.board = board;
-		saved = bytes(baseline);
 		for (Mode m : Mode.values()) {
 			sizes.put(m, m.size);
 			opacities.put(m, m.opacity);
 		}
 		ensureLayer();
-		dirty = !Arrays.equals(bytes(design), saved);
-	}
-
-	private static byte[] bytes(BoardDesign d) {
-		try {
-			return d.encode();
-		} catch (IOException ex) {
-			return null;
-		}
+		dirty = !design.sameAs(baseline);
 	}
 
 	// ---- layers and surfaces ----
@@ -368,20 +358,21 @@ final class Editor {
 
 	private boolean begin() {
 		if (design == null || live()) return false;
-		liveBefore = bytes(design);
+		liveBefore = design.copy();
 		coalesce = null;
-		return liveBefore != null;
+		return true;
 	}
 
 	private void end() {
 		if (!live()) return;
-		byte[] before = liveBefore;
+		BoardDesign before = liveBefore;
 		liveBefore = null;
 		try {
-			byte[] after = design.encode();
-			if (!Arrays.equals(before, after)) {
+			design.validate();
+			if (design.points() > 8192) design.encode();
+			if (!design.sameAs(before)) {
 				push(before);
-				touched(after);
+				touched();
 			}
 		} catch (IOException | IllegalArgumentException ex) {
 			restore(before);
@@ -648,15 +639,16 @@ final class Editor {
 	 */
 	boolean edit(String key, Runnable change) {
 		if (design == null || live()) return false;
-		byte[] before = bytes(design);
-		if (before == null) return false;
+		BoardDesign before = design.copy();
 		try {
 			change.run();
-			byte[] after = design.encode();
-			if (Arrays.equals(before, after)) return true;
-			if (key == null || !key.equals(coalesce)) push(before);
+			design.validate();
+			boolean merging = key != null && key.equals(coalesce);
+			if (!merging && design.points() > 8192) design.encode();
+			if (design.sameAs(before)) return true;
+			if (!merging) push(before);
 			coalesce = key;
-			touched(after);
+			touched();
 			return true;
 		} catch (IllegalStateException | IllegalArgumentException | IOException ex) {
 			restore(before);
@@ -670,22 +662,19 @@ final class Editor {
 		coalesce = null;
 	}
 
-	private void push(byte[] before) {
+	private void push(BoardDesign before) {
 		undo.addLast(before);
 		while (undo.size() > UNDO_LIMIT) undo.removeFirst();
 		redo.clear();
 	}
 
-	private void touched(byte[] now) {
-		dirty = !Arrays.equals(now, saved);
+	private void touched() {
+		dirty = !design.sameAs(baseline);
 		version++;
 	}
 
-	private void restore(byte[] data) {
-		try {
-			design = BoardDesign.decode(data);
-		} catch (IOException ignored) {
-		}
+	private void restore(BoardDesign snapshot) {
+		design = snapshot.copy();
 		ensureLayer();
 		if (selected() == null) deselect();
 		version++;
@@ -707,16 +696,14 @@ final class Editor {
 		history(redo, undo);
 	}
 
-	private void history(Deque<byte[]> from, Deque<byte[]> to) {
+	private void history(Deque<BoardDesign> from, Deque<BoardDesign> to) {
 		if (live() || from.isEmpty()) return;
-		byte[] now = bytes(design);
-		if (now == null) return;
-		to.addLast(now);
-		byte[] then = from.removeLast();
+		to.addLast(design.copy());
+		BoardDesign then = from.removeLast();
 		coalesce = null;
 		deselect();
 		restore(then);
-		touched(then);
+		touched();
 	}
 
 	int cost() {
@@ -727,7 +714,6 @@ final class Editor {
 	void saved(String author) {
 		design.author = author;
 		baseline = design.copy();
-		saved = bytes(baseline);
 		dirty = false;
 		version++;
 	}

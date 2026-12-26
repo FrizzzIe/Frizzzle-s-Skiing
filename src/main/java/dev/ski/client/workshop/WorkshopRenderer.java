@@ -10,7 +10,9 @@ import dev.ski.rider.GearItem;
 import dev.ski.workshop.WorkshopBlock;
 import dev.ski.workshop.WorkshopEntity;
 import net.minecraft.client.renderer.MultiBufferSource;
+import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.blockentity.*;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
 
 public final class WorkshopRenderer implements BlockEntityRenderer<WorkshopEntity> {
@@ -68,6 +70,37 @@ public final class WorkshopRenderer implements BlockEntityRenderer<WorkshopEntit
 						hideBindings);
 				pose.popPose();
 			}
+	}
+
+	public static void renderBoard(
+			boolean board,
+			ResourceLocation primaryTexture,
+			ResourceLocation secondaryTexture,
+			PoseStack pose,
+			MultiBufferSource buffers,
+			int light,
+			boolean hideBindings) {
+		if (board) {
+			GearModel.renderLooseBoard(
+					pose,
+					buffers.getBuffer(RenderType.entityCutoutNoCull(primaryTexture)),
+					light,
+					true,
+					hideBindings);
+		} else {
+			for (int side = 0; side < 2; side++) {
+				pose.pushPose();
+				pose.translate(side == 0 ? -0.15 : 0.15, 0, 0);
+				ResourceLocation tex = side == 0 ? primaryTexture : secondaryTexture;
+				GearModel.renderLooseSki(
+						pose,
+						buffers.getBuffer(RenderType.entityCutoutNoCull(tex)),
+						light,
+						true,
+						hideBindings);
+				pose.popPose();
+			}
+		}
 	}
 
 	@Override

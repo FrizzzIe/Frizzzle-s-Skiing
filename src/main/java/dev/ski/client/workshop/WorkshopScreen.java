@@ -33,6 +33,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.FormattedCharSequence;
+import net.minecraft.util.Mth;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -56,6 +57,12 @@ public final class WorkshopScreen extends AbstractContainerScreen<WorkshopMenu> 
 		0xffa776e6, 0xffe981b4, 0xff804e36, 0xffa5aeb7, 0xff294b6a, 0xff19745e, 0xff593552, 0xff000000
 	};
 	private static final ResourceLocation ICONS = Ski.id("textures/gui/workshop_icons.png");
+	private static final ResourceLocation CANVAS_LOC = Ski.id("dynamic/workshop_canvas");
+	private static final ResourceLocation GHOST_LOC = Ski.id("dynamic/workshop_ghost");
+	private static final ResourceLocation STENCIL_LOC = Ski.id("dynamic/workshop_stencils");
+	private static final ResourceLocation[] PREVIEW_LOCS = {
+		Ski.id("dynamic/workshop_preview_0"), Ski.id("dynamic/workshop_preview_1")
+	};
 	private static final int BAR = 0xff17252f,
 			PANEL = 0xff14212a,
 			CANVAS = 0xff22343f,
@@ -98,13 +105,14 @@ public final class WorkshopScreen extends AbstractContainerScreen<WorkshopMenu> 
 
 	Editor editor;
 	ItemStack source = ItemStack.EMPTY;
-	private ItemStack preview = ItemStack.EMPTY;
 	private boolean board, pending;
 	int revision;
 	private int ticks, pendingAt, draftAt, draftVersion = -1;
 	private int renderedVersion = -1, renderedSurface = -1;
 	private int[] pixels = new int[BoardDesign.WIDTH * BoardDesign.HEIGHT];
+	private final int[][] surfaceCache = new int[4][];
 	private DynamicTexture canvasTexture, ghostTexture, stencilTexture;
+	private final DynamicTexture[] previewTextures = new DynamicTexture[2];
 	private ResourceLocation canvasLocation, ghostLocation, stencilLocation;
 	private String ghostKey = "";
 
@@ -333,8 +341,16 @@ public final class WorkshopScreen extends AbstractContainerScreen<WorkshopMenu> 
 	@Override
 	public void removed() {
 		if (editor != null && editor.dirty) WorkshopClient.saveDraft(source, revision, editor.design);
+		var manager = minecraft.getTextureManager();
 		for (ResourceLocation l : new ResourceLocation[] {canvasLocation, ghostLocation, stencilLocation})
-			if (l != null) minecraft.getTextureManager().release(l);
+			if (l != null) manager.release(l);
+		for (int i = 0; i < previewTextures.length; i++) {
+			if (previewTextures[i] != null) {
+				manager.release(PREVIEW_LOCS[i]);
+				previewTextures[i] = null;
+			}
+		}
+		Arrays.fill(surfaceCache, null);
 		canvasLocation = ghostLocation = stencilLocation = null;
 		canvasTexture = ghostTexture = stencilTexture = null;
 		super.removed();
@@ -362,20 +378,66 @@ public final class WorkshopScreen extends AbstractContainerScreen<WorkshopMenu> 
 	private void refresh() {
 		if (editor.version == renderedVersion && editor.surface == renderedSurface && canvasTexture != null)
 			return;
-		pixels = BoardRaster.render(editor.design, editor.surface, board);
+		boolean versionChanged = editor.version != renderedVersion;
+		int active = editor.surface;
+		if (versionChanged || surfaceCache[active] == null) {
+			pixels = BoardRaster.render(editor.design, active, board);
+			surfaceCache[active] = pixels;
+		} else {
+			pixels = surfaceCache[active];
+		}
 		if (canvasTexture == null) {
 			canvasTexture = new DynamicTexture(BoardDesign.WIDTH, BoardDesign.HEIGHT, false);
-			canvasLocation = minecraft.getTextureManager().register("ski_workshop_canvas", canvasTexture);
+			canvasLocation = CANVAS_LOC;
+			minecraft.getTextureManager().register(canvasLocation, canvasTexture);
 		}
 		upload(canvasTexture, pixels);
-		preview = source.copy();
-		try {
-			DesignData.write(preview, editor.design);
-		} catch (IOException ex) {
-			error("capacity");
-		}
+		refreshPreview(versionChanged);
 		renderedVersion = editor.version;
-		renderedSurface = editor.surface;
+		renderedSurface = active;
+	}
+
+	/**
+	 * Updates the live 3D preview {@link DynamicTexture}s in-place directly from the active canvas
+	 * pixels, completely avoiding per-frame ItemStack GZIP encoding and {@link BoardTextures} churn.
+	 */
+	private void refreshPreview(boolean versionChanged) {
+		int sides = board ? 1 : 2;
+		boolean activeOnly =
+				versionChanged
+						&& (editor.stroking() || editor.grabbing() || drag == Drag.SLIDER)
+						&& previewTextures[0] != null
+						&& (board || previewTextures[1] != null);
+		int activeSide = board ? 0 : editor.surface >> 1;
+		for (int side = 0; side < sides; side++) {
+			boolean first = previewTextures[side] == null;
+			if (!first && !versionChanged) continue;
+			if (activeOnly && side != activeSide) continue;
+			int topSurf = board ? 0 : side * 2;
+			int botSurf = topSurf + 1;
+			if (surfaceCache[topSurf] == null || (!activeOnly && topSurf != editor.surface && versionChanged)) {
+				surfaceCache[topSurf] = BoardRaster.render(editor.design, topSurf, board);
+			}
+			if (surfaceCache[botSurf] == null || (!activeOnly && botSurf != editor.surface && versionChanged)) {
+				surfaceCache[botSurf] = BoardRaster.render(editor.design, botSurf, board);
+			}
+			if (first) {
+				previewTextures[side] = new DynamicTexture(BoardTextures.WIDTH, BoardTextures.HEIGHT, false);
+				minecraft.getTextureManager().register(PREVIEW_LOCS[side], previewTextures[side]);
+			}
+			try {
+				BoardTextures.composeAtlas(
+						previewTextures[side].getPixels(),
+						editor.design,
+						board,
+						side,
+						surfaceCache[topSurf],
+						surfaceCache[botSurf]);
+				previewTextures[side].upload();
+			} catch (IOException ex) {
+				Ski.LOGGER.warn("Failed to compose workshop preview atlas", ex);
+			}
+		}
 	}
 
 	private static void upload(DynamicTexture texture, int[] argb) {
@@ -398,7 +460,8 @@ public final class WorkshopScreen extends AbstractContainerScreen<WorkshopMenu> 
 					image.setPixelRGBA(i * 16 + x, y, on ? 0xffffffff : 0);
 				}
 		stencilTexture.upload();
-		stencilLocation = minecraft.getTextureManager().register("ski_workshop_stencils", stencilTexture);
+		stencilLocation = STENCIL_LOC;
+		minecraft.getTextureManager().register(stencilLocation, stencilTexture);
 	}
 
 	/** Renders the text or stencil the next click would place, so it can be seen before committing. */
@@ -418,7 +481,8 @@ public final class WorkshopScreen extends AbstractContainerScreen<WorkshopMenu> 
 			int[] argb = BoardRaster.render(Editor.sample(all, editor.surface, 0), editor.surface, board);
 			if (ghostTexture == null) {
 				ghostTexture = new DynamicTexture(BoardDesign.WIDTH, BoardDesign.HEIGHT, true);
-				ghostLocation = minecraft.getTextureManager().register("ski_workshop_ghost", ghostTexture);
+				ghostLocation = GHOST_LOC;
+				minecraft.getTextureManager().register(ghostLocation, ghostTexture);
 			}
 			upload(ghostTexture, argb);
 			ghostKey = key;
@@ -1089,7 +1153,16 @@ public final class WorkshopScreen extends AbstractContainerScreen<WorkshopMenu> 
 		g.pose().mulPose(Axis.XP.rotationDegrees(-65));
 		g.pose().mulPose(Axis.YP.rotationDegrees((float) yaw));
 		if (editor.surface % 2 == 1) g.pose().mulPose(Axis.ZP.rotationDegrees(180));
-		WorkshopRenderer.renderBoard(preview, g.pose(), g.bufferSource(), 0xf000f0, hideBindings);
+		if (previewTextures[0] != null) {
+			WorkshopRenderer.renderBoard(
+					board,
+					PREVIEW_LOCS[0],
+					board ? PREVIEW_LOCS[0] : PREVIEW_LOCS[1],
+					g.pose(),
+					g.bufferSource(),
+					0xf000f0,
+					hideBindings);
+		}
 		g.flush();
 		g.pose().popPose();
 		Lighting.setupFor3DItems();
@@ -1434,7 +1507,7 @@ public final class WorkshopScreen extends AbstractContainerScreen<WorkshopMenu> 
 		}
 
 		void load(int c) {
-			float[] hsv = java.awt.Color.RGBtoHSB(c >> 16 & 255, c >> 8 & 255, c & 255, null);
+			float[] hsv = rgbToHsv(c >> 16 & 255, c >> 8 & 255, c & 255);
 			if (hsv[1] > 0.01f && hsv[2] > 0.01f) hue = hsv[0];
 			sat = hsv[1];
 			val = hsv[2];
@@ -1991,7 +2064,25 @@ public final class WorkshopScreen extends AbstractContainerScreen<WorkshopMenu> 
 	// ---------------------------------------------------------------- colour helpers
 
 	private static int hsb(float h, float s, float b) {
-		return 0xff000000 | java.awt.Color.HSBtoRGB(h, s, b) & 0xffffff;
+		float hue = Mth.positiveModulo(h, 1.0F);
+		if (hue >= 1.0F) hue = 0.0F;
+		return 0xff000000 | Mth.hsvToRgb(hue, Mth.clamp(s, 0.0F, 1.0F), Mth.clamp(b, 0.0F, 1.0F)) & 0xffffff;
+	}
+
+	private static float[] rgbToHsv(int r, int g, int b) {
+		int max = Math.max(r, Math.max(g, b));
+		int min = Math.min(r, Math.min(g, b));
+		float v = max / 255.0F;
+		int delta = max - min;
+		float s = max == 0 ? 0.0F : delta / (float) max;
+		float h = 0.0F;
+		if (delta != 0) {
+			if (max == r) h = (g - b) / (float) delta + (g < b ? 6.0F : 0.0F);
+			else if (max == g) h = (b - r) / (float) delta + 2.0F;
+			else h = (r - g) / (float) delta + 4.0F;
+			h /= 6.0F;
+		}
+		return new float[] {h, s, v};
 	}
 
 	private static String hexOf(int c) {

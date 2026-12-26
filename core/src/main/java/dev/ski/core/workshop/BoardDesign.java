@@ -120,11 +120,76 @@ public final class BoardDesign {
 	}
 
 	public BoardDesign copy() {
-		try {
-			return decode(encode());
-		} catch (IOException ex) {
-			throw new IllegalStateException(ex);
+		BoardDesign d = new BoardDesign();
+		d.title = title;
+		d.author = author;
+		System.arraycopy(base, 0, d.base, 0, base.length);
+		d.edge = edge;
+		d.binding = binding;
+		d.finish = finish;
+		d.layers.clear();
+		for (Layer l : layers) {
+			Layer copy = new Layer(l.name, l.surface);
+			copy.visible = l.visible;
+			copy.locked = l.locked;
+			copy.opacity = l.opacity;
+			copy.marks.addAll(l.marks);
+			d.layers.add(copy);
 		}
+		return d;
+	}
+
+	/** Structural equality without running serialization or compression. */
+	public boolean sameAs(BoardDesign other) {
+		if (this == other) return true;
+		if (other == null
+				|| edge != other.edge
+				|| binding != other.binding
+				|| finish != other.finish
+				|| !Objects.equals(title, other.title)
+				|| !Objects.equals(author, other.author)
+				|| !Arrays.equals(base, other.base)
+				|| layers.size() != other.layers.size()) return false;
+		for (int i = 0; i < layers.size(); i++) {
+			Layer a = layers.get(i), b = other.layers.get(i);
+			if (a.surface != b.surface
+					|| a.visible != b.visible
+					|| a.locked != b.locked
+					|| a.opacity != b.opacity
+					|| !Objects.equals(a.name, b.name)
+					|| a.marks.size() != b.marks.size()) return false;
+			for (int j = 0; j < a.marks.size(); j++) {
+				Mark ma = a.marks.get(j), mb = b.marks.get(j);
+				if (ma.tool != mb.tool
+						|| ma.color != mb.color
+						|| ma.second != mb.second
+						|| ma.radius != mb.radius
+						|| ma.opacity != mb.opacity
+						|| ma.angle != mb.angle
+						|| !Objects.equals(ma.text, mb.text)
+						|| !Arrays.equals(ma.points, mb.points)) return false;
+			}
+		}
+		return true;
+	}
+
+	/** Validates structural, field, and raster-work bounds without running Deflater compression. */
+	public void validate() throws IOException {
+		if (layers.isEmpty()
+				|| layers.size() > MAX_LAYERS
+				|| marks() > MAX_MARKS
+				|| points() > MAX_POINTS
+				|| title.length() > 64
+				|| author.length() > 64) throw new IOException("Design capacity exceeded");
+		for (Layer l : layers) {
+			if (l.surface < 0
+					|| l.surface > 3
+					|| l.name.length() > 32
+					|| l.opacity < 0
+					|| l.opacity > 255) throw new IOException("Invalid layer");
+			for (Mark m : l.marks) validateMark(m);
+		}
+		validateWork();
 	}
 
 	public void add(Layer layer, Mark mark) {
@@ -187,13 +252,7 @@ public final class BoardDesign {
 	}
 
 	public byte[] encode() throws IOException {
-		if (layers.isEmpty()
-				|| layers.size() > MAX_LAYERS
-				|| marks() > MAX_MARKS
-				|| points() > MAX_POINTS
-				|| title.length() > 64
-				|| author.length() > 64) throw new IOException("Design capacity exceeded");
-		validateWork();
+		validate();
 		ByteArrayOutputStream raw = new ByteArrayOutputStream();
 		try (DataOutputStream out = new DataOutputStream(raw)) {
 			out.writeInt(0x534b4931);
@@ -205,11 +264,6 @@ public final class BoardDesign {
 			out.writeByte(finish.ordinal());
 			out.writeByte(layers.size());
 			for (Layer l : layers) {
-				if (l.surface < 0
-						|| l.surface > 3
-						|| l.name.length() > 32
-						|| l.opacity < 0
-						|| l.opacity > 255) throw new IOException("Invalid layer");
 				out.writeUTF(l.name);
 				out.writeByte(l.surface);
 				out.writeBoolean(l.visible);
@@ -217,7 +271,6 @@ public final class BoardDesign {
 				out.writeByte(l.opacity);
 				out.writeShort(l.marks.size());
 				for (Mark m : l.marks) {
-					validateMark(m);
 					out.writeByte(m.tool.ordinal());
 					out.writeInt(m.color);
 					out.writeInt(m.second);
