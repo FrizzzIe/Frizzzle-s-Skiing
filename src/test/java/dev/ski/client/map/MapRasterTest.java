@@ -119,4 +119,55 @@ class MapRasterTest {
 		assertEquals(256, MapRaster.interval(256));
 		assertEquals(256, MapRaster.interval(512));
 	}
+
+	@Test
+	void flatPlateauOnExactContourMultipleStaysUnmarkedAndShadowsShiftCool() {
+		MapPayload plateau64 = flat(64);
+		MapPayload plateau65 = flat(65);
+		assertArrayEquals(MapRaster.draw(plateau64), MapRaster.draw(plateau65),
+				"A flat plateau sitting on an exact contour multiple must not darken");
+
+		int side = 9;
+		short[] heights = new short[side * side];
+		byte[] land = new byte[side * side];
+		Arrays.fill(land, (byte) 8); // Snow.
+		// Slope facing south-east (+X, +Z) is in shadow from the NW key light.
+		for (int z = 0; z < side; z++) {
+			for (int x = 0; x < side; x++) {
+				heights[x + z * side] = (short) Math.round(2 * (120 - (x + z) * 0.9));
+			}
+		}
+		int shaded = MapRaster.draw(new MapPayload(0, 0, 1, side, heights, land))[4 + 4 * side];
+		int r = shaded & 255, g = (shaded >> 8) & 255, b = (shaded >> 16) & 255;
+		assertTrue(b > g && g > r, "Shaded snow should retain cool alpine blue sky-bounce rather than neutral mud gray");
+	}
+
+	@Test
+	void rendersShorelinesAndCleanUnseenBorders() {
+		int side = 7;
+		short[] heights = new short[side * side];
+		byte[] land = new byte[side * side];
+		for (int z = 0; z < side; z++) {
+			for (int x = 0; x < side; x++) {
+				int cell = x + z * side;
+				if (x == 0) {
+					land[cell] = 3; // UNSEEN
+				} else if (x >= 4) {
+					heights[cell] = 126;
+					land[cell] = 2; // WET
+				} else {
+					heights[cell] = 160;
+					land[cell] = 8; // SNOW
+				}
+			}
+		}
+		MapPayload map = new MapPayload(0, 0, 1, side, heights, land);
+		int[] pixels = MapRaster.draw(map);
+		int borderLand = pixels[1 + 3 * side];
+		int interiorLand = pixels[2 + 3 * side];
+		assertEquals(interiorLand, borderLand, "Flat land next to unseen border must not develop a bright/dark halo");
+		int shoreWater = pixels[4 + 3 * side];
+		int deepWater = pixels[6 + 3 * side];
+		assertNotEquals(deepWater, shoreWater, "Shoreline water should visibly distinguish coastlines from open water");
+	}
 }

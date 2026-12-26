@@ -196,6 +196,64 @@ class MapStreamTest {
 		assertEquals(222F, full.height(0));
 	}
 
+	@Test void parallelStreamSerializesOverlappingStage2WindowUpgradesAndCancelsCleanly() {
+		Ground ground = new Ground(0, 0, 256, 4);
+		AtomicInteger concurrentTileSamples = new AtomicInteger();
+		AtomicInteger maxConcurrent = new AtomicInteger();
+		AtomicBoolean ready = new AtomicBoolean();
+		Guess overlapping = new Guess() {
+			@Override public boolean exact() { return true; }
+			@Override public void at(Ground c, int cell, int x, int z) {
+				c.height[cell] = 100;
+				c.kind[cell] = Route.OPEN;
+			}
+			@Override public boolean sampleTile(Ground c, int x0, int z0, int width, int height, boolean allowMacro, boolean[] preview) {
+				if (!allowMacro) {
+					int active = concurrentTileSamples.incrementAndGet();
+					maxConcurrent.accumulateAndGet(active, Math::max);
+					try {
+						Thread.sleep(5);
+					} catch (InterruptedException e) {
+						Thread.currentThread().interrupt();
+					} finally {
+						concurrentTileSamples.decrementAndGet();
+					}
+				}
+				boolean r = ready.get();
+				if (!r && !allowMacro) return true;
+				for (int z = 0; z < height; z++) {
+					int row = x0 + (z0 + z) * c.side;
+					for (int x = 0; x < width; x++) {
+						int cell = row + x;
+						if (c.kind[cell] != Route.UNSEEN && (preview == null || !preview[cell])) continue;
+						c.height[cell] = r ? 250 : 110;
+						c.kind[cell] = Route.OPEN;
+						if (preview != null) preview[cell] = !r;
+					}
+				}
+				return true;
+			}
+			@Override public int[] missingWindows(int minX, int minZ, int maxX, int maxZ) {
+				// Two overlapping windows that both cover tile 0 around (0, 0).
+				return new int[] {0, 0, 0, 0};
+			}
+			@Override public java.util.concurrent.CompletableFuture<Void> prepareWindowAsync(int wx, int wz) {
+				return java.util.concurrent.CompletableFuture.runAsync(() -> ready.set(true));
+			}
+		};
+		List<MapPayload> patches = new java.util.concurrent.CopyOnWriteArrayList<>();
+		var done = MapStream.stream(ground, overlapping, new byte[] {0x01}, Runnable::run, patches::add, () -> false);
+		MapPayload full = done.join();
+		assertEquals(1, maxConcurrent.get(), "Same tile must never be upgraded concurrently across overlapping windows");
+		assertEquals(250F, full.height(0));
+
+		// Verify immediate cancellation completes cleanly as cancelled.
+		AtomicBoolean cancelled = new AtomicBoolean(true);
+		var cancelledFuture = MapStream.stream(new Ground(0, 0, 256, 4), overlapping, new byte[] {0x01}, Runnable::run, p -> {}, cancelled::get);
+		assertThrows(java.util.concurrent.CancellationException.class, cancelledFuture::join);
+		assertTrue(cancelledFuture.isCancelled());
+	}
+
 	private static Guess constant(AtomicInteger calls) {
 		return new Guess() {
 			@Override public void at(Ground ground, int cell, int x, int z) {

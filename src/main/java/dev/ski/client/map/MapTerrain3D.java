@@ -35,7 +35,6 @@ import org.lwjgl.opengl.GL11;
  */
 final class MapTerrain3D {
 	private static final int MAX_GRID = 257;
-	private static final int ROUTE_AROUND = 0xB0000000;
 
 	@Nullable private static VertexBuffer surfaceVbo;
 	@Nullable private static VertexBuffer skirtVbo;
@@ -312,9 +311,15 @@ final class MapTerrain3D {
 				float dhdz = sz == nz ? 0F : (hGrid[gx + sz * grid] - hGrid[gx + nz * grid]) / dzWorld;
 				float invLen = 1F / (float) Math.sqrt(dhdx * dhdx + 1F + dhdz * dhdz);
 				float dot = (-dhdx * 0.45F + 0.78F - dhdz * 0.43F) * invLen;
-				float k = Mth.clamp(0.93F + 0.10F * dot, 0.87F, 1.012F);
-				int c = Mth.clamp(Math.round(k * 252F), 0, 255);
-				shadeGrid[gIdx] = 0xFF000000 | (c << 16) | (c << 8) | c;
+				// MapRaster already bakes Swiss hillshading; add only a light 3D relief micro-accent with cool shadows.
+				float rel = dot - 0.78F;
+				float rMul = Mth.clamp(0.99F + rel * 0.08F, 0.92F, 1.02F);
+				float gMul = Mth.clamp(0.995F + rel * 0.06F, 0.94F, 1.02F);
+				float bMul = Mth.clamp(1.00F + rel * 0.035F, 0.965F, 1.02F);
+				int cr = Mth.clamp(Math.round(rMul * 255F), 0, 255);
+				int cg = Mth.clamp(Math.round(gMul * 255F), 0, 255);
+				int cb = Mth.clamp(Math.round(bMul * 255F), 0, 255);
+				shadeGrid[gIdx] = 0xFF000000 | (cr << 16) | (cg << 8) | cb;
 			}
 		}
 
@@ -394,31 +399,31 @@ final class MapTerrain3D {
 
 						if (gz == 0 || !present[q - quads]) {
 							// North (-Z) outward CCW
-							skirtBuilder.addVertex(x1, h10, z0).setColor(0xFF353D49);
-							skirtBuilder.addVertex(x1, baseY, z0).setColor(0xFF151A22);
-							skirtBuilder.addVertex(x0, baseY, z0).setColor(0xFF151A22);
-							skirtBuilder.addVertex(x0, h00, z0).setColor(0xFF353D49);
+							skirtBuilder.addVertex(x1, h10, z0).setColor(0xFF283342);
+							skirtBuilder.addVertex(x1, baseY, z0).setColor(0xFF10151D);
+							skirtBuilder.addVertex(x0, baseY, z0).setColor(0xFF10151D);
+							skirtBuilder.addVertex(x0, h00, z0).setColor(0xFF283342);
 						}
 						if (gz == quads - 1 || !present[q + quads]) {
 							// South (+Z) outward CCW
-							skirtBuilder.addVertex(x0, h01, z1).setColor(0xFF47505E);
-							skirtBuilder.addVertex(x0, baseY, z1).setColor(0xFF1D232C);
-							skirtBuilder.addVertex(x1, baseY, z1).setColor(0xFF1D232C);
-							skirtBuilder.addVertex(x1, h11, z1).setColor(0xFF47505E);
+							skirtBuilder.addVertex(x0, h01, z1).setColor(0xFF39475A);
+							skirtBuilder.addVertex(x0, baseY, z1).setColor(0xFF161D28);
+							skirtBuilder.addVertex(x1, baseY, z1).setColor(0xFF161D28);
+							skirtBuilder.addVertex(x1, h11, z1).setColor(0xFF39475A);
 						}
 						if (gx == 0 || !present[q - 1]) {
 							// West (-X) outward CCW
-							skirtBuilder.addVertex(x0, h00, z0).setColor(0xFF3A424F);
-							skirtBuilder.addVertex(x0, baseY, z0).setColor(0xFF171C24);
-							skirtBuilder.addVertex(x0, baseY, z1).setColor(0xFF171C24);
-							skirtBuilder.addVertex(x0, h01, z1).setColor(0xFF3A424F);
+							skirtBuilder.addVertex(x0, h00, z0).setColor(0xFF2D3A4B);
+							skirtBuilder.addVertex(x0, baseY, z0).setColor(0xFF121821);
+							skirtBuilder.addVertex(x0, baseY, z1).setColor(0xFF121821);
+							skirtBuilder.addVertex(x0, h01, z1).setColor(0xFF2D3A4B);
 						}
 						if (gx == quads - 1 || !present[q + 1]) {
 							// East (+X) outward CCW
-							skirtBuilder.addVertex(x1, h11, z1).setColor(0xFF3F4855);
-							skirtBuilder.addVertex(x1, baseY, z1).setColor(0xFF191F27);
-							skirtBuilder.addVertex(x1, baseY, z0).setColor(0xFF191F27);
-							skirtBuilder.addVertex(x1, h10, z0).setColor(0xFF3F4855);
+							skirtBuilder.addVertex(x1, h11, z1).setColor(0xFF324052);
+							skirtBuilder.addVertex(x1, baseY, z1).setColor(0xFF141A24);
+							skirtBuilder.addVertex(x1, baseY, z0).setColor(0xFF141A24);
+							skirtBuilder.addVertex(x1, h10, z0).setColor(0xFF324052);
 						}
 					}
 				}
@@ -514,7 +519,8 @@ final class MapTerrain3D {
 				float passLift = pass == 0 ? lift * 0.85F : lift;
 				for (int i = from; i < activeRoute.size - 1; i += by) {
 					int to = Math.min(activeRoute.size - 1, i + by);
-					int col = pass == 0 ? ROUTE_AROUND : MapHud.solid(RouteGuide.colour(activeRoute, to));
+					float[] routeColour = RouteGuide.colour(activeRoute, to);
+					int col = pass == 0 ? MapHud.casing(routeColour) : MapHud.solid(routeColour);
 					emitRibbonSegment(builder, map, view, exag, passLift, pixelScale, wide, col, activeRoute, i, to);
 				}
 			}
@@ -538,7 +544,9 @@ final class MapTerrain3D {
 						float passLift = pass == 0 ? lift * 0.85F : lift;
 						for (int i = 0; i < r.size - 1; i += by) {
 							int to = Math.min(r.size - 1, i + by);
-							int col = pass == 0 ? outlineCol : hovered ? MapHud.solid(RouteGuide.colour(r, to)) : baseColour;
+							float[] hoveredCol = hovered ? RouteGuide.colour(r, to) : null;
+							int col = pass == 0 ? (hovered ? MapHud.casing(hoveredCol) : outlineCol)
+									: hovered ? MapHud.solid(hoveredCol) : baseColour;
 							emitRibbonSegment(builder, map, view, exag, passLift, pixelScale, wide, col, r, i, to);
 						}
 					}

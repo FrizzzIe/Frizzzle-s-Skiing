@@ -89,9 +89,9 @@ public final class MapHud {
 	/** Minimum interval between progressive raster redraws while server patches arrive in bursts. */
 	private static final long STREAM_REDRAW_INTERVAL_NS = 120_000_000L;
 
-	private static final int UNSEEN = 0x20252B;
+	private static final int UNSEEN = MapRaster.UNSEEN;
 	/** The colours of UI frames, what is behind the map, and what goes around routes and markers on it. */
-	static final int FRAME = 0xC0101418, BEHIND = 0xFF000000 | UNSEEN, AROUND = 0xB0000000;
+	static final int FRAME = 0xC0101418, BEHIND = 0xFF000000 | UNSEEN, AROUND = 0xCC0C121B, AROUND_LIGHT = 0xECF0F7FF;
 	private static final int BEZEL = 0xEC131922, BEZEL_OUTER = 0x00131922, BEZEL_RIM = 0x90CFE4FA;
 	private static final int SHADOW_INNER = 0x56070B11, SHADOW_OUTER = 0x00070B11;
 	private static final int VIGNETTE_INNER = 0x000A0F16, VIGNETTE_EDGE = 0x520A0F16;
@@ -182,33 +182,45 @@ public final class MapHud {
 			}
 		}
 
+		private CompletableFuture<Void> saveBatch(MapCache atlas, List<MapCache.DirtyTile> dirty) {
+			if (dirty == null || dirty.isEmpty()) return CompletableFuture.completedFuture(null);
+			return CompletableFuture.supplyAsync(() -> MapCache.writeBatchOutcome(dirty), DISK_WRITER)
+					.handleAsync((outcome, err) -> {
+						if (err != null) {
+							Ski.LOGGER.warn("A Ski map could not be saved", err);
+							atlas.abortSave(dirty);
+						} else {
+							atlas.completeSave(outcome);
+						}
+						return (Void) null;
+					}, WORKER);
+		}
+
 		void tickSave() {
 			if (++sinceFlush >= 40 && storing.isDone() && diskSaving.isDone()) {
 				sinceFlush = 0;
 				diskSaving = storing.thenCombineAsync(cache, (ignored, atlas) -> {
 					drainQueued(atlas);
-					return atlas.drainDirtyForSave();
-				}, WORKER).thenAcceptAsync(dirty -> {
-					if (!dirty.isEmpty()) MapCache.writeBatch(dirty);
-				}, DISK_WRITER).exceptionally(failure -> {
-					Ski.LOGGER.warn("A Ski map could not be saved", failure);
-					return null;
-				});
+					return java.util.Map.entry(atlas, atlas.drainDirtyForSave());
+				}, WORKER).thenCompose(pair -> saveBatch(pair.getKey(), pair.getValue()))
+						.exceptionally(failure -> {
+							Ski.LOGGER.warn("A Ski map could not be saved", failure);
+							return null;
+						});
 			}
 		}
 
 		CompletableFuture<?> flush() {
-			CompletableFuture<?> drained = storing.thenCombineAsync(cache, (ignored, atlas) -> {
+			CompletableFuture<java.util.Map.Entry<MapCache, List<MapCache.DirtyTile>>> drained = storing.thenCombineAsync(cache, (ignored, atlas) -> {
 				drainQueued(atlas);
-				return atlas.drainDirtyForSave();
+				return java.util.Map.entry(atlas, atlas.drainDirtyForSave());
 			}, WORKER);
 			storing = drained;
-			diskSaving = CompletableFuture.allOf(diskSaving, drained).thenComposeAsync(v ->
-					drained.thenAcceptAsync(dirty -> {
-						@SuppressWarnings("unchecked")
-						List<MapCache.DirtyTile> list = (List<MapCache.DirtyTile>) dirty;
-						if (list != null && !list.isEmpty()) MapCache.writeBatch(list);
-					}, DISK_WRITER), DISK_WRITER).exceptionally(failure -> {
+			CompletableFuture<?> prevDisk = diskSaving;
+			diskSaving = CompletableFuture.allOf(prevDisk, drained).thenCompose(v -> {
+				var pair = drained.join();
+				return saveBatch(pair.getKey(), pair.getValue());
+			}).exceptionally(failure -> {
 				Ski.LOGGER.warn("A Ski map could not be saved", failure);
 				return null;
 			});
@@ -243,7 +255,7 @@ public final class MapHud {
 		private long revision = -1;
 		private boolean complete;
 		private int detail = 1;
-		private boolean linearFilter;
+		private boolean linearFilter = true;
 		private MapRaster.Mode mode = MapRaster.Mode.SURFACE;
 		private MapRaster.Style style;
 		private List<MapRaster.ContourLabel> labels = List.of();
@@ -303,7 +315,12 @@ public final class MapHud {
 			sinceLod++;
 			MapAskPayload target = wanted != null ? wanted : had;
 			int wantedDetail = target == null ? 1 : MapDetail.choose(target.scale(), zoom, Minecraft.getInstance().getWindow().getGuiScale());
-			MapRaster.Style wantedStyle = new MapRaster.Style(mode, level.getMinBuildHeight(), level.getMaxBuildHeight(), target == null ? 1 : target.scale());
+			int minH = level.getMinBuildHeight(), maxH = level.getMaxBuildHeight();
+			int sea = level.getSeaLevel();
+			int elevLow = sea > minH && sea < maxH
+					? Math.max(minH, sea - Math.max(16, (maxH - sea) / 16))
+					: minH;
+			MapRaster.Style wantedStyle = new MapRaster.Style(mode, elevLow, maxH, target == null ? 1 : target.scale());
 			if (painting != null && painting.isDone()) {
 				Prepared ready = null;
 				try {
@@ -409,7 +426,7 @@ public final class MapHud {
 			revision = -1;
 			lastPaintNs = 0;
 			complete = false;
-			linearFilter = false;
+			linearFilter = true;
 			lodArea = null;
 			sinceLod = 100;
 			map = null;
@@ -1003,12 +1020,16 @@ public final class MapHud {
 
 	/** A line from one place on the screen to another, so wide to each side. */
 	static void line(GuiGraphics graphics, double fromX, double fromY, double toX, double toY, float wide, int colour) {
+		float len = (float) Math.hypot(toX - fromX, toY - fromY);
+		if (len < 1.0E-4F) {
+			return;
+		}
+		float cap = wide * 0.45F;
 		PoseStack pose = graphics.pose();
 		pose.pushPose();
 		pose.translate(fromX, fromY, 0);
 		pose.mulPose(Axis.ZP.rotation((float) Mth.atan2(toY - fromY, toX - fromX)));
-		pose.scale((float) Math.hypot(toX - fromX, toY - fromY), wide, 1);
-		quad(graphics, 0, -1, 1, 1, colour);
+		quad(graphics, -cap, -wide, len + cap, wide, colour);
 		pose.popPose();
 	}
 
@@ -1024,6 +1045,11 @@ public final class MapHud {
 
 	static int solid(float[] colour) {
 		return 0xFF000000 | (int) (colour[0] * 255) << 16 | (int) (colour[1] * 255) << 8 | (int) (colour[2] * 255);
+	}
+
+	/** High-contrast route casing: frost-white around black-diamond runs, dark alpine slate around brighter colours. */
+	static int casing(float[] colour) {
+		return colour[0] + colour[1] + colour[2] < 0.65F ? AROUND_LIGHT : AROUND;
 	}
 
 	/**
@@ -1045,7 +1071,8 @@ public final class MapHud {
 					if (Math.max(fromX, toX) < left || Math.min(fromX, toX) > left + width || Math.max(fromY, toY) < top || Math.min(fromY, toY) > top + height) {
 						continue;
 					}
-					line(graphics, fromX, fromY, toX, toY, pass == 0 ? WIDE_AROUND : WIDE_WAY, pass == 0 ? AROUND : solid(RouteGuide.colour(route, to)));
+					float[] routeColour = RouteGuide.colour(route, to);
+					line(graphics, fromX, fromY, toX, toY, pass == 0 ? WIDE_AROUND : WIDE_WAY, pass == 0 ? casing(routeColour) : solid(routeColour));
 				}
 			}
 		}
@@ -1078,7 +1105,8 @@ public final class MapHud {
 				if (!clipSegmentToCircle(fromX, fromY, toX, toY, cx, cy, clipRadius, seg)) {
 					continue;
 				}
-				line(graphics, seg[0], seg[1], seg[2], seg[3], width, pass == 0 ? AROUND : solid(RouteGuide.colour(route, to)));
+				float[] routeColour = RouteGuide.colour(route, to);
+				line(graphics, seg[0], seg[1], seg[2], seg[3], width, pass == 0 ? casing(routeColour) : solid(routeColour));
 			}
 		}
 	}

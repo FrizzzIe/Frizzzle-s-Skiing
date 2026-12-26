@@ -24,6 +24,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
@@ -37,7 +38,7 @@ import org.jetbrains.annotations.Nullable;
 final class MapCache {
 	static final int TILE = 128;
 	private static final int TILE_SHIFT = 7, TILE_MASK = TILE - 1;
-	private static final int MAGIC = 0x534B4931, VERSION = 7, LIMIT = 256;
+	private static final int MAGIC = 0x534B4931, VERSION = 8, LIMIT = 256;
 	static final int DISK_LIMIT = 4096;
 	static final long DISK_MAX_BYTES = 128L * 1024 * 1024;
 	private static final Pattern TILE_FILE = Pattern.compile("(1|2|4|8|16|32|64|128|256|512)_-?\\d+_-?\\d+\\.ski");
@@ -49,13 +50,18 @@ final class MapCache {
 	private final Path directory;
 	private final int limit, diskLimit;
 	private final long diskMaxBytes;
-	private final Set<Key> saved = new HashSet<>();
+	private final Set<Key> saved = ConcurrentHashMap.newKeySet();
 	private final LinkedHashMap<Key, Tile> tiles = new LinkedHashMap<>(32, 0.75F, true);
+	/** Dirty tiles evicted from resident memory wait here for DISK_WRITER so WORKER never writes files directly. */
+	private final LinkedHashMap<Key, DirtyTile> pendingSaves = new LinkedHashMap<>();
+	/** Snapshots currently queued or being written on DISK_WRITER; read on WORKER before falling back to disk. */
+	private final Map<Key, DirtyTile> inFlightSaves = new HashMap<>();
 	private long revision;
 	private boolean warned;
 
 	record Snapshot(MapPayload map, boolean complete, long revision) {}
 	record DirtyTile(Path target, int scale, int x, int z, short[] height, byte[] land, byte[] quality) {}
+	record SaveOutcome(List<DirtyTile> written, List<DirtyTile> failed, List<String> pruned) {}
 	private record Key(int scale, int x, int z) {
 		String filename() { return scale + "_" + x + "_" + z + ".ski"; }
 	}
@@ -304,10 +310,29 @@ final class MapCache {
 		}
 	}
 
+	private static Tile materialize(DirtyTile snapshot, boolean dirty) {
+		Tile tile = new Tile();
+		System.arraycopy(snapshot.height, 0, tile.height, 0, tile.height.length);
+		System.arraycopy(snapshot.land, 0, tile.land, 0, tile.land.length);
+		System.arraycopy(snapshot.quality, 0, tile.quality, 0, tile.quality.length);
+		tile.dirty = dirty;
+		return tile;
+	}
+
 	private Tile tile(Key key, boolean create) {
 		Tile tile = tiles.get(key);
 		if (tile != null) return tile;
-		if (saved.contains(key)) {
+		DirtyTile pending = pendingSaves.remove(key);
+		if (pending != null) {
+			tile = materialize(pending, true);
+		}
+		if (tile == null) {
+			DirtyTile inFlight = inFlightSaves.get(key);
+			if (inFlight != null) {
+				tile = materialize(inFlight, false);
+			}
+		}
+		if (tile == null && saved.contains(key)) {
 			// Own the file separately: a corrupt gzip header can throw before its wrapper is constructed.
 			try (var file = Files.newInputStream(directory.resolve(key.filename()));
 					DataInputStream input = new DataInputStream(new BufferedInputStream(new GZIPInputStream(file)))) {
@@ -352,62 +377,141 @@ final class MapCache {
 		if (tile == null) tile = new Tile();
 		while (tiles.size() >= limit) {
 			var oldest = tiles.entrySet().iterator().next();
-			save(oldest.getKey(), oldest.getValue());
-			tiles.remove(oldest.getKey());
+			Key oldKey = oldest.getKey();
+			Tile oldTile = oldest.getValue();
+			if (oldTile.dirty) {
+				pendingSaves.put(oldKey, snapshotDirty(oldKey, oldTile));
+				oldTile.dirty = false;
+				saved.add(oldKey);
+			}
+			tiles.remove(oldKey);
 		}
 		tiles.put(key, tile);
 		return tile;
 	}
 
-	void flush() {
-		Set<String> keep = new HashSet<>();
-		for (Map.Entry<Key, Tile> entry : tiles.entrySet()) {
-			save(entry.getKey(), entry.getValue());
-			keep.add(entry.getKey().filename());
-		}
-		pruneSaved(keep);
+	private DirtyTile snapshotDirty(Key key, Tile tile) {
+		return new DirtyTile(directory.resolve(key.filename()), key.scale, key.x, key.z,
+				tile.height.clone(), tile.land.clone(), tile.quality.clone());
 	}
 
-	/** Snapshots dirty tiles so GZIP compression and atomic file moves can execute off the render/atlas worker. */
+	void flush() {
+		Set<String> keep = new HashSet<>();
+		for (Key key : tiles.keySet()) keep.add(key.filename());
+		List<DirtyTile> dirty = drainDirtyForSave();
+		List<DirtyTile> written = new ArrayList<>(dirty.size());
+		List<DirtyTile> failed = new ArrayList<>();
+		for (DirtyTile tile : dirty) {
+			if (writeFile(tile.target, tile.scale, tile.x, tile.z, tile.height, tile.land, tile.quality)) {
+				written.add(tile);
+				keep.add(tile.target.getFileName().toString());
+			} else {
+				failed.add(tile);
+			}
+		}
+		List<String> pruned = pruneDirectory(directory, diskLimit, diskMaxBytes, keep);
+		completeSave(new SaveOutcome(written, failed, pruned));
+	}
+
+	/** Snapshots dirty resident and evicted tiles so GZIP compression and atomic moves execute single-threadedly on DISK_WRITER. */
 	List<DirtyTile> drainDirtyForSave() {
-		List<DirtyTile> dirty = new ArrayList<>();
+		LinkedHashMap<Key, DirtyTile> batch = new LinkedHashMap<>(pendingSaves.size() + tiles.size());
+		if (!pendingSaves.isEmpty()) {
+			batch.putAll(pendingSaves);
+			pendingSaves.clear();
+		}
 		for (Map.Entry<Key, Tile> entry : tiles.entrySet()) {
 			Tile tile = entry.getValue();
 			if (!tile.dirty) continue;
 			Key key = entry.getKey();
-			dirty.add(new DirtyTile(directory.resolve(key.filename()), key.scale, key.x, key.z,
-					tile.height.clone(), tile.land.clone(), tile.quality.clone()));
+			batch.put(key, snapshotDirty(key, tile));
 			tile.dirty = false;
+		}
+		for (Map.Entry<Key, DirtyTile> entry : batch.entrySet()) {
+			inFlightSaves.put(entry.getKey(), entry.getValue());
+			saved.add(entry.getKey());
+		}
+		return new ArrayList<>(batch.values());
+	}
+
+	/** Completes a DISK_WRITER batch on WORKER, releasing in-flight snapshots and recovering failed writes. */
+	void completeSave(SaveOutcome outcome) {
+		for (DirtyTile ok : outcome.written()) {
+			Key key = new Key(ok.scale(), ok.x(), ok.z());
+			inFlightSaves.remove(key, ok);
 			saved.add(key);
 		}
-		return dirty;
-	}
-
-	static void writeBatch(List<DirtyTile> batch) {
-		writeBatch(batch, DISK_LIMIT, DISK_MAX_BYTES);
-	}
-
-	static void writeBatch(List<DirtyTile> batch, int maxFiles, long maxBytes) {
-		Map<Path, Set<String>> written = new HashMap<>();
-		for (DirtyTile tile : batch) {
-			if (writeFile(tile.target, tile.scale, tile.x, tile.z, tile.height, tile.land, tile.quality)) {
-				Path parent = tile.target.getParent();
-				if (parent != null) {
-					written.computeIfAbsent(parent, k -> new HashSet<>()).add(tile.target.getFileName().toString());
-				}
+		for (DirtyTile fail : outcome.failed()) {
+			Key key = new Key(fail.scale(), fail.x(), fail.z());
+			inFlightSaves.remove(key, fail);
+			Tile resident = tiles.get(key);
+			if (resident != null) {
+				resident.dirty = true;
+			} else if (!pendingSaves.containsKey(key) && !inFlightSaves.containsKey(key)) {
+				pendingSaves.put(key, fail);
+				saved.add(key);
 			}
 		}
-		for (Map.Entry<Path, Set<String>> entry : written.entrySet()) {
-			pruneDirectory(entry.getKey(), maxFiles, maxBytes, entry.getValue());
+		notePruned(outcome.pruned());
+	}
+
+	/** Recovers every tile in {@code batch} as failed when DISK_WRITER aborts unexpectedly. */
+	void abortSave(List<DirtyTile> batch) {
+		if (batch == null || batch.isEmpty()) return;
+		completeSave(new SaveOutcome(List.of(), batch, List.of()));
+	}
+
+	/** Synchronizes the in-memory saved set after DISK_WRITER prunes old files from disk. */
+	void notePruned(List<String> removedFilenames) {
+		for (String filename : removedFilenames) {
+			Key key = parseKey(filename);
+			if (key != null && !tiles.containsKey(key) && !pendingSaves.containsKey(key) && !inFlightSaves.containsKey(key)) {
+				saved.remove(key);
+			}
 		}
+	}
+
+	static SaveOutcome writeBatchOutcome(List<DirtyTile> batch) {
+		return writeBatchOutcome(batch, DISK_LIMIT, DISK_MAX_BYTES);
+	}
+
+	static SaveOutcome writeBatchOutcome(List<DirtyTile> batch, int maxFiles, long maxBytes) {
+		List<DirtyTile> written = new ArrayList<>(batch.size());
+		List<DirtyTile> failed = new ArrayList<>();
+		Map<Path, Set<String>> protectedByDir = new HashMap<>();
+		Set<Path> writtenDirs = new HashSet<>();
+		for (DirtyTile tile : batch) {
+			Path parent = tile.target.getParent();
+			if (parent != null) {
+				protectedByDir.computeIfAbsent(parent, k -> new HashSet<>()).add(tile.target.getFileName().toString());
+			}
+		}
+		for (DirtyTile tile : batch) {
+			if (writeFile(tile.target, tile.scale, tile.x, tile.z, tile.height, tile.land, tile.quality)) {
+				written.add(tile);
+				Path parent = tile.target.getParent();
+				if (parent != null) writtenDirs.add(parent);
+			} else {
+				failed.add(tile);
+			}
+		}
+		List<String> removed = new ArrayList<>();
+		for (Path dir : writtenDirs) {
+			removed.addAll(pruneDirectory(dir, maxFiles, maxBytes, protectedByDir.getOrDefault(dir, Set.of())));
+		}
+		return new SaveOutcome(written, failed, removed);
+	}
+
+	static List<String> writeBatch(List<DirtyTile> batch) {
+		return writeBatchOutcome(batch, DISK_LIMIT, DISK_MAX_BYTES).pruned();
+	}
+
+	static List<String> writeBatch(List<DirtyTile> batch, int maxFiles, long maxBytes) {
+		return writeBatchOutcome(batch, maxFiles, maxBytes).pruned();
 	}
 
 	private void pruneSaved(Set<String> keep) {
-		List<String> removed = pruneDirectory(directory, diskLimit, diskMaxBytes, keep);
-		for (String filename : removed) {
-			Key key = parseKey(filename);
-			if (key != null) saved.remove(key);
-		}
+		notePruned(pruneDirectory(directory, diskLimit, diskMaxBytes, keep));
 	}
 
 	private record DiskEntry(Path path, String name, long size, long modified) {}
@@ -459,14 +563,6 @@ final class MapCache {
 			}
 		}
 		return removed;
-	}
-
-	private void save(Key key, Tile tile) {
-		if (!tile.dirty) return;
-		if (writeFile(directory.resolve(key.filename()), key.scale, key.x, key.z, tile.height, tile.land, tile.quality)) {
-			tile.dirty = false;
-			saved.add(key);
-		}
 	}
 
 	private static boolean writeFile(Path target, int scale, int x, int z, short[] height, byte[] land, byte[] quality) {

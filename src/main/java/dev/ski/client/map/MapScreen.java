@@ -150,7 +150,7 @@ public class MapScreen extends Screen {
 	@Override
 	protected void init() {
 		MapHud.WIDE.mode(mode);
-		MapHud.WIDE.linearFilter(rendering3D());
+		MapHud.WIDE.linearFilter(true);
 		if (threeD) {
 			targetZoom = clampZoom(targetZoom, true);
 			displayLogZoom = Math.log(targetZoom);
@@ -466,7 +466,7 @@ public class MapScreen extends Screen {
 		boolean use3D = canRender3D(sheet);
 		Player player = minecraft.player;
 		if (!use3D) {
-			sheet.linearFilter(false);
+			sheet.linearFilter(true);
 			hoveredSuggestion = hitSuggestion(mouseX, mouseY, size);
 			MapHud.draw(graphics, sheet, 0, 0, width, height, x, z, size);
 			contours(graphics, sheet, size);
@@ -508,6 +508,16 @@ public class MapScreen extends Screen {
 		graphics.drawString(font, words, x, y, colour);
 	}
 
+	/** Boxless cartographic contour elevation label with a soft frost halo for legibility on snow and valleys alike. */
+	private void contourTag(GuiGraphics graphics, Component words, int x, int y) {
+		int halo = 0xCCF2F7FB;
+		graphics.drawString(font, words, x - 1, y, halo, false);
+		graphics.drawString(font, words, x + 1, y, halo, false);
+		graphics.drawString(font, words, x, y - 1, halo, false);
+		graphics.drawString(font, words, x, y + 1, halo, false);
+		graphics.drawString(font, words, x, y, 0xFF1C3044, false);
+	}
+
 	/** Labels are drawn before the route so they cannot hide its slope colours. */
 	private void contours(GuiGraphics graphics, MapHud.Sheet sheet, double size) {
 		List<int[]> placed = new ArrayList<>();
@@ -520,12 +530,12 @@ public class MapScreen extends Screen {
 			if (px < half + 8 || px > width - half - 8) continue;
 			boolean overlaps = false;
 			for (int[] other : placed) {
-				if (Math.abs(px - other[0]) < Math.max(90, half + other[2] + 12) && Math.abs(py - other[1]) < 52) { overlaps = true; break; }
+				if (Math.abs(px - other[0]) < Math.max(96, half + other[2] + 16) && Math.abs(py - other[1]) < 56) { overlaps = true; break; }
 			}
 			if (overlaps) continue;
-			said(graphics, text, px - half, py - font.lineHeight / 2, 0xF6E8C8);
+			contourTag(graphics, text, px - half, py - font.lineHeight / 2);
 			placed.add(new int[] {px, py, half});
-			if (placed.size() >= 40) break;
+			if (placed.size() >= 32) break;
 		}
 	}
 
@@ -717,7 +727,9 @@ public class MapScreen extends Screen {
 						if (Math.max(fromX, toX) < 0 || Math.min(fromX, toX) > width || Math.max(fromY, toY) < 0 || Math.min(fromY, toY) > height) {
 							continue;
 						}
-						int col = pass == 0 ? outlineCol : hovered ? MapHud.solid(RouteGuide.colour(r, to)) : baseColour;
+						float[] hoveredCol = hovered ? RouteGuide.colour(r, to) : null;
+						int col = pass == 0 ? (hovered ? MapHud.casing(hoveredCol) : outlineCol)
+								: hovered ? MapHud.solid(hoveredCol) : baseColour;
 						MapHud.line(graphics, fromX, fromY, toX, toY, pass == 0 ? outlineW : lineW, col);
 					}
 				}
@@ -1023,7 +1035,7 @@ public class MapScreen extends Screen {
 			}
 			boolean overlaps = false;
 			for (int[] other : placed) {
-				if (Math.abs(px - other[0]) < Math.max(90, half + other[2] + 12) && Math.abs(py - other[1]) < 52) {
+				if (Math.abs(px - other[0]) < Math.max(96, half + other[2] + 16) && Math.abs(py - other[1]) < 56) {
 					overlaps = true;
 					break;
 				}
@@ -1031,9 +1043,9 @@ public class MapScreen extends Screen {
 			if (overlaps) {
 				continue;
 			}
-			said(graphics, text, px - half, py - font.lineHeight / 2, 0xF6E8C8);
+			contourTag(graphics, text, px - half, py - font.lineHeight / 2);
 			placed.add(new int[] {px, py, half});
-			if (placed.size() >= 28) {
+			if (placed.size() >= 24) {
 				break;
 			}
 		}

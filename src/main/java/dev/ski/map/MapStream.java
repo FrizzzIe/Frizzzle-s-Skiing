@@ -118,8 +118,7 @@ public final class MapStream {
 		drainRef[0] = () -> {
 			drainScheduled.set(false);
 			if (cancelled.getAsBoolean()) {
-				outQueue.clear();
-				inFlight.release(MAX_IN_FLIGHT);
+				while (outQueue.poll() != null) inFlight.release();
 				result.cancel(false);
 				return;
 			}
@@ -127,8 +126,7 @@ public final class MapStream {
 			while ((patch = outQueue.poll()) != null) {
 				inFlight.release();
 				if (cancelled.getAsBoolean()) {
-					outQueue.clear();
-					inFlight.release(MAX_IN_FLIGHT);
+					while (outQueue.poll() != null) inFlight.release();
 					result.cancel(false);
 					return;
 				}
@@ -145,16 +143,20 @@ public final class MapStream {
 		};
 
 		Consumer<MapPayload> enqueuePatch = patch -> {
-			while (!cancelled.getAsBoolean()) {
+			boolean acquired = false;
+			while (!cancelled.getAsBoolean() && !result.isDone()) {
 				try {
-					if (inFlight.tryAcquire(20, TimeUnit.MILLISECONDS)) break;
+					if (inFlight.tryAcquire(20, TimeUnit.MILLISECONDS)) {
+						acquired = true;
+						break;
+					}
 				} catch (InterruptedException interrupted) {
 					Thread.currentThread().interrupt();
 					return;
 				}
 			}
 			if (cancelled.getAsBoolean() || result.isDone()) {
-				inFlight.release();
+				if (acquired) inFlight.release();
 				return;
 			}
 			outQueue.add(patch);
@@ -208,6 +210,8 @@ public final class MapStream {
 			finishWhenDrained.run();
 			return;
 		}
+		Object[] tileLocks = new Object[across * across];
+		for (int t : order) tileLocks[t] = new Object();
 		AtomicInteger nextWindow = new AtomicInteger();
 		AtomicInteger pendingWindows = new AtomicInteger(windowCount);
 		Runnable[] launchNext = new Runnable[1];
@@ -236,10 +240,18 @@ public final class MapStream {
 						long tMinZ = ground.fromZ + (long) z0 * ground.scale;
 						long tMaxZ = ground.fromZ + (long) (z0 + height - 1) * ground.scale + ground.scale;
 						if (tMaxX < wMinX || tMinX > wMaxX || tMaxZ < wMinZ || tMinZ > wMaxZ) continue;
-						if (!hasPreview(preview, x0, z0, width, height, ground.side)) continue;
-						int upgraded = sampleTileRegion(ground, guess, observed, preview, x0, z0, width, height, false);
-						if (upgraded > 0 && !cancelled.getAsBoolean()) {
-							enqueuePatch.accept(MapPayload.ofRegion(ground, observed, preview, x0, z0, width, height));
+						MapPayload patch = null;
+						synchronized (tileLocks[t]) {
+							if (!cancelled.getAsBoolean() && !result.isDone()
+									&& hasPreview(preview, x0, z0, width, height, ground.side)) {
+								int upgraded = sampleTileRegion(ground, guess, observed, preview, x0, z0, width, height, false);
+								if (upgraded > 0 && !cancelled.getAsBoolean()) {
+									patch = MapPayload.ofRegion(ground, observed, preview, x0, z0, width, height);
+								}
+							}
+						}
+						if (patch != null && !cancelled.getAsBoolean()) {
+							enqueuePatch.accept(patch);
 						}
 					}
 				}

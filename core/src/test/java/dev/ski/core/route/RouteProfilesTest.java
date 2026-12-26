@@ -158,6 +158,20 @@ class RouteProfilesTest {
 	}
 
 	@Test
+	void routeFinderRestoresCallerGroundStartCellAcrossAllModes() {
+		for (Route.Mode mode : Route.Mode.values()) {
+			Ground g = terrain(64, 4, (x, z) -> 200 - z * 0.25);
+			int start = g.at(0.5, 0.5);
+			float originalHeight = g.height[start];
+			g.kind[start] = Route.WOODED;
+			Route route = RouteFinder.find(g, 0.5, originalHeight + 7.5, 0.5, 0.5, null, Route.Wish.down(0.3F).withMode(mode));
+			assertNotNull(route, mode + " route");
+			assertEquals(originalHeight, g.height[start], "Caller Ground height[start] must be restored after " + mode);
+			assertEquals(Route.WOODED, g.kind[start], "Caller Ground kind[start] must be restored after " + mode);
+		}
+	}
+
+	@Test
 	@EnabledIfSystemProperty(named = "ski.route.benchmark", matches = "true")
 	void maximumMapProfilesComplete() {
 		for (Route.Mode mode : new Route.Mode[] {Route.Mode.SAFE, Route.Mode.FAST}) {

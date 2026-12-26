@@ -1,41 +1,34 @@
 package dev.ski.core.route;
 
-import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Collections;
-import java.util.Comparator;
-import java.util.PriorityQueue;
 
-import dev.ski.core.terrain.Surface;
 import dev.ski.core.route.Route.Mode;
 import dev.ski.core.route.Route.Wish;
+import dev.ski.core.terrain.Surface;
 import org.jetbrains.annotations.Nullable;
 
-/** Direction- and speed-aware, bounded multi-label planning for the two optional route profiles. */
+/**
+ * Direction- and speed-aware, bounded multi-label planning for the two optional route profiles
+ * ({@link Mode#SAFE} and {@link Mode#FAST}), backed by flat primitive pools and
+ * {@link PrimitiveMinHeap.DoubleKey} to avoid per-label object allocations.
+ */
 final class RouteProfiles {
 	private static final int LABELS = 6, MAX_EXPANDED = 160_000;
 	private static final Surface[] SURFACES = Surface.values();
 	private static final double[][] ANGLES = new double[40][40];
 	private static final int[] HEADINGS = new int[40];
+
 	static {
 		for (int a = 0; a < 40; a++) {
 			HEADINGS[a] = Math.floorMod((int) Math.round(Math.atan2(RouteFinder.MOVE_Z[a], RouteFinder.MOVE_X[a]) * 8 / Math.PI), 16);
-			for (int b = 0; b < 40; b++) ANGLES[a][b] = Math.acos(Math.max(-1, Math.min(1,
-					RouteFinder.MOVE_X[a] * RouteFinder.MOVE_X[b] + RouteFinder.MOVE_Z[a] * RouteFinder.MOVE_Z[b])));
+			for (int b = 0; b < 40; b++) {
+				ANGLES[a][b] = Math.acos(Math.max(-1, Math.min(1,
+						RouteFinder.MOVE_X[a] * RouteFinder.MOVE_X[b] + RouteFinder.MOVE_Z[a] * RouteFinder.MOVE_Z[b])));
+			}
 		}
 	}
 
-	private static final class Label {
-		final int cell, move, bucket, order;
-		final double cost, priority, length;
-		final RouteMotion motion;
-		final Label parent;
-		boolean active = true;
-
-		Label(int cell, int move, int bucket, int order, double cost, double priority, double length, RouteMotion motion, Label parent) {
-			this.cell = cell; this.move = move; this.bucket = bucket; this.order = order;
-			this.cost = cost; this.priority = priority; this.length = length; this.motion = motion.copy(); this.parent = parent;
-		}
+	private RouteProfiles() {
 	}
 
 	static Route find(Ground ground, double x, double z, double speed, Route plan, Wish wish) {
@@ -94,100 +87,180 @@ final class RouteProfiles {
 				}
 			}
 		}
-		Label[] kept = new Label[size * LABELS], cheapest = new Label[size];
-		PriorityQueue<Label> queue = new PriorityQueue<>(Comparator.comparingDouble((Label label) -> label.priority).thenComparingInt(label -> label.order));
+
+		// Flat primitive label pool: eliminates hundreds of thousands of Label + RouteMotion allocations per search.
+		int cap = 8192;
+		int[] stCell = new int[cap];
+		int[] stParent = new int[cap];
+		int[] stBucket = new int[cap];
+		byte[] stMove = new byte[cap];
+		byte[] stActive = new byte[cap];
+		double[] stCost = new double[cap];
+		double[] stLength = new double[cap];
+		double[] stSpeed = new double[cap];
+		double[] stStore = new double[cap];
+		double[] stHeight = new double[cap];
+		double[] stPeak = new double[cap];
+		double[] stAir = new double[cap];
+		double[] stVert = new double[cap];
+
+		int[] kept = new int[size * LABELS];
+		int[] cheapest = new int[size];
+		Arrays.fill(kept, -1);
+		Arrays.fill(cheapest, -1);
+
+		PrimitiveMinHeap.DoubleKey queue = new PrimitiveMinHeap.DoubleKey(4096);
 		RouteMotion initial = new RouteMotion(speed), motion = new RouteMotion(0);
-		Label first = new Label(start, -1, -1, 0, 0, 0, 0, initial, null), end = first;
-		kept[start * LABELS] = cheapest[start] = first;
-		queue.add(first);
+		stCell[0] = start;
+		stParent[0] = -1;
+		stBucket[0] = -1;
+		stMove[0] = -1;
+		stActive[0] = 1;
+		stCost[0] = 0;
+		stLength[0] = 0;
+		stSpeed[0] = initial.speed;
+		stStore[0] = initial.store;
+		stHeight[0] = initial.height;
+		stPeak[0] = initial.peak;
+		stAir[0] = initial.air;
+		stVert[0] = initial.vertical;
+		kept[start * LABELS] = 0;
+		cheapest[start] = 0;
+		queue.add(0, 0);
+
+		int end = 0, labelCount = 1, expanded = 0, firstRejoinHit = -1;
 		double best = 0;
-		int order = 1, expanded = 0, firstRejoinHit = -1;
 		boolean arrived = false;
-		while (!queue.isEmpty() && expanded < MAX_EXPANDED) {
-			Label at = queue.poll();
-			if (!at.active) continue;
+		while (queue.size > 0 && expanded < MAX_EXPANDED) {
+			int at = queue.poll();
+			if (stActive[at] == 0) continue;
 			expanded++;
-			if ((destInside || !rejoin) && at.cell == target) { end = at; arrived = true; break; }
-			if (rejoinZone != null && rejoinZone[at.cell]) {
+			int atCell = stCell[at];
+			if ((destInside || !rejoin) && atCell == target) { end = at; arrived = true; break; }
+			if (rejoinZone != null && rejoinZone[atCell]) {
 				if (firstRejoinHit < 0) firstRejoinHit = expanded;
 				else if (expanded - firstRejoinHit >= 4000) break;
 			}
-			double drop = ground.height[start] - ground.height[at.cell];
-			double outward = distance(ground, start, at.cell);
+			double drop = ground.height[start] - ground.height[atCell];
+			double outward = distance(ground, start, atCell);
 			// Endpoint progress, rather than accumulated acceleration or path length, gives loops no reward.
-			double worth = (safe ? drop : 0.6 * drop + 0.20 * outward) - at.cost;
-			if (drop >= 6 && at.length >= 24 && worth > best) { best = worth; end = at; }
-			int atX = at.cell % ground.side, atZ = at.cell / ground.side;
+			double worth = (safe ? drop : 0.6 * drop + 0.20 * outward) - stCost[at];
+			if (drop >= 6 && stLength[at] >= 24 && worth > best) { best = worth; end = at; }
+			int atX = atCell % ground.side, atZ = atCell / ground.side;
+			int atMove = stMove[at];
+			double atAir = stAir[at];
 			for (int move = 0; move < RouteFinder.STEPS.length; move++) {
 				int toX = atX + RouteFinder.MOVE_CELL_X[move], toZ = atZ + RouteFinder.MOVE_CELL_Z[move];
 				if (toX < 0 || toZ < 0 || toX >= ground.side || toZ >= ground.side) continue;
 				int to = toX + toZ * ground.side;
-				if (to == start || !open(ground.kind[to])) continue;
+				if (to == start || !Ground.open(ground.kind[to])) continue;
 				double length = RouteFinder.MOVE_LENGTH[move] * scale;
-				double angle = at.move < 0 ? 0 : ANGLES[at.move][move];
-				if (angle > Math.PI * 0.76 || at.motion.air > 0 && angle > 0.08) continue;
-				double span = at.move < 0 ? length : (length + RouteFinder.MOVE_LENGTH[at.move] * scale) / 2;
-				motion.set(at.motion);
-				motion.turn(angle / span, SURFACES[ground.surface[at.cell]], ground.steep[at.cell]);
+				double angle = atMove < 0 ? 0 : ANGLES[atMove][move];
+				if (angle > Math.PI * 0.76 || atAir > 0 && angle > 0.08) continue;
+				double span = atMove < 0 ? length : (length + RouteFinder.MOVE_LENGTH[atMove] * scale) / 2;
+				motion.speed = stSpeed[at];
+				motion.store = stStore[at];
+				motion.height = stHeight[at];
+				motion.peak = stPeak[at];
+				motion.air = atAir;
+				motion.vertical = stVert[at];
+				motion.ticks = motion.airborneTicks = motion.loss = 0;
+				motion.turn(angle / span, SURFACES[ground.surface[atCell]], ground.steep[atCell]);
 				double extra = (safe ? 8 : 1.5) * angle * angle / span + (safe ? 0.3 : 0.08) * angle;
-				if (at.move < 0 && guidance != null && guidance.hasHeading()) {
+				if (atMove < 0 && guidance != null && guidance.hasHeading()) {
 					extra += RouteGuidance.headingPenalty(guidance.headingX(), guidance.headingZ(),
 							RouteFinder.MOVE_X[move], RouteFinder.MOVE_Z[move], speed, safe);
 				}
-				int previous = at.cell;
+				int previous = atCell;
 				boolean valid = true;
-				for (byte step : RouteFinder.STEPS[move]) {
+				byte[] steps = RouteFinder.STEPS[move];
+				double along = length / steps.length;
+				for (byte step : steps) {
 					int cell = previous + RouteFinder.STEP_X[step] + RouteFinder.STEP_Z[step] * ground.side;
 					if (!step(ground, previous, cell)) { valid = false; break; }
-					double along = length / RouteFinder.STEPS[move].length, rise = ground.height[cell] - ground.height[previous];
+					double rise = ground.height[cell] - ground.height[previous];
 					double slope = slope(ground, cell, move), before = slope(ground, previous, move);
 					Surface surface = SURFACES[ground.surface[cell]];
 					motion.advance(along, rise, before, slope, surface, scale);
-					double rough = Math.max(0, ground.rough[cell] - 0.25);
-					double trees = ground.near[cell] == 1 ? 0.8 : ground.near[cell] == 2 ? 0.2 : ground.kind[cell] == Route.WOODED ? 0.12 : 0;
+					double basePerBlock = StepCostModel.profileCellBase(ground, cell, ground.kind[cell], safe, false);
 					if (safe) {
 						double grade = Math.abs(slope), over = Math.max(0, grade - wish.gentle());
-						extra += along * (0.025 + 0.65 * grade * grade + 6 * over * over + 1.2 * rough + trees);
+						extra += along * (basePerBlock + 0.65 * grade * grade + 6 * over * over);
 						extra += 2 * Math.abs(slope - before) + 2 * Math.max(0, -rise - scale);
 					} else {
-						extra += along * (0.012 + 0.18 * rough + 0.3 * trees);
+						extra += along * basePerBlock;
 						extra += 0.3 * Math.max(0, rise) + 0.4 * Math.max(0, -rise - scale);
 					}
 					if (corridorDist != null) {
 						extra += along * RouteGuidance.corridorPenalty(corridorDist[cell], guidance.stickiness(), safe ? 0.12 : 0.09);
 					}
-					if (!surface.skiable()) extra += along * 0.8 + 2.5 * Math.max(0, rise);
-					else if (motion.speed <= surface.push + 0.01) extra += along * 0.2 + 2.5 * Math.max(0, rise);
+					extra += StepCostModel.profileLowSpeedPenalty(surface, motion.speed, along, rise);
 					previous = cell;
 				}
 				if (!valid) continue;
 				extra += safe ? 0.3 * motion.airborneTicks + motion.loss : 0.12 * motion.ticks + 0.035 * motion.airborneTicks + 1.5 * motion.loss;
-				double cost = at.cost + extra;
+				double cost = stCost[at] + extra;
 				int heading = HEADINGS[move];
 				int bucket = heading * 16 + (safe ? 0 : Math.min(3, (int) (motion.speed / 0.5)) * 4 + (motion.store >= 0.5 ? 2 : 0) + (motion.air > 0 ? 1 : 0));
 				int slot = -1, worst = -1;
-				for (int i = to * LABELS; i < (to + 1) * LABELS; i++) {
-					Label old = kept[i];
-					if (old == null) { if (slot < 0) slot = i; continue; }
-					if (old.bucket == bucket) { slot = old.cost <= cost ? -2 : i; break; }
-					if (worst < 0 || rank(old, safe) > rank(kept[worst], safe)) worst = i;
+				double worstRank = Double.NEGATIVE_INFINITY;
+				int baseSlot = to * LABELS;
+				for (int i = baseSlot; i < baseSlot + LABELS; i++) {
+					int old = kept[i];
+					if (old < 0) { if (slot < 0) slot = i; continue; }
+					if (stBucket[old] == bucket) { slot = stCost[old] <= cost ? -2 : i; break; }
+					double r = rank(stCost[old], stSpeed[old], stStore[old], safe);
+					if (worst < 0 || r > worstRank) { worst = i; worstRank = r; }
 				}
 				if (slot == -2) continue;
 				if (slot < 0) {
-					if (cost - (safe ? 0 : 1.5 * motion.speed + 0.2 * motion.store) >= rank(kept[worst], safe)) continue;
+					if (rank(cost, motion.speed, motion.store, safe) >= worstRank) continue;
 					slot = worst;
 				}
-				if (kept[slot] != null) kept[slot].active = false;
+				if (kept[slot] >= 0) stActive[kept[slot]] = 0;
+
+				if (labelCount == cap) {
+					cap *= 2;
+					stCell = Arrays.copyOf(stCell, cap);
+					stParent = Arrays.copyOf(stParent, cap);
+					stBucket = Arrays.copyOf(stBucket, cap);
+					stMove = Arrays.copyOf(stMove, cap);
+					stActive = Arrays.copyOf(stActive, cap);
+					stCost = Arrays.copyOf(stCost, cap);
+					stLength = Arrays.copyOf(stLength, cap);
+					stSpeed = Arrays.copyOf(stSpeed, cap);
+					stStore = Arrays.copyOf(stStore, cap);
+					stHeight = Arrays.copyOf(stHeight, cap);
+					stPeak = Arrays.copyOf(stPeak, cap);
+					stAir = Arrays.copyOf(stAir, cap);
+					stVert = Arrays.copyOf(stVert, cap);
+				}
+
+				int next = labelCount++;
+				stCell[next] = to;
+				stParent[next] = at;
+				stBucket[next] = bucket;
+				stMove[next] = (byte) move;
+				stActive[next] = 1;
+				stCost[next] = cost;
+				stLength[next] = stLength[at] + length;
+				stSpeed[next] = motion.speed;
+				stStore[next] = motion.store;
+				stHeight[next] = motion.height;
+				stPeak[next] = motion.peak;
+				stAir[next] = motion.air;
+				stVert[next] = motion.vertical;
+
+				kept[slot] = next;
+				int prevCheapest = cheapest[to];
+				if (prevCheapest < 0 || cost < stCost[prevCheapest]) cheapest[to] = next;
 				// Free descent uses a benefit-biased queue to reach useful downhill corridors promptly.
 				// This is a bounded approximate search, not an optimal-path proof. Costs remain nonnegative,
 				// and reward depends only on endpoint progress, so revisiting a loop cannot farm a benefit.
 				double heuristic = target < 0 ? -0.85 * (safe ? ground.height[start] - ground.height[to]
 						: 0.6 * (ground.height[start] - ground.height[to]) + 0.20 * distance(ground, start, to))
-						: distance(ground, to, target) * (safe ? 0.025 : 0.042);
-				Label next = new Label(to, move, bucket, order++, cost, cost + heuristic, at.length + length, motion, at);
-				kept[slot] = next;
-				if (cheapest[to] == null || cost < cheapest[to].cost) cheapest[to] = next;
-				queue.add(next);
+						: distance(ground, to, target) * (safe ? StepCostModel.LENGTH_SAFE : 0.042);
+				queue.add(cost + heuristic, next);
 			}
 		}
 
@@ -198,25 +271,25 @@ final class RouteProfiles {
 			for (int p = planNear + 1; p <= planOut; p++) {
 				double segLen = Math.hypot(joinRoute.x[p] - joinRoute.x[p - 1], joinRoute.z[p] - joinRoute.z[p - 1]);
 				int c = ground.at(joinRoute.x[p], joinRoute.z[p]);
-				double rough = Math.max(0, ground.rough[c] - 0.25);
-				double trees = ground.near[c] == 1 ? 0.8 : ground.near[c] == 2 ? 0.2 : ground.kind[c] == Route.WOODED ? 0.12 : 0;
-				double perBlock = safe ? (0.025 + 1.2 * rough + trees) : (0.06 + 0.18 * rough + 0.3 * trees);
+				double perBlock = StepCostModel.profileCellBase(ground, c, ground.kind[c], safe, false);
 				cumCost[p - planNear] = cumCost[p - planNear - 1] + segLen * perBlock;
 			}
 			double bestScore = Double.POSITIVE_INFINITY;
-			Label bestLabel = null;
+			int bestLabel = -1;
 			for (int point = minJoin; point <= planOut; point = point < planOut && point + 2 > planOut ? planOut : point + 2) {
 				int middle = ground.at(joinRoute.x[point], joinRoute.z[point]);
-				Label chosen = null;
+				int chosen = -1;
 				for (int dz = -3; dz <= 3; dz++) for (int dx = -3; dx <= 3; dx++) {
 					int cx = middle % ground.side + dx, cz = middle / ground.side + dz;
 					if (cx < 0 || cz < 0 || cx >= ground.side || cz >= ground.side) continue;
-					Label candidate = cheapest[cx + cz * ground.side];
-					if (candidate != null && (chosen == null || candidate.cost < chosen.cost)
-							&& clear(ground, worldX(ground, candidate.cell), worldZ(ground, candidate.cell), joinRoute.x[point], joinRoute.z[point])) chosen = candidate;
+					int candidate = cheapest[cx + cz * ground.side];
+					if (candidate >= 0 && (chosen < 0 || stCost[candidate] < stCost[chosen])
+							&& clear(ground, worldX(ground, stCell[candidate]), worldZ(ground, stCell[candidate]), joinRoute.x[point], joinRoute.z[point])) {
+						chosen = candidate;
+					}
 				}
-				if (chosen != null) {
-					double score = chosen.cost - cumCost[point - planNear] + 0.02 * (point - minJoin);
+				if (chosen >= 0) {
+					double score = stCost[chosen] - cumCost[point - planNear] + 0.02 * (point - minJoin);
 					if (score < bestScore) {
 						bestScore = score;
 						bestLabel = chosen;
@@ -224,44 +297,46 @@ final class RouteProfiles {
 					}
 				}
 			}
-			if (bestLabel != null) end = bestLabel;
+			if (bestLabel >= 0) end = bestLabel;
 			else lost = true;
 		} else if (!reachedDestination && plan != null && !lost) {
 			for (int point = planOut; point > planNear + 16 && join < 0; point -= 4) {
 				int middle = ground.at(plan.x[point], plan.z[point]);
-				Label chosen = null;
+				int chosen = -1;
 				for (int dz = -3; dz <= 3; dz++) for (int dx = -3; dx <= 3; dx++) {
 					int cx = middle % ground.side + dx, cz = middle / ground.side + dz;
 					if (cx < 0 || cz < 0 || cx >= ground.side || cz >= ground.side) continue;
-					Label candidate = cheapest[cx + cz * ground.side];
-					if (candidate != null && (chosen == null || candidate.cost < chosen.cost)
-							&& clear(ground, worldX(ground, candidate.cell), worldZ(ground, candidate.cell), plan.x[point], plan.z[point])) chosen = candidate;
+					int candidate = cheapest[cx + cz * ground.side];
+					if (candidate >= 0 && (chosen < 0 || stCost[candidate] < stCost[chosen])
+							&& clear(ground, worldX(ground, stCell[candidate]), worldZ(ground, stCell[candidate]), plan.x[point], plan.z[point])) {
+						chosen = candidate;
+					}
 				}
-				if (chosen != null) { end = chosen; join = point; }
+				if (chosen >= 0) { end = chosen; join = point; }
 			}
 			lost = join < 0 && planOut + 1 < plan.size;
 		}
 		if (wish.there() && !reachedDestination && join < 0) {
 			double nearest = Double.POSITIVE_INFINITY;
-			for (Label label : cheapest) if (label != null) {
-				double value = label.cost + 0.5 * Math.hypot(worldX(ground, label.cell) - wish.x(), worldZ(ground, label.cell) - wish.z());
+			for (int label : cheapest) if (label >= 0) {
+				double value = stCost[label] + 0.5 * Math.hypot(worldX(ground, stCell[label]) - wish.x(), worldZ(ground, stCell[label]) - wish.z());
 				if (value < nearest) { nearest = value; end = label; }
 			}
 		}
-		if (end == first || !wish.there() && join < 0 && best <= 0) return null;
-		return build(ground, end, speed, joinRoute, join, lost, rejoin, wish);
+		if (end == 0 || !wish.there() && join < 0 && best <= 0) return null;
+		return build(ground, end, stCell, stParent, stMove, speed, joinRoute, join, lost, rejoin, wish);
 	}
 
 	private static int findOpenNear(Ground g, double x, double z, int maxRadius) {
 		if (!g.inside(x, z, 0)) return -1;
 		int middle = g.at(x, z);
-		if (open(g.kind[middle])) return middle;
+		if (Ground.open(g.kind[middle])) return middle;
 		int mx = middle % g.side, mz = middle / g.side;
 		for (int r = 1; r <= maxRadius; r++) {
 			for (int dz = -r; dz <= r; dz++) for (int dx = -r; dx <= r; dx++) {
 				if (Math.abs(dx) != r && Math.abs(dz) != r) continue;
 				int cx = mx + dx, cz = mz + dz;
-				if (cx >= 0 && cz >= 0 && cx < g.side && cz < g.side && open(g.kind[cx + cz * g.side])) return cx + cz * g.side;
+				if (cx >= 0 && cz >= 0 && cx < g.side && cz < g.side && Ground.open(g.kind[cx + cz * g.side])) return cx + cz * g.side;
 			}
 		}
 		return -1;
@@ -283,26 +358,30 @@ final class RouteProfiles {
 		return -1;
 	}
 
-	private static double rank(Label label, boolean safe) { return label.cost - (safe ? 0 : 1.5 * label.motion.speed + 0.2 * label.motion.store); }
-	private static double distance(Ground g, int a, int b) { return Math.hypot(a % g.side - b % g.side, a / g.side - b / g.side) * g.scale; }
+	private static double rank(double cost, double speed, double store, boolean safe) {
+		return cost - (safe ? 0 : 1.5 * speed + 0.2 * store);
+	}
+
+	private static double distance(Ground g, int a, int b) {
+		return Math.hypot(a % g.side - b % g.side, a / g.side - b / g.side) * g.scale;
+	}
+
 	private static double worldX(Ground g, int cell) { return g.fromX + (cell % g.side + 0.5) * g.scale; }
 	private static double worldZ(Ground g, int cell) { return g.fromZ + (cell / g.side + 0.5) * g.scale; }
 	private static double slope(Ground g, int cell, int move) { return g.gradX[cell] * RouteFinder.MOVE_X[move] + g.gradZ[cell] * RouteFinder.MOVE_Z[move]; }
-	private static boolean open(byte kind) { return kind == Route.OPEN || kind == Route.WOODED; }
 
 	private static boolean step(Ground g, int from, int to) {
-		if (!open(g.kind[to])) return false;
-		double rise = g.height[to] - g.height[from];
-		if (rise > 1.01 * g.scale || rise < (g.scale == 1 ? -3.01 : -2 * g.scale)) return false;
+		if (!Ground.open(g.kind[to])) return false;
+		if (!StepCostModel.verticalStepValid(g.height[to] - g.height[from], g.scale)) return false;
 		int dx = to % g.side - from % g.side, dz = to / g.side - from / g.side;
-		return dx == 0 || dz == 0 || open(g.kind[from + dx]) && open(g.kind[from + dz * g.side]);
+		return dx == 0 || dz == 0 || Ground.open(g.kind[from + dx]) && Ground.open(g.kind[from + dz * g.side]);
 	}
 
 	/** Check every crossed cell and both sides of diagonal transitions, including during smoothing. */
 	static boolean clear(Ground g, double x, double z, double toX, double toZ) {
 		if (!g.inside(x, z, 0) || !g.inside(toX, toZ, 0)) return false;
 		int parts = Math.max(1, (int) Math.ceil(Math.hypot(toX - x, toZ - z) * 2 / g.scale)), previous = g.at(x, z);
-		if (!open(g.kind[previous])) return false;
+		if (!Ground.open(g.kind[previous])) return false;
 		for (int i = 1; i <= parts; i++) {
 			int cell = g.at(x + (toX - x) * i / parts, z + (toZ - z) * i / parts);
 			if (!step(g, previous, cell)) return false;
@@ -311,34 +390,81 @@ final class RouteProfiles {
 		return true;
 	}
 
-	private static Route build(Ground g, Label end, double speed, @Nullable Route plan, int join, boolean lost, boolean rejoin, Wish wish) {
-		ArrayList<Label> labels = new ArrayList<>();
-		for (Label at = end; at != null; at = at.parent) labels.add(at);
-		Collections.reverse(labels);
-		ArrayList<double[]> points = new ArrayList<>();
-		for (int i = 0; i < labels.size() - 1; i++) {
-			int a = labels.get(i).cell, b = labels.get(i + 1).cell;
+	private static Route build(Ground g, int end, int[] stCell, int[] stParent, byte[] stMove,
+			double speed, @Nullable Route plan, int join, boolean lost, boolean rejoin, Wish wish) {
+		int chainLen = 0;
+		for (int at = end; at >= 0; at = stParent[at]) chainLen++;
+		int[] chain = new int[chainLen];
+		for (int at = end, i = chainLen - 1; at >= 0; at = stParent[at], i--) chain[i] = at;
+
+		double[] bufX = new double[Math.max(64, chainLen * 4)];
+		double[] bufZ = new double[bufX.length];
+		int local = 0;
+		for (int i = 0; i < chainLen - 1; i++) {
+			int a = stCell[chain[i]], b = stCell[chain[i + 1]];
 			double x = worldX(g, a), z = worldZ(g, a), toX = worldX(g, b), toZ = worldZ(g, b);
 			// A slanted grid move may need its staircase to avoid a corner obstacle.
-			if (clear(g, x, z, toX, toZ)) append(points, x, z, toX, toZ);
-			else for (byte step : RouteFinder.STEPS[labels.get(i + 1).move]) {
-				int next = a + RouteFinder.STEP_X[step] + RouteFinder.STEP_Z[step] * g.side;
-				append(points, worldX(g, a), worldZ(g, a), worldX(g, next), worldZ(g, next));
-				a = next;
+			if (clear(g, x, z, toX, toZ)) {
+				int steps = Math.max(1, (int) Math.ceil(Math.hypot(toX - x, toZ - z)));
+				if (local + steps + 2 > bufX.length) {
+					int nextCap = Math.max(bufX.length * 2, local + steps + 2);
+					bufX = Arrays.copyOf(bufX, nextCap);
+					bufZ = Arrays.copyOf(bufZ, nextCap);
+				}
+				for (int s = 0; s < steps; s++) {
+					bufX[local] = x + (toX - x) * s / steps;
+					bufZ[local++] = z + (toZ - z) * s / steps;
+				}
+			} else {
+				for (byte step : RouteFinder.STEPS[stMove[chain[i + 1]]]) {
+					int next = a + RouteFinder.STEP_X[step] + RouteFinder.STEP_Z[step] * g.side;
+					double sx = worldX(g, a), sz = worldZ(g, a), nx = worldX(g, next), nz = worldZ(g, next);
+					int steps = Math.max(1, (int) Math.ceil(Math.hypot(nx - sx, nz - sz)));
+					if (local + steps + 2 > bufX.length) {
+						int nextCap = Math.max(bufX.length * 2, local + steps + 2);
+						bufX = Arrays.copyOf(bufX, nextCap);
+						bufZ = Arrays.copyOf(bufZ, nextCap);
+					}
+					for (int s = 0; s < steps; s++) {
+						bufX[local] = sx + (nx - sx) * s / steps;
+						bufZ[local++] = sz + (nz - sz) * s / steps;
+					}
+					a = next;
+				}
 			}
 		}
-		double endX = worldX(g, end.cell), endZ = worldZ(g, end.cell);
+		double endX = worldX(g, stCell[end]), endZ = worldZ(g, stCell[end]);
 		if (join >= 0) {
-			append(points, endX, endZ, plan.x[join], plan.z[join]);
-			endX = plan.x[join]; endZ = plan.z[join];
+			double jx = plan.x[join], jz = plan.z[join];
+			int steps = Math.max(1, (int) Math.ceil(Math.hypot(jx - endX, jz - endZ)));
+			if (local + steps + 2 > bufX.length) {
+				int nextCap = Math.max(bufX.length * 2, local + steps + 2);
+				bufX = Arrays.copyOf(bufX, nextCap);
+				bufZ = Arrays.copyOf(bufZ, nextCap);
+			}
+			for (int s = 0; s < steps; s++) {
+				bufX[local] = endX + (jx - endX) * s / steps;
+				bufZ[local++] = endZ + (jz - endZ) * s / steps;
+			}
+			endX = jx;
+			endZ = jz;
 		}
-		points.add(new double[] {endX, endZ});
-		int local = points.size(), rest = join < 0 ? 0 : plan.size - join - 1;
-		double[] xs = new double[local + rest], zs = new double[xs.length];
-		for (int i = 0; i < local; i++) { xs[i] = points.get(i)[0]; zs[i] = points.get(i)[1]; }
+		if (local + 1 > bufX.length) {
+			bufX = Arrays.copyOf(bufX, local + 1);
+			bufZ = Arrays.copyOf(bufZ, local + 1);
+		}
+		bufX[local] = endX;
+		bufZ[local++] = endZ;
+
+		int rest = join < 0 ? 0 : plan.size - join - 1;
+		double[] xs = new double[local + rest], zs = new double[local + rest];
+		System.arraycopy(bufX, 0, xs, 0, local);
+		System.arraycopy(bufZ, 0, zs, 0, local);
 		// A broader kernel rounds bends over several blocks, with terrain checks at every update.
+		double[] oldX = new double[local], oldZ = new double[local];
 		for (int pass = 0; pass < (wish.mode() == Mode.SAFE ? 48 : 32); pass++) {
-			double[] oldX = Arrays.copyOf(xs, local), oldZ = Arrays.copyOf(zs, local);
+			System.arraycopy(xs, 0, oldX, 0, local);
+			System.arraycopy(zs, 0, oldZ, 0, local);
 			for (int i = 1; i < local - 1; i++) {
 				double x = (oldX[i - 1] + 2 * oldX[i] + oldX[i + 1]) / 4;
 				double z = (oldZ[i - 1] + 2 * oldZ[i] + oldZ[i + 1]) / 4;
@@ -403,10 +529,5 @@ final class RouteProfiles {
 			route.speed[i] = surface.skiable() && motion.speed > surface.push + 0.01 ? (float) motion.speed : 0;
 			previousX = dx; previousZ = dz; previousLength = along;
 		}
-	}
-
-	private static void append(ArrayList<double[]> points, double x, double z, double toX, double toZ) {
-		int steps = Math.max(1, (int) Math.ceil(Math.hypot(toX - x, toZ - z)));
-		for (int i = 0; i < steps; i++) points.add(new double[] {x + (toX - x) * i / steps, z + (toZ - z) * i / steps});
 	}
 }

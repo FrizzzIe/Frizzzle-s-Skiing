@@ -39,18 +39,12 @@ public final class RouteRecommender {
 	private static final int MAX_STATES = 600_000;
 	private static final int MAX_EXPANDED = 380_000;
 
-	/** Terrain and climb cost parameters aligned with RouteFinder / RouteProfiles. */
-	private static final double LENGTH_BALANCED = 0.03, LENGTH_SAFE = 0.025, LENGTH_FAST = 0.012;
-	private static final double ROUGH_BALANCED = 0.6, EVEN = 0.25;
-	private static final double STEEP = 0.5, STEEPEST = 1, SLOPED = 0.06, DOWN = 0.6;
-	private static final double[] NEAR = {0, 0.4, 0.12};
-	private static final double AMONG = 0.1;
-	private static final double FALL = 1, FALL_MOST = 3, FALL_AWAY = 2;
-	private static final double POLED = 0.35, WALKED = 0.5, CLIMBED = 2.5;
-	private static final double STEP = 0.6, STEP_MOST = 1.01;
-	private static final int STOOD = 2;
-	private static final int CUT = 32;
-	private static final float CUT_STEEPER = 0.05F;
+	/** Terrain and climb cost parameters aligned with {@link StepCostModel}. */
+	private static final double DOWN = StepCostModel.DOWN;
+	private static final double FALL = StepCostModel.FALL, FALL_MOST = StepCostModel.FALL_MOST;
+	private static final double POLED = StepCostModel.POLED_BALANCED, WALKED = StepCostModel.WALKED_BALANCED, CLIMBED = StepCostModel.CLIMBED;
+	private static final double STEP = StepCostModel.STEP;
+	private static final int STOOD = StepCostModel.STOOD;
 
 	/** Candidate bucketing and corridor deduplication parameters. */
 	private static final int SECTORS = 24;
@@ -143,7 +137,7 @@ public final class RouteRecommender {
 		double maxReach = Math.min(Maths.clamp(reach, REACH_LEAST, REACH_MOST), (side / 2) * (double) scale);
 		double maxReachSq = maxReach * maxReach;
 
-		// Precompute per-cell static penalties (balanced/safe/fast).
+		// Precompute per-cell static penalties (balanced/safe/fast) via shared StepCostModel.
 		double[] terrain = new double[cellCount];
 		boolean[] stoodOn = new boolean[cellCount];
 		for (int cell = 0; cell < cellCount; cell++) {
@@ -152,17 +146,10 @@ public final class RouteRecommender {
 				continue;
 			}
 			boolean stood = stoodOn[cell] = scale > 1 && Math.abs(cell % side - startX) <= STOOD && Math.abs(cell / side - startZ) <= STOOD;
-			double rough = Math.max(0, country.rough[cell] - EVEN);
-			double trees = country.near[cell] == 1 ? (mode == Mode.SAFE ? 0.8 : NEAR[1])
-					: country.near[cell] == 2 ? (mode == Mode.SAFE ? 0.2 : NEAR[2])
-					: k == WOODED ? (mode == Mode.SAFE ? 0.12 : AMONG) : 0;
 			if (mode == Mode.BALANCED) {
-				terrain[cell] = LENGTH_BALANCED + (stood ? 0 : ROUGH_BALANCED * rough + STEEP * Math.max(0, country.steep[cell] - STEEPEST)
-						+ SLOPED * Math.max(0, country.steep[cell] - gentle)) + trees;
-			} else if (mode == Mode.SAFE) {
-				terrain[cell] = LENGTH_SAFE + (stood ? 0 : 1.2 * rough) + trees;
+				terrain[cell] = StepCostModel.balancedCellCost(country, cell, k, gentle, stood);
 			} else {
-				terrain[cell] = LENGTH_FAST + (stood ? 0 : 0.18 * rough) + 0.3 * trees;
+				terrain[cell] = StepCostModel.profileCellBase(country, cell, k, mode == Mode.SAFE, stood);
 			}
 		}
 
@@ -185,7 +172,7 @@ public final class RouteRecommender {
 		int[] slotState = new int[cellCount * QUADRANTS];
 		Arrays.fill(slotState, -1);
 
-		Heap heap = new Heap();
+		PrimitiveMinHeap.FloatKey heap = new PrimitiveMinHeap.FloatKey(8192);
 		int stateCount = 0;
 
 		// Seed initial state.
@@ -330,7 +317,7 @@ public final class RouteRecommender {
 					byte toKind = to == start ? OPEN : country.kind[to];
 					float toH = to == start ? startHeight : country.height[to];
 					double rise = toH - atH;
-					if (!Ground.open(toKind) || rise > STEP_MOST * scale || rise < (scale > 1 ? -FALL_AWAY * scale : -FALL_MOST - 0.01)) {
+					if (!Ground.open(toKind) || !StepCostModel.verticalStepValid(rise, scale)) {
 						continue moving;
 					}
 					if (stepX != 0 && stepZ != 0 && (!Ground.open(country.kind[at + stepX]) || !Ground.open(country.kind[at + stepZ * side]))) {
@@ -378,11 +365,7 @@ public final class RouteRecommender {
 						} else {
 							extra += partAlong * terrain[to] + 0.4 * Math.max(0, -rise - scale);
 						}
-						if (!surface.skiable()) {
-							extra += partAlong * 0.8 + 2.5 * Math.max(0, rise);
-						} else if (motion.speed <= surface.push + 0.01) {
-							extra += partAlong * 0.25 + 2.5 * Math.max(0, rise);
-						}
+						extra += StepCostModel.profileLowSpeedPenalty(surface, motion.speed, partAlong, rise);
 					}
 
 					if ((float) (curCost + extra) >= ceiling) {
@@ -743,81 +726,17 @@ public final class RouteRecommender {
 	/** Converts a cell chain into a smoothed {@link Route} while preserving terrain clearances and slope limits. */
 	@Nullable
 	private static Route buildRoute(Ground country, int start, float startHeight, Candidate cand, double speed, Wish wish) {
-		int side = country.side, scale = country.scale;
+		int scale = country.scale;
 		int[] cells = cand.cells;
 		byte[] moved = cand.moved;
-		int count = cells.length;
-		if (count < 2) {
+		if (cells.length < 2) {
 			return null;
 		}
-		double gentle = wish.gentle();
-		float[] gradX = country.gradX, gradZ = country.gradZ;
-		byte[] kind = country.kind;
-
-		// Corner cutting (same geometric spirit as RouteFinder).
-		int[] corners = new int[count];
-		int cornered = 0;
-		corners[cornered++] = 0;
-		float[] roughs = new float[CUT + 1], steeps = new float[CUT + 1], downs = new float[CUT + 1];
-		byte[] nears = new byte[CUT + 1];
-		for (int i = 0; i < count - 1;) {
-			int to = i + 1;
-			float rough = country.rough[cells[i]], steep = country.steep[cells[i]], down = 0;
-			byte near = country.near[cells[i]];
-			for (int j = i + 1; j <= Math.min(count - 1, i + CUT); j++) {
-				rough = roughs[j - i] = Math.max(rough, country.rough[cells[j]]);
-				steep = steeps[j - i] = Math.max(steep, country.steep[cells[j]]);
-				near = nears[j - i] = (byte) Math.max(near, country.near[cells[j]] == 0 ? 0 : 3 - country.near[cells[j]]);
-				down = downs[j - i] = Math.max(down, -(float) (gradX[cells[j]] * RouteFinder.MOVE_X[moved[j]] + gradZ[cells[j]] * RouteFinder.MOVE_Z[moved[j]]));
-			}
-			for (int j = Math.min(count - 1, i + CUT); j > i + 1; j--) {
-				if (country.straight(cells[i], cells[j], roughs[j - i] + 0.1F, Math.max(steeps[j - i], (float) STEEPEST),
-						nears[j - i], (float) Math.max(downs[j - i], gentle) + CUT_STEEPER)) {
-					to = j;
-					break;
-				}
-			}
-			corners[cornered++] = to;
-			i = to;
-		}
-
-		// Resample to ~1-block spacing and smooth gently without crossing obstacles.
-		int maxPoints = (count * 2 + 2) * scale;
-		double[] pointX = new double[maxPoints], pointZ = new double[maxPoints];
-		int points = 0;
-		for (int corner = 0; corner < cornered - 1; corner++) {
-			int a = cells[corners[corner]], b = cells[corners[corner + 1]];
-			double fromX = a % side + 0.5, fromZ = a / side + 0.5, toX = b % side + 0.5, toZ = b / side + 0.5;
-			int steps = Math.max(1, (int) Math.round(Math.hypot(toX - fromX, toZ - fromZ) * scale));
-			if (points + steps + 1 >= pointX.length) {
-				int nextCap = Math.max(pointX.length * 2, points + steps + 2);
-				pointX = Arrays.copyOf(pointX, nextCap);
-				pointZ = Arrays.copyOf(pointZ, nextCap);
-			}
-			for (int step = 0; step < steps; step++) {
-				pointX[points] = Maths.lerp((double) step / steps, fromX, toX);
-				pointZ[points++] = Maths.lerp((double) step / steps, fromZ, toZ);
-			}
-		}
-		int lastCell = cells[count - 1];
-		pointX[points] = lastCell % side + 0.5;
-		pointZ[points++] = lastCell / side + 0.5;
-
+		int[] corners = PathSmoother.cutCorners(country, cells, moved, wish.gentle());
 		int passes = wish.mode() == Mode.SAFE ? Math.min(64, 6 * scale * scale) : Math.min(48, 4 * scale * scale);
-		for (int pass = 0; pass < passes; pass++) {
-			double beforeX = pointX[0], beforeZ = pointZ[0];
-			for (int i = 1; i < points - 1; i++) {
-				double roundX = (beforeX + 2 * pointX[i] + pointX[i + 1]) / 4;
-				double roundZ = (beforeZ + 2 * pointZ[i] + pointZ[i + 1]) / 4;
-				beforeX = pointX[i];
-				beforeZ = pointZ[i];
-				int cell = Maths.clamp(Maths.floor(roundX), 0, side - 1) + Maths.clamp(Maths.floor(roundZ), 0, side - 1) * side;
-				if (Ground.open(kind[cell]) && country.near[cell] != 1) {
-					pointX[i] = roundX;
-					pointZ[i] = roundZ;
-				}
-			}
-		}
+		PathSmoother.Resampled smoothed = PathSmoother.resampleAndSmooth(country, cells, corners, passes, true);
+		double[] pointX = smoothed.x(), pointZ = smoothed.z();
+		int points = smoothed.count();
 
 		double[] wayX = new double[points], wayZ = new double[points];
 		float[] ground = new float[points];
@@ -898,42 +817,5 @@ public final class RouteRecommender {
 			return Math.atan2(route.z[route.size - 1] - z0, route.x[route.size - 1] - x0);
 		}
 		return Math.atan2(sumZ, sumX);
-	}
-
-	/** Compact min-heap packing non-negative float cost in high 32 bits and state id in low 32 bits. */
-	private static final class Heap {
-		long[] items = new long[8192];
-		int size;
-
-		void add(float cost, int state) {
-			if (size == items.length) {
-				items = Arrays.copyOf(items, size * 2);
-			}
-			long item = (long) Float.floatToIntBits(cost) << 32 | (state & 0xFFFFFFFFL);
-			int at = size++;
-			while (at > 0 && items[at - 1 >> 1] > item) {
-				items[at] = items[at - 1 >> 1];
-				at = at - 1 >> 1;
-			}
-			items[at] = item;
-		}
-
-		long poll() {
-			long first = items[0], last = items[--size];
-			int at = 0;
-			while (2 * at + 1 < size) {
-				int child = 2 * at + 1;
-				if (child + 1 < size && items[child + 1] < items[child]) {
-					child++;
-				}
-				if (items[child] >= last) {
-					break;
-				}
-				items[at] = items[child];
-				at = child;
-			}
-			items[at] = last;
-			return first;
-		}
 	}
 }

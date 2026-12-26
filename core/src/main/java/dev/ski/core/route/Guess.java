@@ -55,6 +55,14 @@ public abstract class Guess {
 		return CompletableFuture.completedFuture(null);
 	}
 
+	/**
+	 * Returns a task-scoped predictor sharing immutable pre-resolved handles but isolating any transient
+	 * per-task failure latch so one failing request does not permanently poison the cached world predictor.
+	 */
+	public Guess forTask() {
+		return this;
+	}
+
 	/** This guess, kept to its {@linkplain #reach() reach} of a place: the same guess where that is unlimited. */
 	public final Guess around(int x, int z) {
 		int reach = reach();
@@ -125,6 +133,12 @@ public abstract class Guess {
 		@Override
 		public CompletableFuture<Void> prepareWindowAsync(int wx, int wz) {
 			return guess.prepareWindowAsync(wx, wz);
+		}
+
+		@Override
+		public Guess forTask() {
+			Guess next = guess.forTask();
+			return next == guess ? this : new Near(next, x, z, reach);
 		}
 	}
 }

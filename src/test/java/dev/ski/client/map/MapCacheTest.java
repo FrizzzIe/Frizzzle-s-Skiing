@@ -36,7 +36,7 @@ class MapCacheTest {
 
 	@Test
 	void migratesLegacyPredictionsWithoutLosingObservationsOrLods() throws Exception {
-		for (int version : new int[] {1, 2, 3, 4, 5, 6}) migrateLegacy(version);
+		for (int version : new int[] {1, 2, 3, 4, 5, 6, 7}) migrateLegacy(version);
 	}
 
 	@Test
@@ -332,6 +332,108 @@ class MapCacheTest {
 		int d2 = cell(display, 2, 2);
 		assertEquals(300F, display.height(d2));
 		assertTrue(display.observed(d2));
+	}
+
+	@Test
+	void evictionQueuesDirtyTilesForDiskWriterWithoutSynchronousWritesAndSyncsPrunedSet() throws Exception {
+		Path dir = folder.resolve("deferred_evict");
+		MapCache cache = new MapCache(dir, 2);
+		for (int i = 0; i < 4; i++) {
+			cache.merge(map(i * 2048, 0, 1, 33, 90 + i, true));
+			assertTrue(cache.residentTiles() <= 2);
+		}
+		// Eviction must NOT synchronously write .ski or .ski.tmp files on the atlas worker thread.
+		assertFalse(Files.exists(dir), "Eviction must defer disk writes to drainDirtyForSave/DISK_WRITER");
+
+		// Evicted dirty tiles remain readable before DISK_WRITER runs.
+		MapPayload beforeWrite = cache.compose(MapAskPayload.aligned(16, 16, 1, 16)).map();
+		assertEquals(90, beforeWrite.height(cell(beforeWrite, 16, 16)));
+
+		List<MapCache.DirtyTile> batch = cache.drainDirtyForSave();
+		assertTrue(batch.size() >= 4, "All evicted and resident dirty tiles must drain together");
+		MapCache.SaveOutcome outcome = MapCache.writeBatchOutcome(batch, 2, 1024L * 1024L);
+		cache.completeSave(outcome);
+		assertTrue(Files.isDirectory(dir));
+		assertTrue(cache.drainDirtyForSave().isEmpty(), "Draining again without edits produces no redundant writes");
+	}
+
+	@Test
+	void inFlightEvictedTileRemainsReadableBeforeAndAfterDiskWriteCompletes() {
+		Path dir = folder.resolve("inflight_evict");
+		MapCache cache = new MapCache(dir, 2);
+		for (int i = 0; i < 4; i++) {
+			cache.merge(map(i * 2048, 0, 1, 33, 90 + i, true));
+			assertTrue(cache.residentTiles() <= 2);
+		}
+		List<MapCache.DirtyTile> batch = cache.drainDirtyForSave();
+		assertFalse(Files.exists(dir), "DISK_WRITER has not executed yet");
+
+		// Reading tile 0 while it is in flight (before DISK_WRITER writes the file) must return explored terrain.
+		MapPayload whileInFlight = cache.compose(MapAskPayload.aligned(16, 16, 1, 16)).map();
+		assertEquals(90, whileInFlight.height(cell(whileInFlight, 16, 16)));
+		assertTrue(whileInFlight.observed(cell(whileInFlight, 16, 16)));
+
+		// Complete DISK_WRITER batch and notify WORKER.
+		MapCache.SaveOutcome outcome = MapCache.writeBatchOutcome(batch);
+		cache.completeSave(outcome);
+		assertTrue(outcome.failed().isEmpty());
+
+		// Evict tile 0 again from resident memory by reading tiles 2 & 3, then reload tile 0 from disk on the SAME MapCache.
+		cache.compose(MapAskPayload.aligned(2 * 2048 + 16, 16, 1, 16));
+		cache.compose(MapAskPayload.aligned(3 * 2048 + 16, 16, 1, 16));
+		MapPayload fromDisk = cache.compose(MapAskPayload.aligned(16, 16, 1, 16)).map();
+		assertEquals(90, fromDisk.height(cell(fromDisk, 16, 16)));
+		assertTrue(fromDisk.observed(cell(fromDisk, 16, 16)));
+	}
+
+	@Test
+	void inFlightSnapshotWinsOverStaleDiskFileBeforeWriteCompletes() {
+		Path dir = folder.resolve("inflight_stale_disk");
+		MapCache cache = new MapCache(dir, 2);
+		// Persist an older version of tile 0 (height 90) to disk.
+		cache.merge(map(0, 0, 1, 33, 90, false));
+		cache.flush();
+
+		// Merge a newer higher-quality observation (height 140) into tile 0, evict it, and drain for DISK_WRITER.
+		cache.merge(map(0, 0, 1, 33, 140, true));
+		cache.merge(map(2048, 0, 1, 33, 100, true));
+		cache.merge(map(4096, 0, 1, 33, 101, true));
+		List<MapCache.DirtyTile> batch = cache.drainDirtyForSave();
+
+		// Before DISK_WRITER replaces the older disk file, tile() must serve the newer in-flight snapshot (140), not stale disk (90).
+		MapPayload duringWrite = cache.compose(MapAskPayload.aligned(16, 16, 1, 16)).map();
+		assertEquals(140, duringWrite.height(cell(duringWrite, 16, 16)));
+		assertTrue(duringWrite.observed(cell(duringWrite, 16, 16)));
+
+		cache.completeSave(MapCache.writeBatchOutcome(batch));
+		// Evict again and confirm disk now holds 140 too.
+		cache.compose(MapAskPayload.aligned(2048 + 16, 16, 1, 16));
+		cache.compose(MapAskPayload.aligned(4096 + 16, 16, 1, 16));
+		MapPayload afterWrite = cache.compose(MapAskPayload.aligned(16, 16, 1, 16)).map();
+		assertEquals(140, afterWrite.height(cell(afterWrite, 16, 16)));
+		assertTrue(afterWrite.observed(cell(afterWrite, 16, 16)));
+	}
+
+	@Test
+	void failedDiskWriteRecoversDirtyTileForReadAndRetry() {
+		Path dir = folder.resolve("failed_write");
+		MapCache cache = new MapCache(dir, 2);
+		for (int i = 0; i < 3; i++) {
+			cache.merge(map(i * 2048, 0, 1, 33, 120 + i, true));
+		}
+		List<MapCache.DirtyTile> batch = cache.drainDirtyForSave();
+		assertFalse(batch.isEmpty());
+
+		// Simulate complete write failure for every tile in the batch.
+		cache.completeSave(new MapCache.SaveOutcome(List.of(), batch, List.of()));
+
+		// Evicted tile 0 must still be readable and re-queued for the next save attempt.
+		MapPayload readBack = cache.compose(MapAskPayload.aligned(16, 16, 1, 16)).map();
+		assertEquals(120, readBack.height(cell(readBack, 16, 16)));
+		List<MapCache.DirtyTile> retry = cache.drainDirtyForSave();
+		assertEquals(batch.size(), retry.size(), "All failed tiles must be re-drained for retry");
+		cache.completeSave(MapCache.writeBatchOutcome(retry));
+		assertTrue(new MapCache(dir).compose(MapAskPayload.aligned(16, 16, 1, 16)).map().observed(cell(readBack, 16, 16)));
 	}
 
 	@Test
