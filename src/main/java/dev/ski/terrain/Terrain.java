@@ -3,6 +3,7 @@ package dev.ski.terrain;
 import java.util.Arrays;
 
 import dev.ski.Ski;
+import dev.ski.compat.microvoxel.MicrovoxelBridge;
 import dev.ski.core.terrain.Surface;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -50,9 +51,23 @@ public final class Terrain {
 	private static final double STEP = 2.01;
 	/** How far above and below a skier's feet the ground under them is looked for. */
 	private static final double REACH_UP = 0.75, REACH_DOWN = 2.5;
-	/** Whose the blocks of the octant mod are, what they are called that have snow lying on them, and how thick it is drawn there. */
-	private static final String OCTANT = "microvoxel", LYING = "snow";
+	/** How thick the snow sheet drawn on snow-covered octant carrier blocks reaches above their collision shape. */
 	private static final double SHEET = 0.125;
+	/** Reusable per-thread scratch buffers for {@link #fit} to avoid per-tick array and BlockPos allocations. */
+	private static final ThreadLocal<FitScratch> FIT_SCRATCH = ThreadLocal.withInitial(FitScratch::new);
+
+	private static final class FitScratch {
+		final BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+		double[] heights = new double[256];
+		int[] reached = new int[256];
+
+		void ensure(int size) {
+			if (heights.length < size) {
+				heights = new double[size];
+				reached = new int[size];
+			}
+		}
+	}
 	/** How near the top of water or lava the feet of a skier are who rides on it, in blocks: they are not in it, nor over it. */
 	private static final double AFLOAT = 0.02;
 	/** How far over a skier's feet the top of water or lava may be for them to be taken up on to it, as on to a step, and not let into the side of it. */
@@ -161,8 +176,7 @@ public final class Terrain {
 	 * its top, and where a quarter has nothing in it, on the block under it; and none of that is in anyone's way.
 	 */
 	public static double lying(BlockState state) {
-		return state.getBlock().builtInRegistryHolder().key().location().getNamespace().equals(OCTANT)
-				&& state.getBlock().getStateDefinition().getProperty(LYING) instanceof BooleanProperty lying && state.getValue(lying) ? SHEET : 0;
+		return MicrovoxelBridge.isSnowCovered(state) ? SHEET : 0;
 	}
 
 	/**
@@ -232,13 +246,16 @@ public final class Terrain {
 	 * @param wet whether water and lava are ground, as they are to a skier who goes fast enough: see {@link Physics#SKIM}
 	 */
 	public static Fit fit(BlockGetter level, double x, double y, double z, boolean wet) {
-		BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+		FitScratch scratch = FIT_SCRATCH.get();
+		BlockPos.MutableBlockPos pos = scratch.pos;
 		int fromI = Mth.floor((x - RADIUS) / SPACING - 0.5) + 1, toI = Mth.floor((x + RADIUS) / SPACING - 0.5);
 		int fromJ = Mth.floor((z - RADIUS) / SPACING - 0.5) + 1, toJ = Mth.floor((z + RADIUS) / SPACING - 0.5);
 		int width = toI - fromI + 1, depth = toJ - fromJ + 1;
-		double[] heights = new double[width * depth];
-		Arrays.fill(heights, Double.NaN);
-		int[] reached = new int[width * depth];
+		int cells = width * depth;
+		scratch.ensure(cells);
+		double[] heights = scratch.heights;
+		Arrays.fill(heights, 0, cells, Double.NaN);
+		int[] reached = scratch.reached;
 		int count = 0;
 
 		// Start from the four samples around the point, on whatever is under it.
