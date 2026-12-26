@@ -110,6 +110,26 @@ public class TellusPredictionTest {
 		assertFalse(TellusPrediction.supports(generator), "Only Tellus should use the bridge");
 	}
 
+	@Test void forTaskIsolatesTransientFailureFromCachedTemplate() throws Exception {
+		Generator generator = new Generator();
+		TellusPrediction template = new TellusPrediction(generator, -64, 320);
+		var task1 = template.forTask();
+		Ground g1 = new Ground(0, 0, 16, 1);
+		generator.fail = true;
+		task1.at(g1, 0, 1, 33);
+		int calls = generator.calls.get();
+		task1.at(g1, 1, 1, 33);
+		assertEquals(calls, generator.calls.get(), "Failed task must short-circuit remaining cells");
+		assertEquals(Route.UNSEEN, g1.kind[0]);
+
+		generator.fail = false;
+		var task2 = template.forTask();
+		Ground g2 = new Ground(0, 0, 16, 1);
+		task2.at(g2, 0, 1, 33);
+		assertEquals(Route.OPEN, g2.kind[0]);
+		assertEquals(102, g2.height[0]);
+	}
+
 	@Test void distantRouteCanUsePredictedTellusSnow() throws Exception {
 		TellusPrediction guess = new TellusPrediction(new Generator(), -64, 320);
 		Ground ground = new Ground(48, 48, 32, 2);

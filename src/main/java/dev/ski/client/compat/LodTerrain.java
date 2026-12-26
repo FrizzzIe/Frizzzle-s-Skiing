@@ -1,6 +1,7 @@
 package dev.ski.client.compat;
 
-import java.lang.reflect.Field;
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -94,9 +95,10 @@ public final class LodTerrain {
 		try { return method.invoke(target, args); }
 		catch (ReflectiveOperationException failure) { throw new IllegalStateException("Cached terrain API call failed: " + method.getName(), failure); }
 	}
-	private static Object field(Field field, Object target) {
-		try { return field.get(target); }
-		catch (IllegalAccessException failure) { throw new IllegalStateException(failure); }
+	private static RuntimeException rethrow(Throwable failure) {
+		if (failure instanceof RuntimeException runtime) return runtime;
+		if (failure instanceof Error err) throw err;
+		return new IllegalStateException("Cached terrain API call failed", failure);
 	}
 
 	/** Cached block properties use no live world or block entity on the worker. */
@@ -157,8 +159,7 @@ public final class LodTerrain {
 	record VoxyAccess(Object engine, Object mapper, Method acquire, Method copy, Method release, Method state) {}
 
 	static final class Voxy implements TerrainSource {
-		private final Object engine, mapper;
-		private final Method acquire, copy, release, state;
+		private final MethodHandle acquire, copy, release, state;
 		private final int bottom, top;
 		private final Map<Integer, Material> materials = new HashMap<>();
 		private int tileX = Integer.MIN_VALUE, tileZ;
@@ -179,12 +180,15 @@ public final class LodTerrain {
 			return new Voxy(access, level.getMinBuildHeight(), level.getMaxBuildHeight());
 		}
 		Voxy(VoxyAccess access, int bottom, int top) {
-			this.engine = access.engine;
-			this.mapper = access.mapper;
-			this.acquire = access.acquire;
-			this.copy = access.copy;
-			this.release = access.release;
-			this.state = access.state;
+			try {
+				MethodHandles.Lookup lookup = MethodHandles.lookup();
+				this.acquire = lookup.unreflect(access.acquire).bindTo(access.engine);
+				this.copy = lookup.unreflect(access.copy);
+				this.release = lookup.unreflect(access.release);
+				this.state = lookup.unreflect(access.state).bindTo(access.mapper);
+			} catch (IllegalAccessException failure) {
+				throw new IllegalStateException(failure);
+			}
 			this.bottom = bottom;
 			this.top = top;
 		}
@@ -193,10 +197,16 @@ public final class LodTerrain {
 				tileX = x >> 5; tileZ = z >> 5;
 				sections = new long[((top - 1) >> 5) - (bottom >> 5) + 1][];
 				for (int y = bottom >> 5; y <= (top - 1) >> 5; y++) {
-					Object section = call(acquire, engine, 0, tileX, y, tileZ);
+					Object section;
+					try { section = acquire.invoke(0, tileX, y, tileZ); }
+					catch (Throwable failure) { throw rethrow(failure); }
 					if (section == null) continue;
-					try { sections[y - (bottom >> 5)] = (long[]) call(copy, section); }
-					finally { call(release, section); }
+					try { sections[y - (bottom >> 5)] = (long[]) copy.invoke(section); }
+					catch (Throwable failure) { throw rethrow(failure); }
+					finally {
+						try { release.invoke(section); }
+						catch (Throwable failure) { throw rethrow(failure); }
+					}
 				}
 			}
 			Column column = new Column();
@@ -215,7 +225,10 @@ public final class LodTerrain {
 					continue;
 				}
 				encountered = true;
-				Material block = materials.computeIfAbsent(id, key -> material((BlockState) call(state, mapper, key)));
+				Material block = materials.computeIfAbsent(id, key -> {
+					try { return material((BlockState) state.invoke((int) key)); }
+					catch (Throwable failure) { throw rethrow(failure); }
+				});
 				if (column.add(block, y, y + 1, 1)) return column.result();
 			}
 			return null;
@@ -224,9 +237,9 @@ public final class LodTerrain {
 	}
 
 	static final class Dh implements TerrainSource {
-		private final Object repo, wrapper, cache;
-		private final Method chunks, wrapped;
-		private final Field success, payload, block, bottom, top, detail;
+		private final Object wrapper, cache;
+		private final MethodHandle chunks, wrapped;
+		private final MethodHandle success, payload, block, bottom, top, detail;
 		private final Map<BlockState, Material> materials = new HashMap<>();
 		private int chunkX = Integer.MIN_VALUE, chunkZ;
 		private Object[][][] data;
@@ -244,13 +257,20 @@ public final class LodTerrain {
 			return null;
 		}
 		Dh(Object repo, Object wrapper, Method wrapped) throws ReflectiveOperationException {
-			this.repo = repo; this.wrapper = wrapper; this.wrapped = wrapped;
+			this.wrapper = wrapper;
+			MethodHandles.Lookup lookup = MethodHandles.lookup();
+			this.wrapped = lookup.unreflect(wrapped);
 			Class<?> repository = type(DH + "interfaces.data.IDhApiTerrainDataRepo");
-			chunks = repository.getMethod("getAllTerrainDataAtChunkPos", type(DH + "interfaces.world.IDhApiLevelWrapper"), int.class, int.class, type(DH + "interfaces.data.IDhApiTerrainDataCache"));
+			Method chunksM = repository.getMethod("getAllTerrainDataAtChunkPos", type(DH + "interfaces.world.IDhApiLevelWrapper"), int.class, int.class, type(DH + "interfaces.data.IDhApiTerrainDataCache"));
+			this.chunks = lookup.unreflect(chunksM).bindTo(repo);
 			cache = call(repository.getMethod("createSoftCache"), repo);
 			Class<?> result = type(DH + "objects.DhApiResult"), point = type(DH + "objects.data.DhApiTerrainDataPoint");
-			success = result.getField("success"); payload = result.getField("payload");
-			block = point.getField("blockStateWrapper"); bottom = point.getField("bottomYBlockPos"); top = point.getField("topYBlockPos"); detail = point.getField("detailLevel");
+			success = lookup.unreflectGetter(result.getField("success"));
+			payload = lookup.unreflectGetter(result.getField("payload"));
+			block = lookup.unreflectGetter(point.getField("blockStateWrapper"));
+			bottom = lookup.unreflectGetter(point.getField("bottomYBlockPos"));
+			top = lookup.unreflectGetter(point.getField("topYBlockPos"));
+			detail = lookup.unreflectGetter(point.getField("detailLevel"));
 		}
 		@Override public Sample at(int x, int z, int scale) {
 			if ((x >> 4) != chunkX || (z >> 4) != chunkZ) {
@@ -258,8 +278,12 @@ public final class LodTerrain {
 				long key = ((long) chunkX << 32) | (chunkZ & 0xFFFFFFFFL);
 				if (chunkCache.containsKey(key)) data = chunkCache.get(key);
 				else {
-					Object result = call(chunks, repo, wrapper, chunkX, chunkZ, cache);
-					data = Boolean.TRUE.equals(field(success, result)) ? (Object[][][]) field(payload, result) : null;
+					try {
+						Object result = chunks.invoke(wrapper, chunkX, chunkZ, cache);
+						data = (boolean) success.invoke(result) ? (Object[][][]) payload.invoke(result) : null;
+					} catch (Throwable failure) {
+						throw rethrow(failure);
+					}
 					if (chunkCache.size() >= 4) chunkCache.remove(chunkCache.keySet().iterator().next());
 					chunkCache.put(key, data);
 				}
@@ -268,15 +292,21 @@ public final class LodTerrain {
 			Object[] layers = data[x & 15][z & 15];
 			if (layers == null || layers.length == 0) return null;
 			Column column = new Column();
-			for (Object layer : layers) {
-				if (layer == null) return null;
-				int lod = ((Number) field(detail, layer)).intValue();
-				if (lod < 0 || lod > 5 || (1 << lod) > scale) return null;
-				Object wrappedBlock = field(block, layer);
-				if (wrappedBlock == null || !(call(wrapped, wrappedBlock) instanceof BlockState state)) return null;
-				Material material = materials.computeIfAbsent(state, LodTerrain::material);
-				// The terrain repo already adds the world's minimum Y (DH 2.4.5 / 3.3.3); do not add it twice.
-				if (column.add(material, ((Number) field(bottom, layer)).intValue(), ((Number) field(top, layer)).intValue(), 1 << lod)) return column.result();
+			try {
+				for (Object layer : layers) {
+					if (layer == null) return null;
+					int lod = ((Number) detail.invoke(layer)).intValue();
+					if (lod < 0 || lod > 5 || (1 << lod) > scale) return null;
+					Object wrappedBlock = block.invoke(layer);
+					if (wrappedBlock == null || !(wrapped.invoke(wrappedBlock) instanceof BlockState state)) return null;
+					Material material = materials.computeIfAbsent(state, LodTerrain::material);
+					// The terrain repo already adds the world's minimum Y (DH 2.4.5 / 3.3.3); do not add it twice.
+					int bottomY = ((Number) bottom.invoke(layer)).intValue();
+					int topY = ((Number) top.invoke(layer)).intValue();
+					if (column.add(material, bottomY, topY, 1 << lod)) return column.result();
+				}
+			} catch (Throwable failure) {
+				throw rethrow(failure);
 			}
 			return null;
 		}

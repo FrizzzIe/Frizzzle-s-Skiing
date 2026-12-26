@@ -228,6 +228,27 @@ class AlpinePredictionTest {
 		assertThrows(IllegalArgumentException.class, () -> prediction(new LegacyTerrain(3), warm, 63));
 	}
 
+	@Test void forTaskIsolatesTransientFailureFromCachedTemplate() throws Exception {
+		Terrain terrain = new Terrain();
+		AlpinePrediction template = prediction(terrain, warm, -1000);
+		var task1 = template.forTask();
+		Ground g1 = ground();
+		terrain.fail = true;
+		task1.at(g1, 0, 0, 0);
+		int afterFailCalls = terrain.calls.get();
+		task1.at(g1, 1, 0, 0);
+		assertEquals(afterFailCalls, terrain.calls.get(), "Within one task, failure still short-circuits remaining cells");
+		assertEquals(Route.UNSEEN, g1.kind[0]);
+		assertEquals(Route.UNSEEN, g1.kind[1]);
+
+		// Clearing the transient fault allows a fresh task from the same cached template to succeed.
+		terrain.fail = false;
+		var task2 = template.forTask();
+		Ground g2 = ground();
+		task2.at(g2, 0, 0, 0);
+		expect(g2, 0, 501, Route.OPEN, dev.ski.core.terrain.Surface.GRASS);
+	}
+
 	public record Mix(int cover, double share) {}
 	public record FreerideSurface(double height, int cover, double waterLevel, int biome, double forestFactor,
 			int snowLayers, boolean snowfall, Mix mix) {}
@@ -556,6 +577,107 @@ class AlpinePredictionTest {
 		assertTrue(guess.sampleTile(tileFallback, 0, 0, 2, 2, false, null));
 		assertFalse(freeride.cachedSecondary.get(), "popCachedSecondaryOnly must restore thread state");
 		expect(tileFallback, 0, 501, Route.OPEN, dev.ski.core.terrain.Surface.GRASS);
+	}
+
+	/** Mirrors DreamTerrainQuery v2 (API_VERSION = 2 with pre-classified mapKind/mapSurface on SurfacePoint). */
+	public interface MockQueryApiV2 {
+		int API_VERSION = 2;
+		default int apiVersion() { return API_VERSION; }
+		int algorithmVersion();
+		boolean isFreeride();
+		void sampleSurface(double x, double z, boolean detailed, double footprint, MockSurfacePointV2 out);
+		int columnCover(int x, int z);
+		double riverAcross(double x0, double z0, double size, double minHalfWidth);
+		boolean sampleSeaCliffLod(double x, double z, double baseHeight, MockQueryApi.MockCliffPoint out);
+
+		final class MockSurfacePointV2 {
+			public double height;
+			public int cover;
+			public double waterLevel;
+			public int biome;
+			public double forestFactor;
+			public int snowLayers;
+			public boolean snowfall;
+			public boolean hasMix;
+			public int mixCover;
+			public double mixShare;
+			public byte mapKind = Route.UNSEEN;
+			public byte mapSurface = (byte) dev.ski.core.terrain.Surface.NONE.ordinal();
+			public MockSurfacePointV2() {}
+		}
+	}
+
+	@Test void queryApiV2UsesPreClassifiedMapFieldsWithoutMagicNumbersAndAvoidsInstanceThreadLocals() throws Exception {
+		// Verify no per-instance ThreadLocal fields remain on AlpinePrediction.
+		for (Field f : AlpinePrediction.class.getDeclaredFields()) {
+			if (ThreadLocal.class.isAssignableFrom(f.getType())) {
+				assertTrue(Modifier.isStatic(f.getModifiers()),
+						"AlpinePrediction must not keep per-instance ThreadLocal field: " + f.getName());
+			}
+		}
+
+		final byte[] desiredKind = {Route.WOODED};
+		final byte[] desiredSurface = {(byte) dev.ski.core.terrain.Surface.SNOW.ordinal()};
+		final double[] desiredWater = {Double.NaN};
+		final double[] desiredRiver = {Double.NaN};
+		MockQueryApiV2 freerideV2 = new MockQueryApiV2() {
+			@Override public int algorithmVersion() { return 7; }
+			@Override public boolean isFreeride() { return true; }
+			@Override public void sampleSurface(double x, double z, boolean detailed, double footprint, MockSurfacePointV2 out) {
+				out.height = 412.3;
+				// Intentionally bogus cover/biome magic numbers: v2 must NOT touch them when mapKind != UNSEEN.
+				out.cover = 999;
+				out.biome = 999;
+				out.waterLevel = desiredWater[0];
+				out.snowfall = false;
+				out.forestFactor = 0.0;
+				out.snowLayers = 0;
+				out.hasMix = false;
+				out.mapKind = desiredKind[0];
+				out.mapSurface = desiredSurface[0];
+			}
+			@Override public int columnCover(int x, int z) { return 0; }
+			@Override public double riverAcross(double x0, double z0, double size, double minHalfWidth) { return desiredRiver[0]; }
+			@Override public boolean sampleSeaCliffLod(double x, double z, double baseHeight, MockQueryApi.MockCliffPoint out) { return false; }
+		};
+
+		AlpinePrediction guess = new AlpinePrediction(freerideV2, MockQueryApiV2.class, null, null, 63, -2032, 2031);
+		Ground g = new Ground(0, 0, 64, 4);
+		guess.at(g, 0, 2, 2);
+		expect(g, 0, 413, Route.WOODED, dev.ski.core.terrain.Surface.SNOW);
+
+		desiredKind[0] = Route.OPEN;
+		desiredSurface[0] = (byte) dev.ski.core.terrain.Surface.ICE.ordinal();
+		desiredWater[0] = 420.0;
+		guess.at(g, 1, 6, 2);
+		expect(g, 1, 420, Route.OPEN, dev.ski.core.terrain.Surface.ICE);
+
+		// Narrow river across cell still overrides land classification.
+		desiredWater[0] = Double.NaN;
+		desiredKind[0] = Route.OPEN;
+		desiredSurface[0] = (byte) dev.ski.core.terrain.Surface.GRASS.ordinal();
+		desiredRiver[0] = 415.0;
+		guess.at(g, 2, 10, 2);
+		expect(g, 2, 415, Route.WET, dev.ski.core.terrain.Surface.NONE);
+
+		// Classic non-freeride v2 also reads mapKind/mapSurface directly when present.
+		desiredRiver[0] = Double.NaN;
+		desiredKind[0] = Route.WOODED;
+		desiredSurface[0] = (byte) dev.ski.core.terrain.Surface.GRASS.ordinal();
+		MockQueryApiV2 classicV2 = new MockQueryApiV2() {
+			@Override public int algorithmVersion() { return 7; }
+			@Override public boolean isFreeride() { return false; }
+			@Override public void sampleSurface(double x, double z, boolean detailed, double footprint, MockSurfacePointV2 out) {
+				freerideV2.sampleSurface(x, z, detailed, footprint, out);
+			}
+			@Override public int columnCover(int x, int z) { return 0; }
+			@Override public double riverAcross(double x0, double z0, double size, double minHalfWidth) { return Double.NaN; }
+			@Override public boolean sampleSeaCliffLod(double x, double z, double baseHeight, MockQueryApi.MockCliffPoint out) { return false; }
+		};
+		AlpinePrediction classicGuess = new AlpinePrediction(classicV2, MockQueryApiV2.class, null, null, 63, -2032, 2031);
+		Ground cg = ground();
+		classicGuess.at(cg, 0, 0, 0);
+		expect(cg, 0, 413, Route.WOODED, dev.ski.core.terrain.Surface.GRASS);
 	}
 
 	@Test
