@@ -60,12 +60,15 @@ tasks.register('verifyReleaseJars') {
 			}
 			Set<String> entries = new HashSet<>()
 			String fabricMeta = null
+			String neoforgeMeta = null
 			byte[] workshopScreenBytes = null
 			new ZipFile(jarFile).withCloseable { zip ->
 				zip.entries().each { entry ->
 					entries.add(entry.name)
 					if (entry.name == 'fabric.mod.json') {
 						fabricMeta = zip.getInputStream(entry).getText('UTF-8')
+					} else if (entry.name == 'META-INF/neoforge.mods.toml') {
+						neoforgeMeta = zip.getInputStream(entry).getText('UTF-8')
 					} else if (entry.name == 'dev/ski/client/workshop/WorkshopScreen.class') {
 						workshopScreenBytes = zip.getInputStream(entry).readAllBytes()
 					}
@@ -76,7 +79,6 @@ tasks.register('verifyReleaseJars') {
 				required.add('fabric.mod.json')
 			} else {
 				required.add('META-INF/neoforge.mods.toml')
-				required.add('ski_icon.png')
 			}
 			def missing = required.findAll { !entries.contains(it) }
 			if (!missing.isEmpty()) {
@@ -103,6 +105,10 @@ tasks.register('verifyReleaseJars') {
 				}
 				if (!fabricMeta.contains('"icon": "assets/ski/icon.png"')) {
 					throw new GradleException("${jarFile.name} fabric.mod.json missing icon path")
+				}
+			} else {
+				if (!neoforgeMeta.contains('logoFile = "assets/ski/icon.png"')) {
+					throw new GradleException("${jarFile.name} neoforge.mods.toml missing icon path")
 				}
 			}
 			logger.lifecycle("[verifyReleaseJars] PASSED ${jarFile.name} (${entries.size()} entries)")
