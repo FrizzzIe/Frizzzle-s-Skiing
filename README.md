@@ -4,6 +4,10 @@
 
 A Minecraft 1.21.1 skiing and snowboarding mod (for **Fabric** and **NeoForge**), featuring downhill carving physics, mid-air grabs and flip tricks, crash physics, a 2D/3D ski map with downhill route recommendations, and an in-game board painting workshop.
 
+> **Recommended Companion Mods** *(optional — standalone play is fully supported)*
+> - **Frizzzle's Dream**: Generates grand alpine snow mountains and long downhill slopes built for high-speed runs.
+> - **Frizzzle's MicroVoxel**: Refines snowy terrain into smooth quarter-block slopes with deep snow interaction and crisp ski tracks.
+
 ---
 
 ## Requirements
@@ -47,15 +51,6 @@ Open **Frizzzle's Skiing Settings** via **Mod Menu (Fabric)** or the **Mods list
 - **Radio or Joystick**: Disabled by default; enable to bind RC transmitter or gamepad channels, calibrate stick endpoints, and assign a jump switch.
 - **Experimental Features**: All off by default; opt in on the separate screen:
   - **Wall Riding (`wall_ride`)**: Smoothly transition onto curved walls and launch out of 90° halfpipes; test with `allow-flight=true` before enabling on multiplayer servers.
-
-## Optional Companion Mods
-
-None of these mods are required; installing them automatically unlocks enhanced integration:
-
-- **Frizzzle's Dream**: Real-time long-range alpine terrain and route prediction through a public read-only query API.
-- **Octant**: Supports quarter-block subdivided snow surfaces and deep powder snow tracks.
-- **Voxy / Distant Horizons / Tellus**: Automatically uses LOD and distant terrain data to extend the map horizon.
-- **Nano XeSS**: Automatically outputs per-part motion vectors for custom ski/snowboard and binding meshes, falling back safely if any incompatibility occurs.
 
 ## Building & Verification (Developers)
 
