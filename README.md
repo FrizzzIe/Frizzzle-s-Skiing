@@ -1,75 +1,77 @@
 # Frizzzle's Skiing
 
-Minecraft 1.21.1 滑雪与单板模组（支持 **Fabric** 与 **NeoForge**），包含下坡雕刻物理、空中抓板与翻转特技、摔倒物理、2D/3D 滑雪地图与智能路线推荐，以及游戏内雪板涂装工坊。
+**English** | [简体中文](README_zh.md)
+
+A Minecraft 1.21.1 skiing and snowboarding mod (for **Fabric** and **NeoForge**), featuring downhill carving physics, mid-air grabs and flip tricks, crash physics, a 2D/3D ski map with downhill route recommendations, and an in-game board painting workshop.
 
 ---
 
-## 环境要求
+## Requirements
 
 - **Minecraft**: `1.21.1`
 - **Java**: `21+`
-- **Fabric**: Fabric Loader `>= 0.16.0` + [Fabric API](https://modrinth.com/mod/fabric-api)（推荐安装 [Mod Menu](https://modrinth.com/mod/modmenu) 以打开设置界面）
-- **NeoForge**: NeoForge `>= 21.1`（可直接从模组列表打开设置界面）
+- **Fabric**: Fabric Loader `>= 0.16.0` + [Fabric API](https://modrinth.com/mod/fabric-api) ([Mod Menu](https://modrinth.com/mod/modmenu) is recommended for opening the settings screen)
+- **NeoForge**: NeoForge `>= 21.1` (settings screen opens directly from the Mods menu)
 
-## 合成与核心玩法
+## Crafting & Core Gameplay
 
-- **滑雪板（Skis）**：木板 + 皮革，穿戴在靴子栏即可滑行，手持木棍可作为雪杖撑地加速。
-- **单板（Snowboard）**：木板 + 皮革，支持正反脚切换、前刃/后刃刻滑与多种抓板动作。
-- **雪板工坊（Board Workshop）**：放置后右键放入雪板，空手右键进入图层绘画工坊，支持画笔、喷罐、渐变、模板、文字、对称绘制、遮蔽胶带、3D 实时预览与设计样板复用。
-- **雪板展示架（Board Rack）**：展示定制好的双板或单板，支持使用喷漆罐与画笔在世界内直接喷绘。
-- **混合颜料（Mixed Pigment）**：任意染料合成，用于保存工坊涂装或给手持喷漆罐/画笔补色。
+- **Skis**: Crafted from planks + leather. Equip in the boots slot to ride, and hold a stick as a ski pole to push off and gain speed.
+- **Snowboard**: Crafted from planks + leather. Supports regular/goofy stance switching, toe/heel-edge carving, and multiple mid-air grab tricks.
+- **Board Workshop**: Place it, right-click to mount a pair of skis or a snowboard, then right-click empty-handed to open the layered painting studio — featuring brushes, spray cans, gradients, stencils, lettering, symmetry, masking tape, a live 3D preview, and reusable board blueprints.
+- **Board Rack**: Displays customized skis or snowboards and lets you paint them directly in-world using a spray can or board paintbrush.
+- **Mixed Pigment**: Crafted from any dyes to save finished workshop designs or refill handheld spray cans and paintbrushes.
 
-> 雪板工坊与展示架均属于木质方块，可使用斧头快速挖掘（`minecraft:mineable/axe`）。
+> Both the Board Workshop and Board Rack are wooden blocks and can be broken quickly with an axe (`minecraft:mineable/axe`).
 
-## 默认键位（可在游戏按键设置中修改）
+## Default Controls (Rebindable in Game Settings)
 
-| 功能 | 默认键位 |
+| Action | Default Key |
 | --- | --- |
-| 卸下 / 穿上雪板 | `G` |
-| 重心前压 / 空中前空翻 | `A` |
-| 重心后仰 / 空中后空翻 | `D` |
-| 重心左倾 / 空中左侧翻 | `Z` |
-| 重心右倾 / 空中右侧翻 | `V` |
-| 空中抓板（配合方向键切换抓法） | `B` |
-| 显示 / 隐藏下山路线引导 | `R` |
-| 打开滑雪地图 | `M`（地图内 `V` 切换 2D/3D，`H` 切换海拔/地表，`R` 推荐下坡路线） |
+| Step Out of Skis or Board / Back In | `G` |
+| Lean Forward / Front Flip | `A` |
+| Lean Back / Back Flip | `D` |
+| Lean Left / Left Side Flip | `Z` |
+| Lean Right / Right Side Flip | `V` |
+| Air Grab (combine with movement keys to choose grab) | `B` |
+| Show / Hide Downhill Route Guide | `R` |
+| Open Ski Map | `M` (`V` for 2D/3D, `H` for Elevation/Surface, `R` to recommend downhill runs) |
 
-> 默认 `A`/`D` 与原版左右移动键位重合，空中抓板选型（`B` + `A`/`D`）会同时触发前后空翻；如需避免冲突，可在「控制 → 按键绑定 → Frizzzle's Skiing」中改绑（如鼠标侧键 4/5）。
+> By default, `A`/`D` overlap with vanilla strafe keys, and selecting forward/back grabs (`B` + `A`/`D`) will also trigger front/back flips. To avoid overlap, rebind them under **Controls → Key Binds → Frizzzle's Skiing** (for example, to Mouse 4 / Mouse 5).
 
-## 设置与实验性功能
+## Settings & Experimental Features
 
-通过 **Mod Menu（Fabric）** 或 **Mods 列表（NeoForge）** 打开 **Frizzzle's Skiing 设置（Frizzzle's Skiing Settings）**：
+Open **Frizzzle's Skiing Settings** via **Mod Menu (Fabric)** or the **Mods list (NeoForge)**:
 
-- **路线与小地图**：调整路线搜索范围、偏好坡度、小地图开关。
-- **视角与动作**：调整雪花粒子、身体动态幅度、下坠视线下沉、空翻视角与空中最大转速。
-- **遥控器 / 摇杆（Radio or Joystick）**：默认关闭，按需开启后可绑定航模遥控器或手柄通道、校准行程并设置跳跃开关。
-- **实验性功能（Experimental）**：默认全部关闭，可在独立页面按需开启：
-  - **贴墙滑行（`wall_ride`）**：沿平滑曲面过渡上墙甚至 90° U 型池飞出；多人服启用前建议配合 `allow-flight=true` 测试。
+- **Routes & Minimap**: Configure route search reach, preferred slope steepness, and the in-ride minimap.
+- **Camera & Motion**: Configure snow particles, body lean scale, drop-view dip, flip camera, and maximum aerial rotation rate.
+- **Radio or Joystick**: Disabled by default; enable to bind RC transmitter or gamepad channels, calibrate stick endpoints, and assign a jump switch.
+- **Experimental Features**: All off by default; opt in on the separate screen:
+  - **Wall Riding (`wall_ride`)**: Smoothly transition onto curved walls and launch out of 90° halfpipes; test with `allow-flight=true` before enabling on multiplayer servers.
 
-## 可选联动模组
+## Optional Companion Mods
 
-本模组不强制依赖以下任何模组，安装后自动启用增强能力：
+None of these mods are required; installing them automatically unlocks enhanced integration:
 
-- **Frizzzle's Dream**：通过公开只读查询接口实时预测远距离高山地形与路线。
-- **Octant**：适配 1/4 格细分雪面与深雪粉雪痕迹。
-- **Voxy / Distant Horizons / Tellus**：自动利用 LOD 与远景地形数据扩展地图视野。
-- **Nano XeSS**：安装后自动为自定义雪板与固定器网格输出逐部件运动矢量；如遇兼容异常会自动安全降级。
+- **Frizzzle's Dream**: Real-time long-range alpine terrain and route prediction through a public read-only query API.
+- **Octant**: Supports quarter-block subdivided snow surfaces and deep powder snow tracks.
+- **Voxy / Distant Horizons / Tellus**: Automatically uses LOD and distant terrain data to extend the map horizon.
+- **Nano XeSS**: Automatically outputs per-part motion vectors for custom ski/snowboard and binding meshes, falling back safely if any incompatibility occurs.
 
-## 开发者构建与校验
+## Building & Verification (Developers)
 
-需要 JDK 21：
+Requires JDK 21:
 
 ```powershell
-# 运行核心库与 Fabric 单元测试（含 Mixin 审计）
+# Run core and Fabric unit tests (including Mixin audit)
 .\gradlew.bat :core:test :1.21.1-fabric:test --console=plain
 
-# 运行 NeoForge Mixin 审计
+# Run NeoForge Mixin audit
 .\gradlew.bat :1.21.1-neoforge:runData --console=plain
 
-# 构建、校验并导出双端发行包及 SHA256SUMS.txt（输出至 build/release/）
+# Build, verify, and stage Fabric + NeoForge release JARs and SHA256SUMS.txt into build/release/
 .\gradlew.bat stageRelease --console=plain
 ```
 
-## 许可证
+## License
 
-本项目基于 [GNU Affero General Public License v3.0](LICENSE)（`AGPL-3.0-only`）开源。
+Licensed under the [GNU Affero General Public License v3.0](LICENSE) (`AGPL-3.0-only`).
