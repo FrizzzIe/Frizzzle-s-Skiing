@@ -1,0 +1,48 @@
+name: Release JARs
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v5
+      - name: Build, verify, and stage release JARs
+        run: |
+          chmod +x gradlew
+          run_stage() {
+            ./gradlew stageRelease --console=plain
+          }
+          run_stage || { echo "Retrying after transient failure..."; sleep 15; run_stage; }
+      - name: Run NeoForge Mixin audit
+        run: ./gradlew :1.21.1-neoforge:runData --console=plain
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ski-release-jars
+          path: build/release/*
+          if-no-files-found: error
+      - name: Create draft GitHub Release
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          generate_release_notes: true
+          files: |
+            build/release/*.jar
+            build/release/SHA256SUMS.txt

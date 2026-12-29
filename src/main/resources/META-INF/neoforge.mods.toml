@@ -1,11 +1,13 @@
 modLoader = "javafml"
 loaderVersion = "[4,)"
 license = "AGPL-3.0-only"
+issueTrackerURL = "https://github.com/FrizzzIe/Frizzzle-s-Skiing/issues"
 
 [[mods]]
 modId = "ski"
 version = "${version}"
 displayName = "Frizzzle's Skiing"
+displayURL = "https://github.com/FrizzzIe/Frizzzle-s-Skiing"
 logoFile = "assets/ski/icon.png"
 authors = "Frizzzle"
 description = "Skis and snowboards with downhill physics, jumps, and an in-game painting workshop with spray cans, editable layers, lettering, and reusable blueprints."

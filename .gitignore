@@ -9,3 +9,13 @@ bin/
 logs/
 dist/
 versions/*/alpine-cache/
+__pycache__/
+*.pyc
+hs_err_pid*.log
+replay_pid*.log
+Thumbs.db
+desktop.ini
+.DS_Store
+local.properties
+.env
+.env.*

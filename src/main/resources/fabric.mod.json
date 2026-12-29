@@ -6,6 +6,11 @@
 	"authors": [
 		"Frizzzle"
 	],
+	"contact": {
+		"homepage": "https://github.com/FrizzzIe/Frizzzle-s-Skiing",
+		"sources": "https://github.com/FrizzzIe/Frizzzle-s-Skiing",
+		"issues": "https://github.com/FrizzzIe/Frizzzle-s-Skiing/issues"
+	},
 	"description": "Skis and snowboards with downhill physics, jumps, and an in-game painting workshop with spray cans, editable layers, lettering, and reusable blueprints.",
 	"license": "AGPL-3.0-only",
 	"icon": "assets/ski/icon.png",
