@@ -108,13 +108,14 @@ class ClientConfigTest {
 	}
 
 	@Test
-	void aerialRateIsBoundedAndPersistsWithoutChangingOldDefaults() throws Exception {
+	void aerialRateDefaultsToSevenHundredIsBoundedAndPersists() throws Exception {
 		assertEquals(504, Math.round(dev.ski.rider.Tricks.AIR_RATE));
+		assertEquals(700, ClientConfig.airRate);
 		Files.writeString(folder.resolve("ski.properties"), "air_rate=900\n");
 		ClientConfig.load(folder);
 		assertEquals(900, ClientConfig.airRate);
 		ClientConfig.save();
-		ClientConfig.airRate = 504;
+		ClientConfig.airRate = 700;
 		ClientConfig.load(folder);
 		assertEquals(900, ClientConfig.airRate);
 		Files.writeString(folder.resolve("ski.properties"), "air_rate=9999\n");
@@ -227,22 +228,22 @@ class ClientConfigTest {
 	}
 
 	@Test
-	void experimentalAndRadioOptionsDefaultOffAndPersistWhenEnabled() throws Exception {
+	void experimentalAndRadioOptionsDefaultOffWhileXessMotionDefaultsOn() throws Exception {
 		assertFalse(ClientConfig.walls, "wall riding is experimental and defaults off");
-		assertFalse(ClientConfig.xessMotion, "Nano XeSS gear motion is experimental and defaults off");
+		assertTrue(ClientConfig.xessMotion, "Nano XeSS gear motion is enabled by default");
 		assertFalse(ClientConfig.radio, "radio/joystick input is opt-in so standard gamepads stay inert");
-		Files.writeString(folder.resolve("ski.properties"), "wall_ride=true\nxess_motion=true\nradio=true\n");
+		Files.writeString(folder.resolve("ski.properties"), "wall_ride=true\nxess_motion=false\nradio=true\n");
 		ClientConfig.load(folder);
 		assertTrue(ClientConfig.walls);
-		assertTrue(ClientConfig.xessMotion);
+		assertFalse(ClientConfig.xessMotion);
 		assertTrue(ClientConfig.radio);
 		ClientConfig.save();
 		ClientConfig.walls = false;
-		ClientConfig.xessMotion = false;
+		ClientConfig.xessMotion = true;
 		ClientConfig.radio = false;
 		ClientConfig.load(folder);
 		assertTrue(ClientConfig.walls);
-		assertTrue(ClientConfig.xessMotion);
+		assertFalse(ClientConfig.xessMotion);
 		assertTrue(ClientConfig.radio);
 	}
 

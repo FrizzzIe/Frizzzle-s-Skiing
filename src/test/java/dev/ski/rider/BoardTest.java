@@ -31,8 +31,8 @@ class BoardTest {
 
 	@Test
 	void aBoardIsWhatSkisAreNotAndSkisAreAsTheyWere() {
-		assertTrue(Gear.SKIS.poles && Gear.SKIS.climbs && Gear.SKIS.sidesteps && !Gear.SKIS.across);
-		assertFalse(Gear.BOARD.poles || Gear.BOARD.climbs || Gear.BOARD.sidesteps || !Gear.BOARD.across);
+		assertTrue(Gear.SKIS.poles && Gear.SKIS.climbs && !Gear.SKIS.across);
+		assertFalse(Gear.BOARD.poles || Gear.BOARD.climbs || !Gear.BOARD.across);
 		assertEquals(Physics.SKIM, Gear.SKIS.skim);
 		assertEquals(Forces.DRAG_TUCK, Gear.SKIS.tuck);
 		for (Surface surface : Surface.values()) {

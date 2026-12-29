@@ -1,6 +1,5 @@
 package dev.ski.client.config;
 
-import dev.ski.client.render.NanoXessMotion;
 import org.jetbrains.annotations.Nullable;
 
 import net.minecraft.client.gui.GuiGraphics;
@@ -33,12 +32,6 @@ public class ExperimentalScreen extends Screen {
 		addRenderableWidget(CycleButton.onOffBuilder(ClientConfig.walls)
 				.withTooltip(on -> Tooltip.create(Component.translatable("option.ski.walls.note")))
 				.create(left, y, WIDTH, 20, Component.translatable("option.ski.walls"), (button, on) -> ClientConfig.walls = on));
-		Component xessTooltip = NanoXessMotion.available()
-				? Component.translatable("option.ski.xess_motion.note")
-				: Component.translatable("option.ski.xess_motion.missing");
-		addRenderableWidget(CycleButton.onOffBuilder(ClientConfig.xessMotion)
-				.withTooltip(on -> Tooltip.create(xessTooltip))
-				.create(left, y + 26, WIDTH, 20, Component.translatable("option.ski.xess_motion"), (button, on) -> ClientConfig.xessMotion = on));
 		addRenderableWidget(Button.builder(CommonComponents.GUI_DONE, button -> onClose()).bounds(width / 2 - 100, height - 30, 200, 20).build());
 	}
 

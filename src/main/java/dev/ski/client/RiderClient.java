@@ -52,9 +52,9 @@ public final class RiderClient {
 	public static final String KEYS = "key.categories.ski";
 	/** Steps out of the skis, to walk with them carried, and back into them. */
 	public static final KeyMapping STOW = new KeyMapping("key.ski.stow", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_G, KEYS);
-	/** Throw the weight forward and back, which in the air turns the skier over: the buttons on the side of a mouse. */
-	public static final KeyMapping LEAN_FORWARD = new KeyMapping("key.ski.lean_forward", InputConstants.Type.MOUSE, GLFW.GLFW_MOUSE_BUTTON_5, KEYS);
-	public static final KeyMapping LEAN_BACK = new KeyMapping("key.ski.lean_back", InputConstants.Type.MOUSE, GLFW.GLFW_MOUSE_BUTTON_4, KEYS);
+	/** Throw the weight forward and back, which in the air turns the skier over. */
+	public static final KeyMapping LEAN_FORWARD = new KeyMapping("key.ski.lean_forward", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_A, KEYS);
+	public static final KeyMapping LEAN_BACK = new KeyMapping("key.ski.lean_back", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_D, KEYS);
 	/** Throw it to a side, which in the air turns them over sideways. */
 	public static final KeyMapping LEAN_LEFT = new KeyMapping("key.ski.lean_left", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_Z, KEYS);
 	public static final KeyMapping LEAN_RIGHT = new KeyMapping("key.ski.lean_right", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_V, KEYS);

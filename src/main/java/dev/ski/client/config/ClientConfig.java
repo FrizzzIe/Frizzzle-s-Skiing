@@ -15,7 +15,6 @@ import org.jetbrains.annotations.Nullable;
 
 import dev.ski.Ski;
 import dev.ski.client.input.Radio;
-import dev.ski.rider.Tricks;
 import dev.ski.rider.Wall;
 import net.minecraft.util.Mth;
 
@@ -56,11 +55,11 @@ public final class ClientConfig {
 	public static boolean level;
 	/** Whether ground too steep for skis to stand on as a slope is ridden as a wall, up to straight up and over: experimental, off by default. See {@code Wall}. */
 	public static boolean walls = false;
-	/** Whether custom ski and snowboard meshes emit per-part motion vectors to Nano XeSS when installed: experimental, off by default. */
-	public static boolean xessMotion = false;
+	/** Whether custom ski and snowboard meshes emit per-part motion vectors to Nano XeSS when installed (hidden from the UI, enabled by default). */
+	public static boolean xessMotion = true;
 	/** Maximum body-axis turn rate including a tuck, in degrees per second. */
 	public static final int AIR_RATE_LEAST = 60, AIR_RATE_MOST = 1440;
-	public static int airRate = Math.round(Tricks.AIR_RATE);
+	public static int airRate = 700;
 	/** Whether a radio is listened to, of the kind that model aircraft are flown with, or any other thing with sticks: see {@link Radio}. Opt-in so ordinary gamepads do not take over controls. */
 	public static boolean radio = false;
 	/** What the one that is listened to calls itself, or nothing for whichever is found first. */
@@ -233,7 +232,7 @@ public final class ClientConfig {
 					+ "; route_gentle is how much a way may drop for each block along before a gentler one is liked better, from " + GENTLE_LEAST + " to " + GENTLE_MOST
 					+ "; minimap is whether there is a map in the corner of the screen; snow is how much of it skis throw up, in hundredths, from 0 to " + SNOW_MOST
 					+ "; body_motion is how much the body gives, bends and folds of its own weight, in hundredths, from 0 to " + BODY_MOST
-					+ "; view_level is whether the view stays level when the skier turns over in the air; wall_ride is whether steep walls can be ridden (experimental, off by default); xess_motion is whether custom gear motion vectors are sent to Nano XeSS (experimental, off by default); radio is whether a radio or a joystick is listened to (off by default), and the rest"
+					+ "; view_level is whether the view stays level when the skier turns over in the air; wall_ride is whether steep walls can be ridden (experimental, off by default); xess_motion is whether custom gear motion vectors are sent to Nano XeSS (on by default, hidden from the UI); radio is whether a radio or a joystick is listened to (off by default), and the rest"
 					+ " of what begins so is best set in the game, where it can be seen what the sticks do");
 		} catch (IOException e) {
 			Ski.LOGGER.warn("{} could not be written", file, e);

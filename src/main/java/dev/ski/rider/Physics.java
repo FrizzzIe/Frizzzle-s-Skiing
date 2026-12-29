@@ -98,9 +98,7 @@ public final class Physics {
 	 */
 	static final double CARVE = 0.9;
 
-	/** Below this speed a sidestep can be taken. What a push adds each tick is {@link Gear#shove}. */
-	private static final double PUSH_SPEED = 0.2;
-	/** Below this speed a push also holds against the slope, so that hills can be climbed. */
+	/** Below this speed a push also holds against the slope, so that hills can be climbed. What a push adds each tick is {@link Gear#shove}. */
 	private static final double CLIMB_SPEED = 0.1;
 	/**
 	 * A snowplough, which is the first way to slow down that a skier learns and the least of them: the speed
@@ -111,7 +109,6 @@ public final class Physics {
 	 * across the way they go.
 	 */
 	static final double BRAKE = 0.009, BRAKE_SHARE = 0.008;
-	private static final double SIDESTEP = 0.06;
 	/** The speed from which the skier tucks when pushing on. */
 	private static final double TUCK_SPEED = 0.25;
 	/**
@@ -629,9 +626,6 @@ public final class Physics {
 				double fast = Math.abs(along), bite = Math.min(1, surface.grip) * weight;
 				state.braking = fast > 0.05;
 				along -= Math.copySign(Math.min(fast, (BRAKE + BRAKE_SHARE * fast) * bite * Mth.clamp(state.plough, 0, 1)), along);
-			}
-			if (gear.sidesteps && Math.abs(input.x) > 1.0E-3 && Math.abs(along) < PUSH_SPEED && Math.abs(across) < SIDESTEP) {
-				across = -Math.signum(input.x) * SIDESTEP;
 			}
 
 			vx = headX * along + rightX * across;
